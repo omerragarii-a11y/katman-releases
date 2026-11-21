@@ -1,0 +1,30 @@
+.kat-scene{position:relative;isolation:isolate;overflow:hidden;width:100%;height:100%;min-height:100px;background:radial-gradient(ellipse at 48% 48%,#344638 0%,#25352c 42%,#1c2823 77%,#1a241f 100%);touch-action:none}
+.kat-scene::before{content:"";position:absolute;inset:0;z-index:-1;opacity:.26;background-image:radial-gradient(#809484 .8px,transparent .9px);background-size:17px 17px;pointer-events:none}
+.kat-scene canvas{display:block;width:100%;height:100%;cursor:grab;outline-offset:-4px}
+.kat-scene canvas:active{cursor:grabbing}
+.kat-scene canvas:focus-visible,.kat-scene .scene-name:focus-visible{outline:2px solid #e7f4b0}
+.kat-scene .scene-name{position:absolute;top:0;left:0;z-index:1;display:inline-flex;align-items:center;gap:5px;min-width:0;min-height:0;margin:0;padding:4px 7px;border:1px solid #788273;border-radius:5px;background:rgba(30,38,32,.95);color:#f8f4e8;font:600 10px/1.1 "Segoe UI",sans-serif;white-space:nowrap;box-shadow:0 2px 5px #12171445;opacity:0;pointer-events:none;transition:opacity .15s;will-change:transform}
+.kat-scene .scene-name[data-show="yes"],.kat-scene .scene-name:focus-visible{opacity:1;pointer-events:auto}
+.kat-scene .scene-name i{display:inline-block;width:5px;height:5px;border-radius:2px;background:var(--agent-color,#d89e56);flex:none}
+.kat-scene .scene-name[data-busy="yes"]{border-color:#d5b470}
+.kat-scene .scene-name[data-busy="yes"] i{background:#ffbf59}
+@media (prefers-reduced-motion:reduce){.kat-scene .scene-name{transition:none}}
+.voxel-portrait{background:radial-gradient(ellipse at 42% 37%,#48584a,#2d3830);image-rendering:pixelated}
+.appearance-editor{display:grid;grid-template-columns:minmax(104px,.71fr) minmax(0,1.7fr);gap:12px;padding:11px;border:1px solid var(--line,#495649);border-radius:10px;background:#202821}
+.appearance-stage{position:relative;align-self:stretch;min-height:177px;display:grid;place-content:center;justify-items:center;border:1px solid #4a5746;border-radius:7px;background:radial-gradient(ellipse at 50% 87%,#687658 0 9%,transparent 10%),radial-gradient(ellipse at 50% 56%,#435741 0%,#2b3a30 75%);overflow:hidden}
+.appearance-stage canvas{width:min(110px,98%);height:138px;image-rendering:pixelated;cursor:grab;touch-action:none}
+.appearance-stage canvas:active{cursor:grabbing}
+.appearance-orbit,.appearance-toolbar,.appearance-switch,.appearance-pages,.appearance-swatches{display:flex;align-items:center}
+.appearance-orbit{gap:4px;margin-top:2px}.appearance-editor button{min-width:0;min-height:0;cursor:pointer;color:var(--ink,#edf0df);border:1px solid #495549;background:#2e392f;border-radius:5px}
+.appearance-orbit button,.appearance-pages button{padding:1px 7px;line-height:20px;font-size:16px}.appearance-options{min-width:0;align-self:center}
+.appearance-toolbar{justify-content:space-between;gap:6px;margin-bottom:7px}.appearance-toolbar button{padding:5px 8px;font-size:11px}
+.appearance-switch{gap:2px}.appearance-editor button[aria-pressed=true]{border-color:var(--lime,#c6dc8c);box-shadow:inset 0 0 0 1px var(--lime,#c6dc8c);background-color:#46543c}
+.appearance-presets{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:3px}
+.appearance-presets button{padding:1px;overflow:hidden}.appearance-presets .avatar{display:block;width:100%;height:auto;aspect-ratio:1;object-fit:contain;border:0;border-radius:3px}
+.appearance-pages{justify-content:space-between;gap:8px;margin:7px 0;color:#c4ccbc;font:11px/1.2 "Segoe UI",sans-serif}
+.appearance-pages button{font-size:18px}.appearance-swatches{gap:5px;flex-wrap:wrap}
+.appearance-swatches button{width:22px;height:22px;background:var(--swatch);border-radius:50%;border:3px solid #2e382d}
+.appearance-swatches button[aria-pressed=true]{background:var(--swatch);box-shadow:0 0 0 1px #dbe8c4;border-color:#344431}
+.appearance-editor button:focus-visible{outline:2px solid #e4f3b3;outline-offset:1px}
+@media(max-width:580px){.appearance-editor{grid-template-columns:96px 1fr;gap:7px}.appearance-presets{grid-template-columns:repeat(4,minmax(0,1fr))}.appearance-swatches{gap:2px}.appearance-swatches button{width:18px;height:18px}}
+

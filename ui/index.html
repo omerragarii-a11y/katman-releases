@@ -1,0 +1,13 @@
+<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Katman · Ajan Ofisi</title><link rel="stylesheet" href="../node_modules/@xterm/xterm/css/xterm.css"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="scene.css">
+<link rel="stylesheet" href="composer.css"><link rel="stylesheet" href="chat.css"><link rel="stylesheet" href="dialogs.css"><link rel="stylesheet" href="sketch/editor.css"></head><body>
+<div id="layout">
+<aside class="nav"><div class="brand"><span class="brandmark"><i></i><i></i><i></i></span><div>Katman<span>AGENT STUDIO</span></div></div>
+<button class="workspace" data-action="project"><span class="workspace-icon" data-ico="folder-open"></span><span><small>Çalışma alanı</small><b id="workspaceName">Stüdyo</b></span><i data-ico="chevrons-up-down"></i></button>
+<button class="workspace-memory" data-action="memory"><i data-ico="brain"></i> Proje hafızası</button><button class="workspace-memory" data-action="notebook"><i data-ico="notebook-pen"></i> Not defteri</button><nav id="navigation"></nav><div class="nav-bottom"><button data-page="motors"><i data-ico="cpu"></i>Motorlar<span class="dot" id="motorDot"></span></button><button data-action="project"><i data-ico="folder-open"></i>Proje aç</button></div></aside>
+<section class="application"><header class="topbar"><div class="crumb"><i data-ico="panels-top-left"></i><span>Çalışma alanı</span><em>/</em><b id="crumb">Ofis</b></div><div class="top-right"><span id="localStatus"><i class="dot"></i> Yerel oturum</span><button data-action="notifications" class="icon-btn" title="Bildirimler" aria-label="Bildirimler"><i data-ico="bell"></i><u id="bellCount"></u></button></div></header>
+<main id="main"></main><section id="terminalPage" hidden><header class="page-head"><div><div class="eyebrow">PROJE ARAÇLARI</div><h1>Terminal</h1></div><button data-action="copySelection"><i data-ico="copy"></i>Seçimi kopyala</button></header><div class="termframe"><div class="termbar"><span class="dot"></span>PowerShell <small id="termPath"></small></div><div id="terminal"></div></div></section></section></div>
+<dialog id="modal" aria-labelledby="dialogTitle"><div id="modalBody"></div></dialog><div id="toast" role="status" aria-live="polite"></div>
+<script src="../node_modules/@xterm/xterm/lib/xterm.js"></script><script type="module" src="app.js"></script></body></html>
+

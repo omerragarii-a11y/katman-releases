@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.smoke/
+graft/.cache/
+
+# graft's local graph cache — regenerable, not committed (run `graft build`).
+/graft/
+
+/ui/sketch/

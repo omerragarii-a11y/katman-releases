@@ -1,0 +1,322 @@
+{
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\app.js": {
+    "mtime": 1795021165.8437157,
+    "hash": "52d6a296e2d764b8aa5c5a505780e3bd"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\appearance.js": {
+    "mtime": 1795009593.9578748,
+    "hash": "bbfd1aba2cb346f44eb48bdb3a381a81"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\campus-exterior.js": {
+    "mtime": 1795010213.171499,
+    "hash": "f88c6d61f63aad3f68fc974566458035"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\campus-sports.js": {
+    "mtime": 1795010136.9928875,
+    "hash": "f4c5f12b13d555053ba6ea32da4ff4a4"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\chat-settings.js": {
+    "mtime": 1794999135.081484,
+    "hash": "4bd65ac33538fe9cbae3f2554f55de1d"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\chat-view.js": {
+    "mtime": 1795015498.8757493,
+    "hash": "51ed6361ff14decfb75c8bfe2328ba52"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\composer.js": {
+    "mtime": 1794997948.4157288,
+    "hash": "92618c2286a87a3c377d43b452c685b8"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\forms.js": {
+    "mtime": 1795021165.8424864,
+    "hash": "c21556e6a6bd5f1b514d3b9cb546765d"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\memory.js": {
+    "mtime": 1795013447.304217,
+    "hash": "bca7c4d9ca6a4faabb46cbaf29841575"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\note-graph.js": {
+    "mtime": 1795013240.9627616,
+    "hash": "ebf0209455e308eb5b6cf0318b19457a"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\notebook.js": {
+    "mtime": 1794998885.2868376,
+    "hash": "a7543b684973ba7224fcdbc21ee1a875"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\projects.js": {
+    "mtime": 1795006965.423241,
+    "hash": "e76a2565aad44b5700f1a8950f0cb95b"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\scene.js": {
+    "mtime": 1795015009.1387722,
+    "hash": "8f1640fe65df20f5571d79074c60af04"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\sessions.js": {
+    "mtime": 1795015499.0029006,
+    "hash": "d41faf6f1587fa92bd8d09de1f31e88a"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\shared.js": {
+    "mtime": 1794967993.5889347,
+    "hash": "2c652385098cd2029a34e02f0fbe911c"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\sketch-entry.js": {
+    "mtime": 1794998807.252269,
+    "hash": "64eb591041ff3624448f8f907b897186"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\team-studio.js": {
+    "mtime": 1795020440.5001938,
+    "hash": "1d38226e79fce1f31ca42b4012a1b646"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\walking-map.js": {
+    "mtime": 1795015009.137516,
+    "hash": "ff44750ddfb621a4786d525938e8195d"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\sketch\\editor.js": {
+    "mtime": 1795021169.7947998,
+    "hash": "18489d111b3e8f351ff4d61273ef7768"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\AGENTS.md": {
+    "mtime": 1795028135.7119381,
+    "hash": "51fe65cf6c6f5bb782785193c63ad17b"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\CLAUDE.md": {
+    "mtime": 1795028877.524488,
+    "hash": "500e50534043b56d6dc5b4a24f02bd78"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\devam.md": {
+    "mtime": 1795028924.3247964,
+    "hash": "b5db6abeda80b1fc5c0c73df706e6b89"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\engine.md": {
+    "mtime": 1795032429.430673,
+    "hash": "2b310495610574d8287555a8346ff851"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\INDEX.md": {
+    "mtime": 1795032429.5333982,
+    "hash": "dafa03852e9a970b5cf263842d01f85f"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\main.md": {
+    "mtime": 1795032429.4331658,
+    "hash": "fe8f3ef0373d4fb36d43da33b871941c"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\memory-tools.md": {
+    "mtime": 1795032429.4351375,
+    "hash": "1edce28a9c0ad163ca3bd936b25ff4d9"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\memory.md": {
+    "mtime": 1795032429.4370918,
+    "hash": "8f107f55757b69742c12245572e3f41e"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\office.md": {
+    "mtime": 1795032429.439607,
+    "hash": "e8e9b00762898d875d5c1e37e90df611"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\package.md": {
+    "mtime": 1795032429.4415593,
+    "hash": "23e7f237173a67b83af6f8d4a7b53f30"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\preload.md": {
+    "mtime": 1795032429.4435713,
+    "hash": "1135c7065c86b49397ca0ba2381b206d"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\profiles.md": {
+    "mtime": 1795032429.4460676,
+    "hash": "0b746138683e2d780c3d2ddecc473418"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\projects.md": {
+    "mtime": 1795032429.4485736,
+    "hash": "1217caf02b726d555bb0d2012b4f79ce"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\sketch-build.md": {
+    "mtime": 1795032429.449568,
+    "hash": "33f7af2cbfab009a582b60e01e0a6e33"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\appearance-smoke.md": {
+    "mtime": 1795032429.4505465,
+    "hash": "74c412a0f718a000637453e09a578833"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\appearance.test.md": {
+    "mtime": 1795032429.4524982,
+    "hash": "5216107bddf388afa2f9fc613bc8fb0d"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\campus-smoke.md": {
+    "mtime": 1795032429.4534705,
+    "hash": "1d0d813d6a6f788dd724a60649966248"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\campus-sports.test.md": {
+    "mtime": 1795032429.4544506,
+    "hash": "c77a60c14898e462683599819a5e1dcf"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\chat-settings-smoke.md": {
+    "mtime": 1795032429.4554255,
+    "hash": "c6b7e24ccac2da386621833290944490"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\composer-smoke.md": {
+    "mtime": 1795032429.4573781,
+    "hash": "05e00b530a6878c060d60c108bde1023"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\desktop-smoke.md": {
+    "mtime": 1795032429.4584012,
+    "hash": "03fffc92adfed4ceba0a075c0a5312cb"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\engine.test.md": {
+    "mtime": 1795032429.460373,
+    "hash": "d2b5ef16636fa84b3fb14544fe3b2487"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\knowledge-smoke.md": {
+    "mtime": 1795032429.4623475,
+    "hash": "842d7c39e4bed1d764908edc0a716a0e"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\memory-smoke.md": {
+    "mtime": 1795032429.4643016,
+    "hash": "a975e71b66d1f75f14b7e507f2c3faa5"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\memory.test.md": {
+    "mtime": 1795032429.465281,
+    "hash": "af7123df76ef902db51ba66543e559fb"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\notebook-smoke.md": {
+    "mtime": 1795032429.4672277,
+    "hash": "af9507a9e29b326c97813e2960ac2eef"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\office-desktop-smoke.md": {
+    "mtime": 1795032429.4672277,
+    "hash": "f9df12ef5db429284f5623dee742cd00"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\office.test.md": {
+    "mtime": 1795032429.4697442,
+    "hash": "04b040c7d848aa66b10080879a513de1"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\profile-delete-smoke.md": {
+    "mtime": 1795032429.4716911,
+    "hash": "0a08785af5e444020cdfe06178c28f07"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\profiles.test.md": {
+    "mtime": 1795032429.4726725,
+    "hash": "35f332a0d1f4b918944a72db1c3fa1e4"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\projects-smoke.md": {
+    "mtime": 1795032429.4746232,
+    "hash": "75012ce18ee2fb08ea3a91b280a528d6"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\provider-quota.test.md": {
+    "mtime": 1795032429.4765804,
+    "hash": "366e79e3878e3dba3f5dfa00bf54ebbc"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\room-terminal-smoke.md": {
+    "mtime": 1795032429.4785717,
+    "hash": "7f5d4d08de3087ff8ea05aef86672b17"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\seeded-profile.md": {
+    "mtime": 1795032429.4805417,
+    "hash": "1448110924ff665b140cdda2ed26d876"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\session-management-smoke.md": {
+    "mtime": 1795032429.4815342,
+    "hash": "674f75f190da14d0e58937ba77d52f27"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\team-studio-smoke.md": {
+    "mtime": 1795032429.483485,
+    "hash": "c725ae17c688b744c6e6a481ef512471"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\walking-map.test.md": {
+    "mtime": 1795032429.4844606,
+    "hash": "eb513d2d74148d3fee10e0873d1624a0"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\ui\\app.md": {
+    "mtime": 1795032429.4864225,
+    "hash": "da907360dcc0ce4ba4db8cf1db3c77ec"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\ui\\appearance.md": {
+    "mtime": 1795032429.4873953,
+    "hash": "8e3939a13b0a686f275b03b158888fd0"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\ui\\campus-exterior.md": {
+    "mtime": 1795032429.4884138,
+    "hash": "e3fbd68a2cee7773df80d22c7f01013e"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\ui\\campus-sports.md": {
+    "mtime": 1795032429.4895275,
+    "hash": "c7a530f3be9a83faa3bfd437461047ea"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\ui\\chat-settings.md": {
+    "mtime": 1795032429.491505,
+    "hash": "6efa8049c0242dbe44542c534c541a66"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\ui\\chat-view.md": {
+    "mtime": 1795032429.4935,
+    "hash": "737f10d3707aaf99221033ec87ccb337"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\ui\\composer.md": {
+    "mtime": 1795032429.4960847,
+    "hash": "df299a0e51f2cb64cad206bf10eea5fa"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\ui\\forms.md": {
+    "mtime": 1795032429.4970596,
+    "hash": "b026dd52852012f75ed890fda3505732"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\ui\\memory.md": {
+    "mtime": 1795032429.4995677,
+    "hash": "5b1143857406f6bb3093928e620005f7"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\ui\\note-graph.md": {
+    "mtime": 1795032429.5025175,
+    "hash": "863d4b47507c7709cfd946a3573dd32a"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\ui\\notebook.md": {
+    "mtime": 1795032429.505988,
+    "hash": "bad98c0676e669100a7acfd9a8e5a848"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\ui\\projects.md": {
+    "mtime": 1795032429.5076623,
+    "hash": "0d437bea87f47409309f9bb5cb8e9fa4"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\ui\\scene.md": {
+    "mtime": 1795032429.509746,
+    "hash": "9ce90a4996b79119d5caaf8ed303a5de"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\ui\\sessions.md": {
+    "mtime": 1795032429.5107236,
+    "hash": "b841483b0a3c9280fba9d9120d309a76"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\ui\\shared.md": {
+    "mtime": 1795032429.5136704,
+    "hash": "0c2260e65c506912df2e5e71803094dc"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\ui\\sketch-entry.md": {
+    "mtime": 1795032429.5146496,
+    "hash": "017ffe6b8a8fedc450602f984afaacee"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\ui\\team-studio.md": {
+    "mtime": 1795032429.5175748,
+    "hash": "898f2e5efae87f782dc4d68c0eeffb1d"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\ui\\walking-map.md": {
+    "mtime": 1795032429.519591,
+    "hash": "ff29cc2578c9d2aba15b62ed80d8b16e"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\Katman Office\\hafiza\\MEMORY.md": {
+    "mtime": 1795030961.4829352,
+    "hash": "30e106b023050d4c9e73f766f15c3c26"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\Kavrix-Code\\kavrix-second-brain\\MEMORY.md": {
+    "mtime": 1795028148.2499774,
+    "hash": "7244939e0c259fd50f3340a6f7a0f621"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\Kavrix-Code\\kavrix-second-brain\\README.md": {
+    "mtime": 1795028135.7011135,
+    "hash": "8849536e609d4313d655270ecbf8a389"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\index.html": {
+    "mtime": 1795010213.1746278,
+    "hash": "34d63e5ee6d6383ddbbec85b0e3339fc"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\yapilacaklar \u00f6mer\\katman-office-takim-modu-planlama.md": {
+    "mtime": 1795031471.5896292,
+    "hash": "b776368c7897685203d8cd089c164cfc"
+  },
+  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\assets\\katman.png": {
+    "mtime": 1795021170.0775416,
+    "hash": "392cccd6f91321efe52a44f400f16da0"
+  }
+}
