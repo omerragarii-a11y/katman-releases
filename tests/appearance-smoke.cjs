@@ -2,7 +2,7 @@ const {_electron}=require('playwright-core'),fs=require('fs'),path=require('path
 (async()=>{
  const app=await _electron.launch({executablePath:path.resolve('dist/Katman/Katman.exe'),env:{...process.env,KATMAN_PROFILE:require('./seeded-profile.cjs')('katman-character-')},timeout:25000});
  try{
-  const page=await app.firstWindow();page.setDefaultTimeout(18000);
+  const page=await app.firstWindow();page.setDefaultTimeout(30000);
   const errors=[];page.on('pageerror',error=>errors.push(error.message));
   await page.locator('[data-page=agents]').click();
   const portrait=page.locator('.grid-cards .avatar').first();

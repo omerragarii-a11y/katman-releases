@@ -1,7 +1,88 @@
 const {randomUUID:id}=require('node:crypto');
 const {execute,activityKind}=require('./engine.cjs');
 const LIVE_THROTTLE_MS=250;
-const {palette,roleTemplates:roles,hydrate,accessOf,memberRole,maySend,requireEdge}=require('./profiles.cjs');
+const MAX_EDITED_FILES=40;
+// "Edit · C:\proje\src\a.js" → "src/a.js"; proje dışı veya yol olmayan hedefler null.
+function editedPath(text,root){
+  const first=String(text||'').split('\n')[0],i=first.indexOf(' · ');
+  let p=(i<0?'':first.slice(i+3)).trim().replace(/^["'`]|["'`]$/g,'').replace(/\\/g,'/');
+  if(!p||p.length>300||/\s{2}|[<>|*?]/.test(p)||!/[^/]\.[\w-]{1,10}$|\/[^/.]+$/.test(p))return null;
+  const r=String(root||'').replace(/\\/g,'/').replace(/\/+$/,'');
+  if(/^([a-z]:)?\//i.test(p)){if(!r||!p.toLowerCase().startsWith(r.toLowerCase()+'/'))return null;p=p.slice(r.length+1)}
+  p=p.replace(/^\.\//,'');
+  return p&&!p.split('/').includes('..')?p:null;
+}
+const {palette,roleTemplates:roles,hydrate,accessOf,memberRole,maySend,requireEdge,effectiveRoleDefinition,isTeamMember}=require('./profiles.cjs');
+const roleHash=text=>require('node:crypto').createHash('sha1').update(String(text||'')).digest('hex').slice(0,12);
+function buildSoloHandoffPackage(s,teamId,session,taskId){
+  const team=(s.teams||[]).find(t=>t.id===teamId);
+  if(!team)throw Error('Takım bulunamadı.');
+  const sess=session||'';
+  const target=s.tasks.find(t=>t.id===taskId&&t.target===teamId&&(t.session||'')===sess);
+  if(!target)throw Error('Aktarılacak tek ajan görevi bulunamadı.');
+  const agentId=target.soloAgent||target.mention;
+  if(!agentId)throw Error('Bu görev tek ajan çalışması değil.');
+  const agent=(s.agents||[]).find(a=>a.id===agentId);
+  const roleId=agent?memberRole(team,agent):'';
+  const role=(s.roles||[]).find(r=>r.id===roleId);
+  const sessionTasks=s.tasks.filter(t=>t.target===teamId&&(t.session||'')===sess&&(t.created||0)<=(target.created||Date.now())).sort((a,b)=>(a.created||0)-(b.created||0));
+  const idx=sessionTasks.findIndex(t=>t.id===target.id);
+  const chain=[];
+  for(let i=idx;i>=0;i--){
+    const t=sessionTasks[i];
+    const owner=t.soloAgent||t.mention;
+    if(owner!==agentId||t.escalatedFrom)break;
+    chain.unshift(t);
+  }
+  if(!chain.length)chain.push(target);
+  const files=[...new Set(chain.flatMap(t=>t.edited||[]))];
+  const latestVerify=[...chain].reverse().find(t=>t.verification)?.verification||null;
+  const tasks=chain.map(t=>{
+    const rep=(s.reports||[]).findLast(r=>r.task===t.id);
+    const evs=(s.feed||[]).filter(e=>e.task===t.id&&['tool','test-pass','test-fail','done','error','handoff'].includes(e.type)).slice(-20);
+    return {
+      id:t.id,
+      title:t.title,
+      description:t.description,
+      status:t.status,
+      edited:[...(t.edited||[])],
+      verification:t.verification||null,
+      todos:t.todos?.items||[],
+      error:t.error||'',
+      report:rep?.text||'',
+      steps:evs.map(e=>`${e.title}${e.detail?' · '+String(e.detail).slice(0,220):''}`)
+    };
+  });
+  const agentName=agent?.name||agentId;
+  const roleName=role?.name||'Üye';
+  const summaryLines=[
+    `Tek ajan: ${agentName} (${roleName})`,
+    `Aktarılan görev sayısı: ${tasks.length}`,
+    files.length?`Düzenlenen dosyalar: ${files.join(', ')}`:'Düzenlenen dosya kaydı yok',
+    latestVerify?`Son test durumu: ${latestVerify.status==='passed'?'Geçti':'Kaldı'}${latestVerify.command?' ('+latestVerify.command+')':''}`:'Son test durumu: Çalıştırılmadı'
+  ];
+  const sections=tasks.map((t,i)=>[
+    `### Görev ${i+1}: ${t.title} [${t.status}]`,
+    `İstek: ${String(t.description||t.title).slice(0,1800)}`,
+    t.edited.length?`Değişen dosyalar: ${t.edited.join(', ')}`:'',
+    t.verification?`Doğrulama / Test: ${t.verification.status==='passed'?'Geçti':'Kaldı'}${t.verification.command?' — '+t.verification.command:''}`:'Doğrulama / Test: Çalıştırılmadı',
+    t.todos.length?`Yapılacaklar: ${t.todos.map(x=>`[${x.status}] ${x.text}`).join('; ')}`:'',
+    t.steps.length?`İşlem adımları:\n- ${t.steps.slice(-14).join('\n- ')}`:'',
+    t.error?`Hata / Uyarı: ${t.error}`:'',
+    t.report?`Ajan raporu:\n${String(t.report).slice(0,4500)}`:''
+  ].filter(Boolean).join('\n')).join('\n\n');
+  return {
+    taskId:target.id,
+    agentId,
+    agentName,
+    roleName,
+    files,
+    verification:latestVerify,
+    tasks,
+    summary:summaryLines.join(' · '),
+    promptText:`SOLO AGENT WORK HANDOFF PACKAGE\n${summaryLines.join('\n')}\n\n${sections}`
+  };
+}
 function fresh(project,{empty=false}={}){
   const agents=empty?[]:['Ada','Mert','Lina','Ege'].map((name,i)=>({id:id(),name,role:roles[i].id,engine:'codex',floor:1,color:palette[i],look:i,enabled:true,write:i===1,model:'',effort:'',fast:'',disabled:[]}));
   return hydrate({project,setup:false,seedRoles:!empty,floors:['Stüdyo'],agents,roles:empty?[]:structuredClone(roles),tasks:[],reports:[],decisions:[],feed:[],usage:{},notes:[],teams:empty?[]:[{id:'studio',name:'Stüdyo ekibi',members:agents.map(a=>a.id),lead:agents[0].id}],messages:[]});
@@ -9,9 +90,36 @@ function fresh(project,{empty=false}={}){
 const CONTEXT_OVERFLOW=/context[ _-]?(length|window)|too long|prompt is too long|maximum context|token limit/i;
 const LEDGER_BUDGET=6000,LEDGER_OUTPUT=600;
 const ledgerKey=(target,task)=>target+'|'+(task.session||'');
+// Forked/continued sessions inherit the origin session history up to the fork point.
+function sessionScope(s,target,session){
+  const scope=[];let id=session,upTo=Infinity;
+  for(let depth=0;depth<6;depth++){
+    scope.push({session:id,upTo});
+    const fork=(s.sessions||[]).find(v=>v.id===id&&v.target===target)?.fork;
+    if(!fork||scope.some(sc=>sc.session===fork.session))break;
+    id=fork.session;upTo=Math.min(upTo,Number(fork.upTo)||0);
+  }
+  return scope;
+}
+const sessionInstruction=(s,target,session)=>String((s.sessions||[]).find(v=>v.id===(session||'')&&v.target===target)?.instruction||'').trim();
+
+// File conflict guard: path-like tokens a job mentions (e.g. src/app.js, main.cjs).
+const fileMentions=text=>new Set((String(text||'').match(/[\w./-]*[\w-]\.[a-z][a-z0-9]{0,5}\b/gi)||[]).map(p=>p.replace(/^\.\//,'').toLowerCase()).filter(p=>!/^(e\.g|i\.e|vs)\b/.test(p)));
+// Split a wave of ready jobs: jobs whose mentioned files overlap an earlier job wait for the next wave.
+function splitConflicts(ready,canWrite=()=>true){
+  const run=[],wait=[],claimed=new Map();
+  for(const j of ready){
+    if(!canWrite(j)){run.push(j);continue}
+    const files=[...fileMentions(j.task)],hit=files.find(f=>claimed.has(f));
+    if(hit){wait.push({job:j,file:hit,with:claimed.get(hit)});continue}
+    files.forEach(f=>claimed.set(f,j.id));run.push(j);
+  }
+  return {run,wait};
+}
 function buildLedger(s,target,task,budget=LEDGER_BUDGET){
-  const summary=s.ledgerSummaries?.[ledgerKey(target,task)],head=summary?'Önceki özet (lider): '+summary.text:'';
-  const past=s.tasks.filter(t=>t.target===target&&t.id!==task.id&&(t.session||'')===(task.session||'')&&(!summary||(t.created||0)>summary.upTo)).sort((a,b)=>(a.created||0)-(b.created||0));
+  const scope=sessionScope(s,target,task.session||'');
+  const summary=scope.map(sc=>s.ledgerSummaries?.[target+'|'+sc.session]).find(v=>v),head=summary?'Önceki özet (lider): '+summary.text:'';
+  const past=s.tasks.filter(t=>t.target===target&&t.id!==task.id&&scope.some(sc=>(t.session||'')===sc.session&&(t.created||0)<=sc.upTo)&&(!summary||(t.created||0)>summary.upTo)).sort((a,b)=>(a.created||0)-(b.created||0));
   const entries=past.map(t=>{
     const report=s.reports.findLast(r=>r.task===t.id)?.text||'',lessons=report.split('\n').filter(l=>/^\s*(Karar|Ders):/.test(l)).map(l=>'  '+l.trim());
     const qa=s.decisions.filter(d=>d.task===t.id&&d.kind!=='plan'&&d.answer).map(d=>'  Soru: '+d.title.slice(0,200)+' → '+(d.by==='lead'?'Lider: ':'')+d.answer.slice(0,200));
@@ -55,6 +163,37 @@ function validatePlan(jobs,members,leader){
   return jobs;
 }
 const MAX_PLAN_REVISIONS=3;
+// Yapılandırılmış çıktı şemaları: Claude --json-schema, Codex --output-schema ile zorlar; diğer motorlar istemdeki JSON tarifine uyar.
+// Codex katı mod ister: tüm alanlar zorunlu, ek alan yok. "question" boş dizgeyse soru yoktur.
+// Boş iş listesi + dolu "reply" = liderin basit sohbete doğrudan yanıtı.
+const directReply=plan=>plan&&Array.isArray(plan.jobs)&&!plan.jobs.length&&typeof plan.reply==='string'&&plan.reply.trim()?plan.reply.trim():'';
+const strictObject=properties=>({type:'object',properties,required:Object.keys(properties),additionalProperties:false});
+const QUESTION_FIELD={type:'string',description:'Engelleyici soru yoksa boş dizge.'};
+const STRING_LIST={type:'array',items:{type:'string'}};
+const PLAN_SCHEMA=strictObject({plan:{type:'string'},reply:{type:'string',description:'Yalnız iş planlanmadan doğrudan yanıtlanan basit sohbet için; aksi halde boş.'},jobs:{type:'array',items:strictObject({id:{type:'string'},agent:{type:'string'},task:{type:'string'},after:STRING_LIST})},question:QUESTION_FIELD});
+const QA_SCHEMA=strictObject({passed:{type:'boolean'},report:{type:'string'},question:QUESTION_FIELD});
+const REVIEW_SCHEMA=strictObject({approved:{type:'boolean'},report:{type:'string'},decisions:STRING_LIST,lessons:STRING_LIST,revise:{type:'array',items:strictObject({job:{type:'string'},feedback:{type:'string'}})},question:QUESTION_FIELD});
+// Liderin revize listesinden yalnız plandaki işleri, tekilleştirerek ve geri bildirimle alır.
+const reviseTargets=(verdict,jobs)=>{
+  const seen=new Set(),out=[];
+  for(const r of (Array.isArray(verdict?.revise)?verdict.revise:[])){
+    const job=jobs.find(j=>j.id===String(r?.job||''));
+    if(!job||seen.has(job.id))continue;
+    seen.add(job.id);out.push({job,feedback:String(r?.feedback||'').trim().slice(0,1500)||'Liderin raporundaki eksikleri düzelt.'});
+  }
+  return out;
+};
+// Resume: continue an interrupted run inside the same native CLI session without resending the task.
+const resumePrompt=reason=>'Your previous run on this task was interrupted'+(reason?' ('+String(reason).slice(0,300)+')':'')+'. Continue from where you left off in this same session. Do not repeat finished steps; check the current state of the files first, then complete the task and give the final answer.';
+const RESUME_FALLBACK='This task was interrupted earlier and its CLI session is no longer available. Inspect existing changes in the project before continuing, do not redo finished work.';
+const MAX_MENTION_HANDOFFS=3;
+// Mention runs: a member may pass the work on with a final "Devir: @Ad - not" line.
+function parseHandoff(text,members){
+  const m=/^\s*Devir:\s*@?(.+?)\s*(?:\s[-—]\s*(.*))?$/im.exec(String(text||''));if(!m)return null;
+  const key=m[1].trim(),name=key.toLocaleLowerCase('tr');
+  const agent=members.find(a=>a.id===key||a.name.toLocaleLowerCase('tr')===name);
+  return agent?{agent,note:(m[2]||'').trim()}:null;
+}
 const PLAN_ACTIONS={approve:'Onaylandı',edit:'Düzenlendi',reject:'Reddedildi'};
 const planDetail=(jobs,byId)=>jobs.map(j=>(byId.get(j.agent)?.name||j.agent)+' · '+j.task).join('\n');
 class Office {
@@ -66,11 +205,39 @@ class Office {
     if(this.liveTimer)return;
     this.liveTimer=setTimeout(()=>{this.liveTimer=null;this.changed()},LIVE_THROTTLE_MS);this.liveTimer.unref?.();
   }
+  // Live todo list of the running agent; replaced wholesale on every update (CLIs resend the full list).
+  todos(agent,task,list){
+    if(!task||!Array.isArray(list))return;
+    task.todos={agent,time:Date.now(),items:list.slice(0,30).map(t=>({text:String(t.text||'').slice(0,240),status:String(t.status||'pending')}))};
+    this.changed();
+  }
+  // Verification badge: the latest test outcome wins (a fix followed by a green rerun clears an earlier failure).
+  verify(agent,task,{passed,command='',source='command'}){
+    if(!task||typeof passed!=='boolean')return;
+    const runs=(task.verification?.runs||0)+1;
+    task.verification={status:passed?'passed':'failed',source,command:String(command).slice(0,300),agent,time:Date.now(),runs};
+    this.event(passed?'test-pass':'test-fail',passed?'Testler geçti':'Testler kaldı',agent,task.id,String(command).slice(0,300),{source},true);
+    this.changed();
+  }
+  // Session-scoped isolated worktree (optional); falls back to the project root.
+  workdir(task){
+    const entry=this.s.sessions.find(x=>x.id===(task.session||"")&&x.target===task.target);
+    const dir=entry?.worktree?.path;
+    return dir&&require("node:fs").existsSync(dir)?dir:this.s.project;
+  }
   activity(agent,task,text){
     const b=this.busy.get(agent);if(b)b.activity=text;
     this.s.live={...this.s.live,[agent]:{kind:activityKind(text),text,task,time:Date.now()}};
     this.event('tool','Araç kullanımı',agent,task,text,{kind:this.s.live[agent].kind},true);
-    if(this.s.live[agent].kind==='yazıyor')this.onWrite?.();
+    if(this.s.live[agent].kind!=='yazıyor')return;
+    const t=this.s.tasks.find(x=>x.id===task),rel=t&&editedPath(text,this.workdir(t));
+    if(rel&&!(t.edited||[]).includes(rel))t.edited=[...(t.edited||[]),rel].slice(-MAX_EDITED_FILES);
+    if(rel){ // Live guard: warn when another busy agent wrote the same file on this task.
+      this.writers||=new Map();const key=task+'|'+rel,prev=this.writers.get(key);
+      if(prev&&prev!==agent&&this.busy.has(prev)){const team=this.s.teams.find(x=>x.id===t.target);this.event('conflict','Aynı dosyaya eş zamanlı yazım',team?.lead||agent,task,rel+': '+(this.s.agents.find(a=>a.id===prev)?.name||prev)+' ve '+(this.s.agents.find(a=>a.id===agent)?.name||agent))}
+      this.writers.set(key,agent);
+    }
+    this.onWrite?.();
   }
   message(target,who,text,task){
     this.s.messages.push({id:id(),time:Date.now(),target,who,text,task,session:this.runs.get(task)?.session??this.s.tasks.find(t=>t.id===task)?.session??''});this.s.messages=this.s.messages.slice(-1200);this.changed();
@@ -139,22 +306,49 @@ class Office {
     const fields={span,job:link.job||'solo',parents:(link.parents||[]).map(p=>p.span),from:[...new Set((link.parents||[]).map(p=>p.agent))],stage};
     this.busy.set(agent.id,{stage,task:task.id,since:start,team:!!team,leader:team?.lead===agent.id,role:role.name,span});
     this.event('turn-start',stage,agent.id,task.id,'',fields);
-    if(task.plan||task.approval)agent={...agent,access:task.plan?'read':task.approval,write:!task.plan&&task.approval!=='read'};
-    const nativeKey=JSON.stringify([target,task.session||'',agent.id,agent.engine,agent.model,agent.access,agent.disabled,agent.webMode,role.id,agent.handoffs,this.s.memoryMcp||[],team?.members,team?.paused]);
-    agent={...agent,memoryMcp:this.s.memoryMcp||[],resumeId:this.s.nativeSessions[nativeKey]};
-    let prompt=[require('./memory.cjs').context(this.s.project,task.title+' '+task.description),'You are '+agent.name+'. Role: '+role.name+'. Function: '+role.functionName+'. '+role.instructions,
-      !team&&require('./memory.cjs').read(this.s.project).active?'Only if there is a durable project decision or repeatable lesson worth retaining, end your answer with a short separate line starting Karar: or Ders:. Skip routine progress, credentials and personal data.':'',
-      agent.description?'Agent profile: '+agent.description:'',
-      team?.description?'Team purpose: '+team.description:'',
-      task.plan?'PLAN MODE. Inspect in read-only mode. Deliver a plan with steps and verification criteria; do not implement or edit files.':'',
+    // Plan mode is read-only only while planning; approved team jobs (link.exec) run with normal access.
+    const planning=!!task.plan&&!link.exec;
+    const inTeam=!!team&&isTeamMember(this.s,agent.id,team.id);
+    const hasAnyTeam=isTeamMember(this.s,agent.id);
+    if(planning||task.approval){
+      agent={...agent,access:planning?'read':task.approval,write:!planning&&task.approval!=='read'};
+    }else if(!inTeam&&!hasAnyTeam){
+      // Hiçbir takımda olmayan bağımsız ajanlar kısıtlama olmadan tam yetkiyle (Normal CLI gibi) çalışır.
+      agent={...agent,access:'full',write:true};
+    }
+    const workdir=this.workdir(task);
+    const roleDef=effectiveRoleDefinition(this.s,agent,inTeam?team:null);
+    const nativeKey=JSON.stringify([target,task.session||'',...(workdir!==this.s.project?[workdir]:[]),agent.id,agent.engine,agent.model,agent.access,agent.disabled,agent.webMode,role.id,roleHash(roleDef),inTeam?agent.handoffs:null,this.s.memoryMcp||[],inTeam?team?.members:null,inTeam?team?.paused:null]);
+    agent={...agent,memoryMcp:this.s.memoryMcp||[],resumeId:this.s.nativeSessions[nativeKey],schema:link.schema||undefined};
+    // Team members get notes for their own job; leader and solo turns use the whole task.
+    const mem=require('./memory.cjs'),isLead=inTeam&&team?.lead===agent.id,member=inTeam&&!isLead,memState=mem.read(this.s.project);
+    const injected=mem.inject(this.s.project,task.title+' '+task.description+(member?' '+String(input).slice(0,600):''));
+    // Every agent reads and applies its role definition; team membership & handoffs apply strictly to real team sessions.
+    const identity=inTeam
+      ?'You are '+agent.name+'. Role: '+role.name+'. Function: '+role.functionName+'. Team membership: member of team "'+team.name+'"'+(isLead?' (Team Leader).':'.')+'\nRole definition:\n'+roleDef
+      :'You are '+agent.name+', working independently one-on-one with the user (not in a team session). You have no team connection in this session: never trigger team handoffs, never delegate to teammates, and never ask a team leader to coordinate. Handle the task yourself.\nWorking role: '+role.name+' ('+role.functionName+').\nRole definition:\n'+roleDef+'\nMatch the effort to the request: answer greetings and short questions briefly without inspecting files.';
+    const profile=agent.description&&agent.description.trim()!==roleDef.trim()?'Agent profile: '+agent.description:'';
+    let prompt=[injected.text,identity,
+      (!inTeam||member)&&memState.active?mem.prompt:'',
+      profile,
+      inTeam&&team?.description?'Team purpose: '+team.description:'',
+      planning?'PLAN MODE. Inspect in read-only mode. Deliver a plan with steps and verification criteria; do not implement or edit files.':'',
+      agent.engine==='gemini'&&accessOf(agent)==='read'?'ANTIGRAVITY HEADLESS READ-ONLY MODE: Do NOT call run_command or any shell/terminal command (shell commands are denied in headless plan mode). Use only read_file if you need to inspect a file, or produce your response / JSON plan directly.':'',
       task.goal?'Delivery goal: '+task.goal:'',
+      sessionInstruction(this.s,task.target,task.session)?'Session instruction from the user (always apply): '+sessionInstruction(this.s,task.target,task.session):'',
       task.folders?.length?'Project folders selected by the user: '+task.folders.join(', '):'',
-      'Work only on the user task, inside the selected project. Never create or launch other agents. Team routing is handled by Katman. Respond in Turkish unless the task specifies another language. If a user decision is essential, respond solely with {"question":"..."}.',
+      'Work only on the user task, inside the selected project. Never create or launch other agents.'+(inTeam?' Team routing is handled by Katman.':'')+' Respond in Turkish unless the task specifies another language. If a user decision is essential, respond solely with {"question":"..."}.',
+      // Fresh CLI session (new fork/continuation or changed settings): carry earlier history as a ledger.
+      !agent.resumeId?ledger(this.s,target,task):'',
       'Project tools: '+require('./memory-tools.cjs').guide(this.s.project).join(' | '),
       'User task: '+(task.description?.startsWith(task.title)?task.description:task.title+'\n'+task.description),
       task.files?.length?'Attachments (absolute local paths): '+task.files.map(f=>f.path).join('\n'):'',
-      (agent.resumeId&&!team?'':input)].filter(Boolean).join('\n\n');
+      (agent.resumeId&&!inTeam?'':input)].filter(Boolean).join('\n\n');
+    const resuming=task.resuming&&this.runs.get(task.id)?.single;
+    const fullPrompt=resuming?prompt+'\n\n'+RESUME_FALLBACK:prompt;
+    if(resuming)prompt=agent.resumeId?resumePrompt(task.resuming.reason):fullPrompt;
     let outcome='error',recovered=false;
+    try{mem.record(this.s.project,injected.ids)}catch{}
     try{
       for(;;){
         const budget=this.runs.get(task.id)?.budget;
@@ -162,19 +356,21 @@ class Office {
         if(budget?.maxCost&&budget.cost>=budget.maxCost)throw Error('Bildirilen oturum maliyeti sınırı doldu.');
         if(budget)budget.turns++;
         let result;
-        try{result=await this.runner(agent,prompt,this.s.project,signal,detail=>this.activity(agent.id,task.id,detail),task.files||[])}
+        try{result=await this.runner(agent,prompt,workdir,signal,detail=>detail?.info?this.event('cli',String(detail.info.title||'CLI').slice(0,80),agent.id,task.id,String(detail.info.text||'').slice(0,600),detail.info.merge?{merge:true}:{},true):detail?.session?this.nativeSeen(nativeKey,agent.id,task,detail.session):detail?.todos?this.todos(agent.id,task,detail.todos):detail?.test?this.verify(agent.id,task,detail.test):typeof detail==='string'&&this.activity(agent.id,task.id,detail),task.files||[])}
         catch(e){
           if(recovered||!agent.resumeId||signal.aborted||!CONTEXT_OVERFLOW.test(String(e?.message||e)))throw e;
-          recovered=true;delete this.s.nativeSessions[nativeKey];agent={...agent,resumeId:undefined};const book=ledger(this.s,target,task);prompt=[prompt,input&&!prompt.includes(input)?input:'',book&&!prompt.includes(book)?book:''].filter(Boolean).join('\n\n');
+          recovered=true;delete this.s.nativeSessions[nativeKey];agent={...agent,resumeId:undefined};const book=ledger(this.s,target,task);prompt=[resuming?fullPrompt:prompt,input&&!prompt.includes(input)?input:'',book&&!prompt.includes(book)?book:''].filter(Boolean).join('\n\n');
           this.event('turn-recover','Bağlam doldu · oturum yenilendi',agent.id,task.id,'');if(budget)budget.turns--;continue;
         }
         if(budget&&Number.isFinite(result.cost))budget.cost+=result.cost;
-        if(result.sessionId){this.s.nativeSessions[nativeKey]=result.sessionId;agent.resumeId=result.sessionId}
+        if(result.sessionId){this.s.nativeSessions[nativeKey]=result.sessionId;agent.resumeId=result.sessionId;task.native={agent:agent.id,key:nativeKey}}
         task.metrics||=[];const u=result.usage||{};task.metrics.push({agent:agent.id,engine:agent.engine,tokens:Number(u.total_tokens??u.total??u.totalTokens??((u.input_tokens??u.input??0)+(u.output_tokens??u.output??0)))||0,known:!!result.usage,cost:result.cost??null});
         if(result.usage){const u=result.usage;const prev=this.s.usage[agent.id]||{tokens:0,turns:0};prev.tokens+=Number(u.total_tokens||u.total||u.totalTokens||((u.input_tokens||u.input||0)+(u.output_tokens||u.output||0)))||0;prev.turns++;this.s.usage[agent.id]=prev}
         const data=unpack(result.text);
         if(data?.question){const lead=team&&task.autoApprove?await this.leadAnswer(team,task,agent,String(data.question),signal):null;const answer=lead??await this.question(task,agent,data.question,signal);prompt+='\nSoru: '+data.question+'\n'+(lead?'Lider yanıtı: ':'Kullanıcı yanıtı: ')+answer;continue}
-        this.message(target,agent.id,result.text,task.id);outcome='ok';return result.text;
+        this.message(target,agent.id,result.text,task.id);outcome='ok';
+        if(member&&memState.active)try{mem.suggest(this.s.project,task,result.text,[],{author:{engine:agent.engine,agent:agent.name,role:role.name},confidence:50})}catch{}
+        return result.text;
       }
     }finally{
       this.busy.delete(agent.id);if(this.s.live?.[agent.id]){const {[agent.id]:_,...rest}=this.s.live;this.s.live=rest}if(link.record)link.record({span,agent:agent.id});
@@ -187,23 +383,49 @@ class Office {
     const byId=new Map(members.map(a=>[a.id,a]));
     const spans=new Map();
     const link=(job,parents=[])=>({job,parents:parents.map(k=>spans.get(k)).filter(Boolean),record:v=>spans.set(job,v)});
-    const roster=members.map(a=>({id:a.id,name:a.name,role:this.s.roles.find(r=>r.id===a.role)?.name,description:a.description,access:task.plan?'read':task.approval||accessOf(a),canHandOffTo:members.filter(dest=>maySend(a,dest)).map(dest=>dest.id)}));
+    const roster=members.map(a=>{
+      const rObj=this.s.roles.find(r=>r.id===a.role);
+      return {
+        id:a.id,
+        name:a.name,
+        role:rObj?.name,
+        functionName:rObj?.functionName||'',
+        roleDefinition:effectiveRoleDefinition(this.s,a,team).slice(0,1500),
+        description:a.description,
+        access:task.approval||accessOf(a),
+        canHandOffTo:members.filter(dest=>maySend(a,dest)).map(dest=>dest.id)
+      };
+    });
     const history=await this.compactLedger(lead,target,task,signal);
-    const planPrompt='Create a small executable plan for this exact roster: '+JSON.stringify(roster)+'. Use only these agent ids. Use parallel jobs for independent work; assign QA after implementation if relevant. Use disjoint files for parallel edits. For a trivial conversational task use the fewest jobs possible. Reply ONLY JSON {"plan":"short summary","jobs":[{"id":"a","agent":"member id","task":"specific task","after":[]}]}.\n'+(require('./memory.cjs').read(this.s.project).active?'Respect the shared project reference notes above: Karar notes are prior project decisions, Ders notes are lessons; plan around them unless the user task explicitly overrides them.\n':'')+history;
+    const escalated=task.escalatedFrom;
+    if(escalated)this.event('handoff','Tek ajan çalışması takıma devredildi',escalated.agentId||lead.id,task.id,escalated.summary||'');
+    const escalationBlock=escalated?[
+      escalated.promptText||'',
+      escalated.note?'Kullanıcının takıma devir notu: '+escalated.note:'',
+      escalated.preferSameAgent?'Kullanıcı tercihi: İncelemenin ardından gerekiyorsa işi aynı ajana ('+escalated.agentName+', id: '+escalated.agentId+') geri vererek sürdür.':'',
+      'TEAM ESCALATION INSTRUCTIONS: A single team member ('+escalated.agentName+', id: '+escalated.agentId+') worked independently and the user has now escalated their complete work history, actions, test outcomes and report to the team. First evaluate what was done, what passed/failed, and what is missing. Then decide in your plan whether to: (1) distribute follow-up/QA/review/fix jobs across team members, (2) assign targeted revision/continuation back to '+escalated.agentName+' (agent: "'+escalated.agentId+'"), or (3) if everything is already verified and complete, return "jobs":[] with your thorough evaluation in "reply".'
+    ].filter(Boolean).join('\n\n'):'';
+    const planPrompt=(escalationBlock?escalationBlock+'\n\n':'')+'Create a small executable plan for this exact roster: '+JSON.stringify(roster)+'. Base your delegation on each member\'s role and roleDefinition. Use only these agent ids. Use parallel jobs for independent work; assign QA after implementation if relevant. Use disjoint files for parallel edits. If the user message is trivial conversation (greeting, thanks, a short question about you or the team) that needs no files, tools or teammates, answer it yourself: return "jobs":[] and put your answer in "reply". Otherwise leave "reply" empty and plan jobs. Reply ONLY JSON {"plan":"short summary","reply":"","jobs":[{"id":"a","agent":"member id","task":"specific task","after":[]}],"question":""}.\n'+(require('./memory.cjs').read(this.s.project).active?'Respect the shared project reference notes above: Karar notes are prior project decisions, Ders notes are lessons; plan around them unless the user task explicitly overrides them.\n':'')+history;
     const routing=' Maximum planned jobs: '+(team.limits?.steps||30)+'. Every assignment requires leader-to-worker and worker-to-leader permission. Every dependency must permit producer-to-consumer handoff. QA can return a failed job only to a permitted recipient. Respect canHandOffTo.';
     const maxSteps=team.limits?.steps||30;
+    const detail=task.plan?' PLAN MODE: the user reviews this plan before anything runs. Make every job task detailed: concrete steps, files to touch and how the result is verified.':'';
     const draft=async(extra,stage,parents)=>{
-      let plan=unpack(await this.turn(lead,task,planPrompt+routing+extra,stage,signal,target,link('@plan',parents)));
-      let jobs;try{jobs=validatePlan(plan?.jobs,byId,lead)}catch(e){plan=unpack(await this.turn(lead,task,planPrompt+routing+extra+'\nPrevious plan invalid: '+e.message,'Planı düzeltiyor',signal,target,link('@plan',['@plan'])));jobs=validatePlan(plan?.jobs,byId,lead)}
+      let plan=unpack(await this.turn(lead,task,planPrompt+routing+detail+extra,stage,signal,target,{...link('@plan',parents),schema:PLAN_SCHEMA}));
+      const direct=directReply(plan);if(direct)return {plan,jobs:[],direct};
+      let jobs;try{jobs=validatePlan(plan?.jobs,byId,lead)}catch(e){plan=unpack(await this.turn(lead,task,planPrompt+routing+extra+'\nPrevious plan invalid: '+e.message,'Planı düzeltiyor',signal,target,{...link('@plan',['@plan']),schema:PLAN_SCHEMA}));jobs=validatePlan(plan?.jobs,byId,lead)}
       if(jobs.length>maxSteps)throw Error('Plan takımın görev adımı sınırını aşıyor.');
       return {plan,jobs};
     };
-    let {plan,jobs}=await draft('','Plan hazırlıyor',[]);
-    for(let revision=0;;revision++){
+    let {plan,jobs,direct}=await draft('','Plan hazırlıyor',[]);
+    // Hızlı yol: lider basit sohbeti kendisi yanıtladıysa iş, onay ve son inceleme açılmaz.
+    if(direct){this.event('handoff','Lider doğrudan yanıtladı',lead.id,task.id,'Plan gerekmedi');return direct}
+    // Plan mode off: the leader dispatches its plan at once. On: inline approval card first.
+    for(let revision=0;task.plan;revision++){
       const review=await this.reviewPlan(task,lead,plan,jobs,byId,maxSteps,signal);
       if(review.action!=='reject'){jobs=review.jobs;break}
       if(revision>=MAX_PLAN_REVISIONS)throw Error('Plan '+MAX_PLAN_REVISIONS+' revizyonda onaylanmadı.');
-      ({plan,jobs}=await draft('\nThe user rejected your previous plan '+JSON.stringify(jobs)+'. User feedback: '+(review.note||'(none)')+'\nRevise the plan accordingly.','Planı revize ediyor',['@plan']));
+      ({plan,jobs,direct}=await draft('\nThe user rejected your previous plan '+JSON.stringify(jobs)+'. User feedback: '+(review.note||'(none)')+'\nRevise the plan accordingly.','Planı revize ediyor',['@plan']));
+      if(direct)return direct;
     }
     let steps=0;
     const outputs=new Map();
@@ -217,12 +439,16 @@ class Office {
       if(qa){task.status='Kontrol';this.changed()}
       const upstream=JSON.stringify(j.after.map(handoff));
       const instruction=qa?'\nReturn only JSON {"passed":true|false,"report":"test results and evidence"}.':'';
-      return await this.turn(a,task,j.task+'\nHanded over work:\n'+upstream+'\n'+feedback+instruction,qa?'Teslimatı test ediyor':'Görevi yürütüyor',signal,target,link(j.id,[...new Set(['@plan',...j.after,...rework])]));
+      return await this.turn(a,task,j.task+'\nHanded over work:\n'+upstream+'\n'+feedback+instruction,qa?'Teslimatı test ediyor':'Görevi yürütüyor',signal,target,{...link(j.id,[...new Set(['@plan',...j.after,...rework])]),exec:true,...(qa?{schema:QA_SCHEMA}:{})});
     };
     while(outputs.size<jobs.length){
       const used=new Set();
       const ready=jobs.filter(j=>!outputs.has(j.id)&&j.after.every(k=>outputs.has(k))&&!used.has(j.agent)&&used.add(j.agent));
-      const completed=await Promise.all((team.limits?.parallel===false?ready.slice(0,1):ready).map(async j=>[j,await perform(j)]));
+      const canWrite=j=>{const a=members.find(x=>x.id===j.agent);return a&&a.access!=='read'&&this.s.roles.find(r=>r.id===a.role)?.kind!=='qa'};
+      const split=splitConflicts(ready,canWrite);
+      for(const x of split.wait)this.event('conflict','Dosya çakışması önlendi',team.lead,task.id,x.job.id+' işi '+x.with+' bitene kadar bekliyor ('+x.file+')');
+      const wave=split.run;
+      const completed=await Promise.all((team.limits?.parallel===false?wave.slice(0,1):wave).map(async j=>[j,await perform(j)]));
       for(const [j,result] of completed){
         let out=result;
         const a=members.find(x=>x.id===j.agent);
@@ -235,42 +461,107 @@ class Office {
             for(const prev of candidates)outputs.set(prev.id,await perform(prev,'QA feedback: '+out,[j.id]));
             out=await perform(j,'Retest the updated delivery.');
           }
-          if(unpack(out)?.passed!==true)throw Error('QA onayı alınamadı. '+out.slice(0,550));
+          const qa=unpack(out);
+          if(typeof qa?.passed==='boolean')this.verify(a.id,task,{passed:qa.passed,source:'qa',command:String(qa.report||'').slice(0,300)});
+          if(qa?.passed!==true)throw Error('QA onayı alınamadı. '+out.slice(0,550));
         }
         outputs.set(j.id,out);
       }
     }
     task.status='Kontrol';this.changed();
-    const summary=await this.turn(lead,task,'Review these handoffs recorded by the office and deliver an evidence-based final report. Return JSON {"approved":true|false,"report":"final report","decisions":["important decision"],"lessons":["repeatable lesson"]}. Keep decisions and lessons durable and few; skip routine progress, credentials and personal data.\n'+JSON.stringify([...outputs.keys()].map(handoff)),'Teslimi inceliyor',signal,target,link('@review',[...outputs.keys()]));
-    const verdict=unpack(summary);
+    const reviewPrompt='Review these handoffs recorded by the office and deliver an evidence-based final report. Return JSON {"approved":true|false,"report":"final report","decisions":["important decision"],"lessons":["repeatable lesson"],"revise":[{"job":"job id","feedback":"what to fix"}],"question":""}. If not approved and specific jobs can fix it, list them in "revise"; otherwise leave it empty. Keep decisions and lessons durable and few; skip routine progress, credentials and personal data.\n';
+    const review=async stage=>{const text=await this.turn(lead,task,reviewPrompt+JSON.stringify([...outputs.keys()].map(handoff)),stage,signal,target,{...link('@review',[...outputs.keys()]),exec:true,schema:REVIEW_SCHEMA});return {text,verdict:unpack(text)}};
+    let {text:summary,verdict}=await review('Teslimi inceliyor');
+    // Revize döngüsü: lider onaylamazsa belirttiği işler geri bildirimle yeniden yapılır, sonra yeniden incelenir.
+    for(let round=0;verdict?.approved!==true&&round<(team.limits?.reviews??2);round++){
+      const redo=reviseTargets(verdict,jobs).filter(r=>{const a=byId.get(r.job.agent);return !!a&&(a.id===lead.id||maySend(lead,a))});
+      if(!redo.length)break;
+      this.event('handoff','Lider revize istedi',lead.id,task.id,redo.map(r=>r.job.id+': '+r.feedback).join(' · ').slice(0,600));
+      for(const r of redo)outputs.set(r.job.id,await perform(r.job,'Leader review feedback: '+r.feedback+'\nPrevious result:\n'+String(outputs.get(r.job.id)||'').slice(0,4000),['@review']));
+      ({text:summary,verdict}=await review('Revizyonu inceliyor'));
+    }
     if(verdict?.approved!==true){this.s.decisions.push({id:id(),agent:lead.id,task:task.id,title:'Teslim için düzeltme gerekiyor',detail:verdict?.report||summary,time:Date.now(),status:'İncelenmeli'});throw Error(verdict?.report||'Lider teslimi onaylamadı.')}
     for(const title of (Array.isArray(verdict.decisions)?verdict.decisions:[]))this.s.decisions.push({id:id(),agent:lead.id,task:task.id,title:String(title),time:Date.now(),status:'Kaydedildi'});
     const lessons=(Array.isArray(verdict.lessons)?verdict.lessons:[]).map(l=>String(l).trim()).filter(Boolean).slice(0,5);
+    try{require('./memory.cjs').sessionNote(this.s.project,task.session||task.id,task.title,['Plan: '+String(plan?.plan||'').slice(0,600),'Tamamlanan işler: '+[...outputs.keys()].join(', '),'Sonuç: '+String(verdict.report||summary).slice(0,1200)].join('\n'))}catch{}
     return (verdict.report||summary)+(lessons.length?'\n\n'+lessons.map(l=>'Ders: '+l).join('\n'):'');
   }
+  async mentionRun(task,team,signal,target){
+    const members=this.s.agents.filter(a=>team.members.includes(a.id)&&a.enabled&&!team.paused?.includes(a.id)).map(a=>({...a,role:memberRole(team,a)}));
+    let agent=members.find(a=>a.id===task.mention);if(!agent)throw Error('Etiketlenen üye takımda değil veya kapalı.');
+    task.soloAgent=agent.id;
+    const allowConsult=task.soloConsult===true;
+    task.soloMode=allowConsult?'consult':'independent';
+    if(!allowConsult){
+      const soloGuide=[
+        'SINGLE-AGENT INDEPENDENT MODE: The user addressed you (@'+agent.name+') directly to handle this task independently inside the team chat.',
+        'Work completely on your own: do the analysis/implementation and run your own checks and tests yourself.',
+        'Do NOT contact the team leader or any other teammates, and do NOT hand off or delegate this task unless the user explicitly hands it to the team later.',
+        'When finished, present a clear Turkish report with these sections:\n- **Sonuç ve Yapılanlar**: özet ve değişen dosyalar\n- **Kontroller ve Testler**: çalıştırdığın kontroller/testler ve gerçek sonuçları\n- **Hatalar / Eksikler**: varsa açıkça belirt (yoksa "Yok")'
+      ].join('\n');
+      const input=[this.history(target,task,agent),soloGuide].filter(Boolean).join('\n\n');
+      return await this.turn(agent,task,input,'Tek başına yürütüyor',signal,target);
+    }
+    const others=()=>members.filter(m=>m.id!==agent.id&&maySend(agent,m)).map(m=>m.name).join(', ');
+    const guide=()=>{const list=others();return list?'The user addressed you directly with optional team consultation enabled. Handle the work yourself first, run your checks/tests, and report clearly. Only if another teammate must continue, end with one line "Devir: @Name - short note". Allowed: '+list+'.':'The user addressed you directly. Handle the task yourself and report the results and checks.'};
+    let input=[this.history(target,task,agent),guide()].filter(Boolean).join('\n\n'),text='';
+    for(let hop=0;;hop++){
+      text=await this.turn(agent,task,input,hop?'Devri sürdürüyor':'Etiketlendi',signal,target);
+      const next=parseHandoff(text,members);
+      if(!next||next.agent.id===agent.id||hop>=MAX_MENTION_HANDOFFS)return text;
+      if(!maySend(agent,next.agent)){this.event('handoff','Devir izni yok',agent.id,task.id,next.agent.name);return text}
+      this.event('handoff','Devredildi → '+next.agent.name,agent.id,task.id,next.note);
+      const from=agent;agent=next.agent;
+      input=[from.name+' handed this to you'+(next.note?': '+next.note:'.')+'\n'+from.name+': '+text.slice(-4000),guide()].join('\n\n');
+    }
+  }
   history(target,task,receiver){return this.s.messages.filter(m=>m.target===target&&m.task!==task.id&&(m.session??this.s.tasks.find(t=>t.id===m.task)?.session??'')===(task.session||'')&&(!receiver||m.who==='user'||this.s.agents.some(a=>a.id===m.who&&maySend(a,receiver)))).slice(-12).map(m=>(this.s.agents.find(a=>a.id===m.who)?.name||'Kullanıcı')+': '+m.text.slice(-1800)).join('\n')}
-  start(task,target){
+  // Resolves who would work on this task; throws on invalid selection, never mutates.
+  participants(task,target){
+    const team=this.s.teams.find(t=>t.id===target),owner=this.s.agents.find(a=>a.id===target);
+    const guest=!team&&owner&&task.responder&&task.responder!==target?this.s.agents.find(a=>a.id===task.responder&&a.enabled):null;
+    if(!team&&task.responder&&task.responder!==target&&!guest)throw Error('Seçilen ajan bulunamadı veya kapalı.');
+    const agent=guest||owner;
+    const mention=team&&task.mention?task.mention:'';
+    if(mention&&(!team.members.includes(mention)||team.paused?.includes(mention)||!this.s.agents.some(a=>a.id===mention&&a.enabled)))throw Error('Etiketlenen üye takımda değil veya kapalı.');
+    const route=team&&!mention&&task.autoHandoff!==false;
+    const ids=team?(mention&&!task.soloConsult?[mention]:(route||mention?team.members:[team.lead])).filter(k=>!team.paused?.includes(k)&&this.s.agents.some(a=>a.id===k&&a.enabled)):agent?.enabled?[agent.id]:[];
+    if(!ids.length||team&&!mention&&!ids.includes(team.lead))throw Error('Etkin ajan ve takım lideri seçimini kontrol et.');
+    return {team,agent,mention,route,ids};
+  }
+  isBusy(task,target){
+    const {ids}=this.participants(task,target);
+    return [...this.runs.values()].some(r=>ids.some(k=>r.ids.includes(k)));
+  }
+  // CLI reported its session id mid-run: persist it now so an interrupted run can resume the same session.
+  nativeSeen(key,agentId,task,sessionId){
+    if(this.s.nativeSessions[key]===sessionId)return;
+    this.s.nativeSessions[key]=sessionId;task.native={agent:agentId,key};this.changed();
+  }
+  resumable(task){return task.status==='Beklemede'&&!!task.native&&!!this.s.nativeSessions[task.native.key]}
+  start(task,target,{resume=false}={}){
     if(this.runs.has(task.id))throw Error('Kart zaten çalışıyor.');
-    const team=this.s.teams.find(t=>t.id===target),agent=this.s.agents.find(a=>a.id===target);
-    const route=team&&task.autoHandoff!==false;
-    const ids=team?(route?team.members:[team.lead]).filter(k=>!team.paused?.includes(k)&&this.s.agents.some(a=>a.id===k&&a.enabled)):agent?.enabled?[agent.id]:[];
-    if(!ids.length||team&&!ids.includes(team.lead))throw Error('Etkin ajan ve takım lideri seçimini kontrol et.');
+    const {team,agent,mention,route,ids}=this.participants(task,target);
+    if(resume&&task.status!=='Beklemede')throw Error('Yalnız yarıda kalan görev devam ettirilebilir.');
+    if(resume)task.resuming={reason:String(task.error||'').slice(0,300),at:Date.now()};else delete task.resuming;
     if([...this.runs.values()].some(r=>ids.some(k=>r.ids.includes(k))))throw Error('Seçilen ajan başka bir görevde çalışıyor.');
     const ctl=new AbortController();
     const limits=team?.limits,history=limits?this.s.tasks.filter(t=>t.target===target&&(t.session||'')===(task.session||'')).flatMap(t=>t.metrics||[]):[];
     const budget=limits?{maxTurns:limits.turns,maxCost:limits.cost,turns:history.length,cost:history.reduce((sum,m)=>sum+(m.cost||0),0)}:null;
-    this.runs.set(task.id,{ctl,ids,session:task.session||'',budget});task.target=target;task.status='Yapılıyor';task.error='';this.message(target,'user',task.description?.startsWith(task.title)?task.description:task.title+(task.description?'\n'+task.description:''),task.id);
+    this.runs.set(task.id,{ctl,ids,session:task.session||'',budget,single:!team});task.target=target;task.status='Yapılıyor';task.error='';
+    if(resume)this.event('resume',task.native&&this.s.nativeSessions[task.native.key]?'Kaldığı yerden devam ediyor · aynı oturum':'Kaldığı yerden devam ediyor · yeni oturum',team?.lead||agent?.id,task.id,'');
+    else this.message(target,'user',task.description?.startsWith(task.title)?task.description:task.title+(task.description?'\n'+task.description:''),task.id);
     const finish=async()=>{
       try{
         const receiver=team?this.s.agents.find(a=>a.id===team.lead):agent;
-        const report=route?await this.team(task,team,ctl.signal,target):await this.turn(receiver,task,this.history(target,task),'Görevi yürütüyor',ctl.signal,target);
+        const report=mention?await this.mentionRun(task,team,ctl.signal,target):route?await this.team(task,team,ctl.signal,target):await this.turn(receiver,task,this.history(target,task),'Görevi yürütüyor',ctl.signal,target);
         ctl.signal.throwIfAborted();
-        this.s.reports.push({id:id(),time:Date.now(),task:task.id,target,title:task.title,text:report});task.status='Bitti';
+        this.s.reports.push({id:id(),time:Date.now(),task:task.id,target,title:task.title,text:report,files:[...(task.edited||[])]});task.status='Bitti';
         this.event('done','Görev tamamlandı',team?.lead||agent?.id,task.id,report.slice(0,240));
       }catch(e){const cancelled=ctl.signal.aborted;ctl.abort();task.status='Beklemede';task.error=e.message;this.event('error',cancelled?'Görev durduruldu':'Görev beklemede',null,task.id,e.message)}
-      finally{while(ids.some(k=>this.busy.has(k)))await new Promise(r=>setTimeout(r,50));this.runs.delete(task.id);this.changed()}
+      finally{delete task.resuming;while(ids.some(k=>this.busy.has(k)))await new Promise(r=>setTimeout(r,50));this.runs.delete(task.id);this.changed()}
     };return finish();
   }
 }
-module.exports={Office,fresh,validatePlan,palette,unpack,ledger};
+module.exports={Office,sessionScope,sessionInstruction,fileMentions,splitConflicts,fresh,validatePlan,palette,unpack,ledger,parseHandoff,editedPath,buildSoloHandoffPackage};
 

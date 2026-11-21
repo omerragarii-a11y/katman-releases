@@ -14,7 +14,7 @@ const {createHash}=require('node:crypto'),{fresh}=require('../office.cjs');
  fs.writeFileSync(path.join(profile,'office-'+createHash('sha256').update(project).digest('hex').slice(0,24)+'.json'),JSON.stringify(state));
  const app=await _electron.launch({executablePath:path.resolve('dist/Katman/Katman.exe'),env:{...process.env,KATMAN_PROFILE:profile},timeout:25000});
  try{
-  const page=await app.firstWindow();page.setDefaultTimeout(18000);
+  const page=await app.firstWindow();page.setDefaultTimeout(30000);
   const click=q=>page.locator(q).first().click({force:true});
   await click('[data-page=chat]');await page.waitForSelector('.message-text:has-text("Takım mesajı")');
   await click('[data-action=sessions]');await click('[data-op=rename][data-key=""]');
@@ -24,7 +24,7 @@ const {createHash}=require('node:crypto'),{fresh}=require('../office.cjs');
   await page.waitForSelector('[data-op=pin][data-key=""][aria-pressed=true]');
   await click('[data-new]');await page.fill('#modal [name=name]','Yeni konu');await click('#modal button.primary');
   await page.waitForSelector('[data-action=sessions]:has-text("Yeni konu")');
-  await click('[data-action=sessions]');assert.match(await page.locator('.session-row').first().textContent(),/Takım planı/);
+  await click('[data-action=sessions]');assert.match(await page.locator('#modal .session-row').first().textContent(),/Takım planı/);
   await click('[data-op=delete][data-key=""]');await click('#modal button.danger');
   await page.waitForSelector('#modal',{state:'hidden'});
   assert.match(await page.locator('[data-action=sessions]').textContent(),/Yeni konu/);

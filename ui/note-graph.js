@@ -1,5 +1,23 @@
 import {esc,icon} from './shared.js';
+import {noteTypes,buildNoteGraph,layoutNoteGraph} from './note-links.js';
 const palette=['#69adbc','#b3a0df','#9acd9c','#e49984','#e5bf74','#b5b7ad','#80bcad','#d5a4b6'];
+export const typeColors={Bilgi:'#69adbc',Karar:'#b3a0df',Desen:'#80bcad',Bağlam:'#d5a4b6',Ders:'#9acd9c',Uyarı:'#e49984',Yapılacak:'#e5bf74',Referans:'#b5b7ad'};
+const MOC_COLOR='#c9ccc2';
+const controls=()=>'<div class="graph-controls">'+[[1.25,'Yakınlaştır','plus'],[.8,'Uzaklaştır','minus'],[0,'Görünümü sıfırla','rotate-ccw']].map(([v,name,glyph])=>'<button type="button" data-scale="'+v+'" aria-label="'+name+'">'+icon(glyph)+'</button>').join('')+'</div>';
+
+/** Memory note graph: type colours, tag/link/task edges, "Map of content" hubs. */
+export function noteGraph(notes){
+ if(!notes.length)return '<p class="mem-empty">Onaylanan notlar burada bağlantılarıyla görünür.</p>';
+ const model=buildNoteGraph(notes),nodes=layoutNoteGraph(model),ids=new Map(nodes.map((n,i)=>[n.id,i]));
+ const lines=model.edges.map(([a,b])=>'<line data-edge="'+ids.get(a)+','+ids.get(b)+'"/>').join('');
+ const node=n=>{const r=n.moc?7+Math.min(7,n.count*.6):4+Math.min(4,n.degree*.5);
+  return '<g class="graph-node'+(n.moc?' graph-moc':'')+'" role="button" tabindex="0" aria-label="'+esc(n.title)+'" data-graph-note="'+esc(n.id)+'" data-coords="'+n.pos.join(',')+'" data-label="'+esc(n.title)+'" data-detail="'+esc(String(n.detail).slice(0,1600))+'"><title>'+esc(n.title)+'</title><circle r="'+r.toFixed(1)+'" fill="'+(n.moc?MOC_COLOR:typeColors[n.type])+'"/>'+(n.moc?'<text y="'+(r+12).toFixed(1)+'">'+esc(n.title.slice(0,40))+'</text>':'')+'</g>'};
+ const legend=noteTypes.map(t=>'<span><i style="background:'+typeColors[t]+'"></i>'+t+'</span>').join('');
+ const hint=model.untagged?' · '+model.untagged+' etiketsiz not dağınık duruyor':'';
+ return '<section class="knowledge-graph note-graph"><div class="knowledge-top"><div class="knowledge-legend">'+legend+'</div>'+controls()+'</div>'
+  +'<div class="graph-scroll"><svg role="group" aria-label="Not bağlantı grafiği" viewBox="-365 -255 730 510"><ellipse rx="276" ry="142"/><g class="graph-edges">'+lines+'</g>'+nodes.map(node).join('')+'</svg></div>'
+  +'<div class="knowledge-foot"><span>'+notes.length+' not · '+model.edges.length+' bağlantı'+esc(hint)+'</span><small>Sürükle: döndür · Shift + sürükle: kaydır · Tekerlek: yakınlaştır</small></div><div id="graph-detail" class="bodytext" aria-live="polite"></div></section>';
+}
 export function graph(notes,code=null){
  const rows=code?code.nodes:notes.map(n=>({id:n.id,title:n.title,group:n.type,path:n.body+'\n'+n.source}));
  if(!rows.length)return '<p>Onaylanan notlar veya indekslenen kod burada görünür.</p>';
@@ -25,7 +43,7 @@ export function graph(notes,code=null){
  '<ellipse rx="276" ry="142"/><ellipse rx="148" ry="214"/><g class="graph-edges">'+path+'</g>'+nodes.map(n=>'<g class="graph-node" role="button" tabindex="0" aria-label="'+esc(n.title)+'" data-graph-note="'+esc(n.id)+'" data-coords="'+n.x+','+n.y+','+n.z+'" data-label="'+esc(n.title)+'" data-detail="'+esc(n.path.slice(0,1600))+'"><title>'+esc(n.title)+'</title><circle r="'+(code?3.6:5.6)+'" fill="'+n.color+'"/></g>').join('')+'</svg></div>'+
  '<div class="knowledge-foot"><span>'+esc(code?code.totalNodes+' düğüm · '+code.totalEdges+' bağlantı'+(shown.length<code.totalNodes?' · '+shown.length+' gösteriliyor':''):shown.length+' not')+'</span><small>Sürükle: döndür · Shift + sürükle: kaydır · Tekerlek: yakınlaştır</small></div><div id="graph-detail" class="bodytext" aria-live="polite"></div></section>';
 }
-export function bindGraph(form){
+export function bindGraph(form,onOpen=null){
  const svg=form.querySelector('.graph-scroll svg');if(!svg)return;
  const nodes=[...svg.querySelectorAll('[data-coords]')],edges=[...svg.querySelectorAll('[data-edge]')];
  const positions=nodes.map(n=>n.dataset.coords.split(',').map(Number));
@@ -54,7 +72,7 @@ export function bindGraph(form){
   if(g&&!drag?.moved)select(g);
   drag=null;
  };
- function select(g){form.querySelector('#graph-detail').textContent=g.dataset.label+'\n'+g.dataset.detail}
+ function select(g){form.querySelector('#graph-detail').textContent=g.dataset.label+'\n'+g.dataset.detail;onOpen?.(g.dataset.graphNote)}
  for(const g of nodes)g.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();select(g)}};
  draw();
 }

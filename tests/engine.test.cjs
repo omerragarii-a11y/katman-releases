@@ -17,7 +17,8 @@ test('Sohbetteki web tercihi sağlayıcının yerleşik araç ayarına ulaşır'
   assert.ok(args('codex','on').flags.includes('web_search="live"'));
   assert.ok(args('codex','off').flags.includes('web_search="disabled"'));
   assert.ok(args('claude','off').flags.includes('WebFetch'));
-  assert.match(args('gemini','off').policy,/google_web_search"\ndecision = "deny"/);
+  const agyFlags=args('gemini','off').flags;
+  assert.deepEqual(JSON.parse(agyFlags[agyFlags.indexOf('--settings')+1]).permissions.deny,['web_search(*)','read_url(*)']);
   assert.equal(JSON.parse(args('opencode','on').extraEnv.OPENCODE_CONFIG_CONTENT).permission.webfetch,'allow');
 });
 
@@ -57,23 +58,36 @@ test('Claude passes isolated native settings and denies additional workers',t=>{
   assert(flags.includes('mcp__testlocal__*'));assert(flags.includes('Agent'));assert(flags.includes('Task'));
 });
 
-test('Gemini skill deny policy matches exact argument and blocks delegated agents',t=>{
-  const {root,write}=fixture(t);write('.gemini/skills/studio.test/SKILL.md','skill');write('.gemini/settings.json','{"mcpServers":{"test-local":{"command":"example"}}}');
-  const {flags,policy}=invocation({engine:'gemini',disabled:['skills:studio.test','mcp:test-local']},'hello',root);
-  const rules=parse(policy).rule;assert(rules.some(r=>r.toolName==='invoke_agent'&&r.decision==='deny'));
-  const rule=rules.find(r=>r.toolName==='activate_skill');
-  assert.equal(rule.decision,'deny');const matcher=new RegExp(rule.argsPattern);
-  assert(matcher.test('{"name":"studio.test"}'));assert(!matcher.test('{"name":"studioXtest"}'));
-  assert(flags.includes('--allowed-mcp-server-names'));assert(!flags.includes('test-local'));
+test('Antigravity görevi stdin NDJSON user mesajı olarak alır ve oturumu sürdürür',()=>{
+  const task='çok satırlı\ngörev "tırnak"';
+  const {flags,prompt}=invocation({engine:'gemini',model:'gemini-3.8-flash-low',resumeId:'abc-123',access:'write',disabled:['skills:*']},task,process.cwd());
+  assert.deepEqual(JSON.parse(prompt),{event:'user',message:{role:'user',content:task}});
+  assert.ok(prompt.endsWith('\n'));
+  assert.deepEqual(flags.slice(0,6),['-p','','--input-format','stream-json','--output-format','stream-json']);
+  for(const [flag,value] of [['--model','gemini-3.8-flash-low'],['--conversation','abc-123'],['--mode','accept-edits']])assert.equal(flags[flags.indexOf(flag)+1],value);
+  assert(flags.includes('--disable-slash-commands'));
+  assert.equal(invocation({engine:'gemini',access:'read'},'x',process.cwd()).flags.at(-1),'plan');
+  assert(invocation({engine:'gemini',access:'full'},'x',process.cwd()).flags.includes('--dangerously-skip-permissions'));
+});
+
+test('Antigravity olayları yanıt, etkinlik ve hata olarak çözülür',()=>{
+  const step=u=>({event:'step_update',step_update:{conversation_id:'c1',...u}});
+  assert.equal(decode('gemini',step({step_type:'tool',state:'ACTIVE',tool_name:'run_command',tool_info:{parameters:{CommandLine:'echo selam'}}})).activity,'run_command · echo selam');
+  assert.equal(decode('gemini',step({step_type:'tool',state:'DONE',tool_name:'read_file'})).activity,'');
+  const ok=decode('gemini',{event:'result',result:{status:'SUCCESS',response:'bitti\n',usage:{total_tokens:9}}});
+  assert.equal(ok.response,'bitti\n');assert.equal(ok.usage.total_tokens,9);assert.equal(ok.error,null);
+  assert.match(decode('gemini',{event:'result',result:{status:'ERROR',error:'stream input bozuk'}}).error,/stream input bozuk/);
+  assert.match(decode('gemini',{event:'result',result:{status:'SUCCESS',response:'',denied_actions:[{action:'command'}]}}).error,/izin verilmeyen.*command/);
 });
 
 test('OpenCode reads JSONC safely, extracts variants and sets process-scoped permissions',t=>{
   const {root,write}=fixture(t);write('.opencode/skills/sample-skill/SKILL.md','skill');
   write('opencode.jsonc','{ // comment\n "mcp":{"hello":{"url":"https://test.invalid/a//b","enabled":true},}, "plugin": ["@studio/tool", ["pkg", {"sample":"omitted"}],], }');
   const inv=config('opencode',root);assert(inv.mcp.includes('hello'));assert(inv.plugins.includes('@studio/tool'));assert(!JSON.stringify(inv).includes('test.invalid'));
-  const {flags,extraEnv}=invocation({engine:'opencode',effort:'balanced',disabled:['skills:sample-skill','mcp:hello','plugins:*']},'hi',root);
-  assert(flags.includes('--pure'));assert(flags.includes('balanced'));
+  const {flags,extraEnv}=invocation({engine:'opencode',model:'openai/gpt-5',effort:'high',access:'full',disabled:['skills:sample-skill','mcp:hello','plugins:*']},'hi',root);
+  assert(flags.includes('openai/gpt-5#high'));assert(flags.includes('--auto'));assert(!flags.includes('--pure'));
   const content=JSON.parse(extraEnv.OPENCODE_CONFIG_CONTENT);assert.equal(content.permission.task,'deny');
+  assert.deepEqual(content.plugin,[]);
   assert.equal(content.mcp.hello.enabled,false);assert.equal(content.permission.skill['sample-skill'],'deny');
   assert.deepEqual(openModels('provider/large\n{\n"name":"Large", "variants":{"high":{},"off":{"disabled":true}}\n}\nprovider/mini\n{\n"name":"Mini"\n}'),[{id:'provider/large',name:'Large',efforts:['high']},{id:'provider/mini',name:'Mini',efforts:[]}]);
 });
@@ -88,10 +102,10 @@ test('CLI output keeps binary Git status and model event types separate',async()
 });
 
 test('missing engines still expose official install and update actions',async t=>{
-  const {root}=fixture(t),old=process.env.PATH;
-  process.env.PATH=root;t.after(()=>{process.env.PATH=old});
+  const {root}=fixture(t),old=process.env.PATH,local=process.env.LOCALAPPDATA;
+  process.env.PATH=root;process.env.LOCALAPPDATA=root;t.after(()=>{process.env.PATH=old;process.env.LOCALAPPDATA=local});
   const result=await inspect('gemini',root);
-  assert.equal(result.installed,false);assert.match(result.installCommand,/@google\/gemini-cli@latest/);assert.equal(result.controls.skills,'individual');
+  assert.equal(result.installed,false);assert.match(result.installCommand,/antigravity\.google/);assert.equal(result.updateCommand,'agy update');assert.equal(result.controls.skills,'individual');
 });
 
 test('native attachment arguments preserve literal filenames and use supported media',t=>{

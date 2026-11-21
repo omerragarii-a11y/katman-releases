@@ -1,17 +1,22 @@
 const {app,BrowserWindow,ipcMain,dialog,Notification,shell,Menu,clipboard,Tray}=require('electron');
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
 const {randomUUID}=require('node:crypto');
-const {Office,fresh,palette}=require('./office.cjs');
-const {engines,inspect,call,resolveTool,observedQuota}=require('./engine.cjs');
+const {Office,fresh,palette,buildSoloHandoffPackage}=require('./office.cjs');
+const {engines,FALLBACK_MODELS,inspect,scanCapabilities,claudeQuota,codexQuota,call,resolveTool,observedQuota,execute,stopHandshakes}=require('./engine.cjs');
+const {NormalChatManager,normalizeNormalChats}=require('./normal-chat.cjs');
+const {nextWait}=require('./quota.cjs');
+const notify=require('./notify.cjs');
 if(process.env.KATMAN_PROFILE)app.setPath('userData',path.resolve(process.env.KATMAN_PROFILE));
-let win,tray,quitting=false,updateTimer,office,engineData={},scan,saveTimer,sendTimer,documentFile,preferences,lastScan=0;
+let win,tray,quitting=false,updateTimer,office,normalChat,engineData={},scan,saveTimer,sendTimer,documentFile,preferences,lastScan=0;
 const terminals=new Map();
 function showWindow(){if(!win||win.isDestroyed())return;if(win.isMinimized())win.restore();win.show();win.focus()}
 if(!app.requestSingleInstanceLock()){app.exit(0);return}
 app.on('second-instance',()=>{showWindow()});
-const memory=require('./memory.cjs'),memoryTools=require('./memory-tools.cjs');
+const memory=require('./memory.cjs'),memoryTools=require('./memory-tools.cjs'),gardener=require('./gardener.cjs'),termDir=require('./term-dir.cjs'),kanbanTransfer=require('./kanban-transfer.cjs');
+memoryTools.configure({dir:()=>path.join(app.getPath('userData'),'araclar')});
+const GARDEN_TIMEOUT=10*60*1000;let gardenRun=null;
 const root=()=>office.s.project;
-const snapshot=()=>({...office.s,projects:preferences.projects,busy:Object.fromEntries(office.busy),running:[...office.runs.keys()],engines:Object.fromEntries(Object.entries(engineData).map(([id,e])=>[id,{...e,quota:{...e.quota,...observedQuota(id)}}])),scanning:!!scan,terminals:[...terminals.values()].map(({id,label,closed,startedAt,exitCode})=>({id,label,closed,startedAt,exitCode}))});
+const snapshot=()=>({...office.s,normalChats:office.s.normalChats||[],normalChatRunning:normalChat?[...normalChat.runs.keys()]:[],normalChatDefaults:preferences.normalChatDefaults||null,fallbackModels:FALLBACK_MODELS,projects:preferences.projects,busy:Object.fromEntries(office.busy),running:[...office.runs.keys()],engines:Object.fromEntries(Object.entries(engineData).map(([id,e])=>[id,{...e,quota:{...e.quota,...observedQuota(id)}}])),scanning:!!scan,terminals:[...terminals.values()].map(({id,label,cwd,closed,startedAt,exitCode,engine,model,effort,profile,working,workSince,activity})=>({id,label,cwd,closed,startedAt,exitCode,engine,model,effort,profile,working:!!working,workSince:workSince||0,activity:activity||''}))});
 const emit=(channel,data)=>{if(win&&!win.isDestroyed())win.webContents.send(channel,data)};
 function savePreferences(){
   const file=path.join(app.getPath('userData'),'preferences.json'),tmp=file+'.'+randomUUID();
@@ -80,14 +85,33 @@ function teamLimits(value={}){
   return {steps:integer(value.steps,1,30,12),turns:integer(value.turns,1,300,null),
     reviews:integer(value.reviews,0,10,2),parallel:value.parallel!==false,cost:Number(value.cost)>0&&Number(value.cost)<=1000?Number(value.cost):null};
 }
-function changed(){if(!saveTimer)saveTimer=setTimeout(save,350);if(!sendTimer)sendTimer=setTimeout(()=>{sendTimer=null;emit('state',snapshot())},100)}
+function changed(){if(!saveTimer)saveTimer=setTimeout(save,350);if(!sendTimer)sendTimer=setTimeout(()=>{sendTimer=null;emit('state',snapshot());notifyNew()},100)}
+// Masaüstü bildirimi: yalnız pencere arka plandayken; proje değişince mevcut olaylar sessizce tohumlanır.
+const NOTICE_BURST=3,liveNotices=new Set();
+let noticeSeen=new Set(),noticeProject=null;
+function notifyNew(){
+  if(!office)return;
+  const seed=office.s.project!==noticeProject;
+  if(seed){noticeProject=office.s.project;noticeSeen=new Set()}
+  const list=notify.fresh(office.s,noticeSeen,{seed});
+  if(!list.length||!notify.background(win)||!Notification.isSupported())return;
+  for(const e of list.slice(-NOTICE_BURST)){
+    const n=new Notification({title:e.title,body:e.body,silent:e.key.startsWith('done:')});
+    const drop=()=>liveNotices.delete(n);liveNotices.add(n);
+    n.on('close',drop);
+    n.on('click',()=>{drop();if(!win||win.isDestroyed())return;if(win.isMinimized())win.restore();win.show();win.focus();emit('focus-chat',e.target)});
+    n.show();
+  }
+}
 function setProject(folder){
   const base=app.getPath('userData');
   const f=projectDocument(folder);let s;
-  if(fs.existsSync(f)){s=JSON.parse(fs.readFileSync(f,'utf8'));for(const task of s.tasks)if(['Yapılıyor','Kontrol'].includes(task.status)&&task.active){task.status='Beklemede';task.active=false;task.error='Önceki oturum kapandı.'}for(const d of s.decisions)if(['Yanıt bekleniyor','Onay bekliyor'].includes(d.status))d.status='Oturum kapandı'}else{
+  if(fs.existsSync(f)){s=JSON.parse(fs.readFileSync(f,'utf8'));for(const task of s.tasks)if(['Yapılıyor','Kontrol'].includes(task.status)&&task.active){task.status='Beklemede';task.active=false;task.interrupted=true;task.error='Yarım kaldı: uygulama kapandı.'}for(const task of s.tasks)if(task.queued){delete task.queued;task.status='Beklemede';task.error='Sıradayken uygulama kapandı.'}for(const task of s.tasks)if(task.quotaWait){delete task.quotaWait;delete task.quotaTries}for(const d of s.decisions)if(['Yanıt bekleniyor','Onay bekliyor'].includes(d.status))d.status='Oturum kapandı'}else{
     s=fresh(folder,{empty:true});s.setup=!!preferences.setup;
   }
-  if(office)save();mergeShared(s);documentFile=f;office=new Office(s,changed);watchLiveDiff(office);preferences.folder=folder;
+  if(office)save();s.normalChats=normalizeNormalChats(s.normalChats);mergeShared(s);documentFile=f;office=new Office(s,changed);watchLiveDiff(office);
+  normalChat=new NormalChatManager(()=>office.s,changed,execute,{getEngineData:()=>engineData,onDefaults:d=>{preferences.normalChatDefaults=d;savePreferences()},onWrite:()=>office?.onWrite?.()});
+  preferences.folder=folder;
   preferences.projects||=[{id:randomUUID(),name:path.basename(folder),description:'',folder,operations:[]}];
   savePreferences();changed();
 }
@@ -114,20 +138,56 @@ async function checkEngineUpdate(key,data){
     changed();
   }catch{}
 }
-function endTerminal(){for(const t of terminals.values())if(!t.closed)try{t.p.kill()}catch{}terminals.clear()}
-function makeTerminal(id='shell',label='PowerShell',command=''){
+function endTerminal(){for(const t of terminals.values()){clearTimeout(t.workTimer);if(!t.closed)try{t.p.kill()}catch{}}terminals.clear()}
+const {stripVTControlCharacters}=require('node:util');
+const TERM_IDLE_MS=2600;
+function markTerminalIdle(t){
+  clearTimeout(t.workTimer);t.workTimer=null;
+  if(!t.working&&!t.activity)return;
+  t.working=false;t.workSince=0;t.activity='';t.submittedAt=0;changed();
+}
+function makeTerminal(id='shell',label='PowerShell',command='',meta={}){
   const existing=terminals.get(id);if(existing&&!existing.closed)return existing;
-  const pty=require('node-pty'),cmd=resolveTool('pwsh')?.file||'powershell.exe';
-  const args=['-NoLogo','-NoProfile'];if(command)args.push('-Command',command);
-  const p=pty.spawn(cmd,args,{cwd:root(),cols:100,rows:28,name:'xterm-256color',env:{...process.env,TERM:'xterm-256color'}});
-  let complete;const finished=new Promise(resolve=>complete=resolve);const t={id,label,p,closed:false,finished,startedAt:Date.now(),output:''};p.onExit(complete);terminals.set(id,t);changed();
-  const write=data=>{if(terminals.get(id)===t){if(id.startsWith('op-'))t.output=(t.output+data).slice(-64000);emit('terminal',{id,data})}};
-  p.onData(write);p.onExit(async({exitCode})=>{if(terminals.get(id)!==t)return;t.closed=true;t.exitCode=exitCode;write('\r\n[Oturum kapandı · '+exitCode+']\r\n');changed();if(command&&!id.startsWith('op-')){if(scan)await scan;void refresh(true)}});
+  const pty=require('node-pty');
+  const cwd=meta.cwd?termDir.resolveDir(meta.cwd,root()):root();
+  const cols=Number.isFinite(Number(meta.cols))?Math.max(16,Math.min(500,Math.floor(Number(meta.cols)))):120;
+  const rows=Number.isFinite(Number(meta.rows))?Math.max(4,Math.min(200,Math.floor(Number(meta.rows)))):32;
+  let spawnCmd,spawnArgs;
+  if(meta.file){
+    spawnCmd=meta.file;
+    spawnArgs=Array.isArray(meta.argv)?meta.argv:[];
+  }else{
+    spawnCmd=resolveTool('pwsh')?.file||'powershell.exe';
+    spawnArgs=['-NoLogo','-NoProfile'];if(command)spawnArgs.push('-Command',command);
+  }
+  const p=pty.spawn(spawnCmd,spawnArgs,{cwd,cols,rows,name:'xterm-256color',env:{...process.env,TERM:'xterm-256color',COLORTERM:'truecolor'}});
+  let complete;const finished=new Promise(resolve=>complete=resolve);const t={id,label,p,cwd,closed:false,finished,startedAt:Date.now(),output:'',engine:meta.engine||'',model:meta.model||'',effort:meta.effort||'',profile:meta.profile||(meta.engine?'':'powershell'),working:false,workSince:0,submittedAt:0,activity:'',workTimer:null};p.onExit(complete);terminals.set(id,t);changed();
+  const write=data=>{if(terminals.get(id)===t){
+    if(id.startsWith('op-'))t.output=(t.output+data).slice(-64000);
+    if(t.engine&&t.submittedAt&&!t.closed){
+      const clean=stripVTControlCharacters(String(data||'')).replace(/[\r\n]+/g,' ').trim();
+      const elapsed=Date.now()-t.submittedAt;
+      if(t.working||(elapsed>=80&&(clean.length>=2||data.length>=16))){
+        const wasWorking=t.working;
+        const nextAct=termDir.inferTermActivity(clean)||t.activity||'Çalışıyor';
+        const actChanged=nextAct!==t.activity;
+        t.working=true;t.workSince||=Date.now();t.activity=nextAct;
+        clearTimeout(t.workTimer);
+        t.workTimer=setTimeout(()=>{if(terminals.get(id)===t)markTerminalIdle(t)},TERM_IDLE_MS);
+        if(!wasWorking||actChanged)changed();
+      }
+    }
+    emit('terminal',{id,data});
+  }};
+  p.onData(write);p.onExit(async({exitCode})=>{if(terminals.get(id)!==t)return;clearTimeout(t.workTimer);t.workTimer=null;t.working=false;t.workSince=0;t.activity='';t.closed=true;t.exitCode=exitCode;write('\r\n[Oturum kapandı · '+exitCode+']\r\n');changed();if(command&&!id.startsWith('op-')){if(scan)await scan;void refresh(true)}});
   return t;
 }
 const str=(v,n=20000)=>typeof v==='string'?v.trim().slice(0,n):'';
 function required(v,n){const r=str(v,n);if(!r)throw Error('Gerekli alanı doldur.');return r}
-function free(){if(office.runs.size)throw Error('Önce çalışan görevleri tamamla veya durdur.')}
+// İlk görev başlığından kısa oturum adı.
+const SESSION_TITLE_MAX=48;
+const sessionTitle=t=>{const line=String(t||'').replace(/\s+/g,' ').trim()||'Yeni sohbet';return line.length>SESSION_TITLE_MAX?line.slice(0,SESSION_TITLE_MAX-1).trimEnd()+'…':line};
+function free(){if(office.runs.size||normalChat?.isBusy())throw Error('Önce çalışan görevleri veya sohbetleri tamamla ya da durdur.')}
 function editable(id){if(id&&[...office.runs.values()].some(r=>r.ids.includes(id)))throw Error('Bu ajan çalışırken ayarları değiştirilemez.')}
 function inside(rel){
   const dir=fs.realpathSync(root()),p=fs.realpathSync(path.resolve(dir,str(rel,4096)));
@@ -135,10 +195,40 @@ function inside(rel){
   return p;
 }
 const git=(args,extra)=>call('git',args,{cwd:root(),...extra});
-async function repo(){
+async function readGitHubIdentity(){
   try{
-    const [branch,raw,history,stash,upstream]=await Promise.all([git(['branch','--show-current']),git(['status','--porcelain=v1','-z','--untracked-files=all'],{encoding:'buffer'}),git(['log','-30','--format=%h%x09%ad%x09%s','--date=short']).catch(()=>''),git(['stash','list','--format=%gd%x09%s']).catch(()=>''),git(['rev-parse','--abbrev-ref','--symbolic-full-name','@{upstream}']).catch(()=>'')]);
-    return {branch,files:parseStatus(raw),history,stash,upstream};
+    const raw=await call('gh',['api','user'],{cwd:root(),timeout:4500});
+    const u=JSON.parse(String(raw||'{}'));
+    if(!u?.login)return null;
+    const login=String(u.login).trim();
+    const name=String(u.name||login).trim();
+    const email=String(u.email||(u.id?`${u.id}+${login}@users.noreply.github.com`:`${login}@users.noreply.github.com`)).trim();
+    return {login,name,email};
+  }catch{return null}
+}
+async function gitIdentity(dir=root()){
+  const opts={cwd:dir,timeout:4000};
+  const [name,email,gh]=await Promise.all([
+    git(['config','--get','user.name'],opts).catch(()=>''),
+    git(['config','--get','user.email'],opts).catch(()=>''),
+    readGitHubIdentity()
+  ]);
+  const n=String(name||'').trim(),em=String(email||'').trim();
+  return {name:n,email:em,githubLogin:gh?.login||'',githubName:gh?.name||'',githubEmail:gh?.email||'',githubConnected:Boolean(gh?.login),missing:!(n&&em)};
+}
+async function setGitIdentity(dir,{name,email,global=true}){
+  const n=required(name,120),em=required(email,200);
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em))throw Error('Geçerli bir e-posta adresi gir.');
+  const scope=global?['--global']:[];
+  await git(['config',...scope,'user.name',n],{cwd:dir});
+  await git(['config',...scope,'user.email',em],{cwd:dir});
+  return {name:n,email:em};
+}
+async function repo(dir=root()){
+  try{
+    const opts={cwd:dir};
+    const [branch,raw,history,stash,upstream,identity]=await Promise.all([git(['branch','--show-current'],opts),git(['status','--porcelain=v1','-z','--untracked-files=all'],{...opts,encoding:'buffer'}),git(['log','-30','--format=%h%x09%ad%x09%s','--date=short'],opts).catch(()=>''),git(['stash','list','--format=%gd%x09%s'],opts).catch(()=>''),git(['rev-parse','--abbrev-ref','--symbolic-full-name','@{upstream}'],opts).catch(()=>''),gitIdentity(dir)]);
+    return {branch,files:parseStatus(raw),history,stash,upstream,identity};
   }catch(e){return {noRepo:/not a git repository/i.test(String(e.stderr||e.message)),error:String(e.stderr||e.message).trim().slice(-1200),files:[]}}
 }
 function parseStatus(raw){const rows=String(raw).split('\0'),files=[];for(let i=0;i<rows.length;i++){const x=rows[i];if(!x)continue;files.push({code:x.slice(0,2),name:x.slice(3)});if(/[RC]/.test(x.slice(0,2)))i++}return files}
@@ -193,24 +283,78 @@ function preview(file){
   if(stat.size>1024*1024)return {text:'Önizleme sınırı 1 MB. Dosya boyutu '+Math.ceil(stat.size/1024)+' KB.'};
   const b=fs.readFileSync(file);return {text:b.includes(0)?'İkili dosya · '+b.length+' bayt':b.toString('utf8')};
 }
-function runTask(task,target){
+const MAX_QUEUED=5;
+// Starts queued messages oldest-first once their agents are free.
+function drainQueue(){
+  for(const t of office.s.tasks.filter(t=>t.queued).sort((a,b)=>a.queued-b.queued)){
+    if(office.runs.has(t.id)){delete t.queued;continue}
+    try{if(office.isBusy(t,t.target)||quotaHeld(t))continue;delete t.queued;runTask(t,t.target)}
+    catch(e){delete t.queued;t.status='Beklemede';t.error=e.message}
+  }
+}
+// Kota beklemesi: kotası dolan motorun görevi sıfırlanma saatinde aynı oturumla yeniden denenir.
+const quotaTimers=new Map();
+function engineOf(task){
+  const s=office.s,team=s.teams.find(t=>t.id===task.target);
+  return s.agents.find(a=>a.id===(team?team.lead:task.responder||task.target))?.engine||'';
+}
+// Aynı motorda kota bekleyen başka görev varsa yeni iş başlatılmaz, sıraya girer.
+function quotaHeld(task){
+  const engine=engineOf(task);
+  return !!engine&&office.s.tasks.some(t=>t.id!==task.id&&t.quotaWait&&t.quotaWait.engine===engine);
+}
+function clearQuota(task,{keepTries=false}={}){
+  clearTimeout(quotaTimers.get(task.id));quotaTimers.delete(task.id);delete task.quotaWait;if(!keepTries)delete task.quotaTries;
+}
+function scheduleQuota(old,task,target){
+  const engine=engineOf(task);
+  const wait=nextWait(task.error,task.quotaTries||0,Date.now(),{...engineData[engine]?.quota,...observedQuota(engine)});
+  if(!wait){delete task.quotaTries;return false}
+  task.quotaTries=wait.tries;task.quotaWait={until:wait.until,engine,known:wait.known};
+  old.event('quota','Kota doldu · '+new Date(wait.until).toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit'})+' sularında yeniden denenecek ('+wait.tries+'/3)',null,task.id,task.error.slice(0,240));
+  quotaTimers.set(task.id,setTimeout(()=>{
+    quotaTimers.delete(task.id);
+    if(old!==office||!task.quotaWait||task.status!=='Beklemede'||office.runs.has(task.id))return;
+    try{runTask(task,target,{resume:true})}catch(e){clearQuota(task);task.error=e.message;changed()}
+  },wait.until-Date.now()));
+  return true;
+}
+function runTask(task,target,options){
   if(!target)throw Error('Ajan veya takım seç.');
   const assigned=office.s.teams.find(t=>t.id===target);
   if(assigned?.workspace&&preferences.projects.find(x=>x.id===assigned.workspace)?.folder!==root())throw Error('Görevi başlatmak için önce takımın proje sohbetini aç.');
   const old=office;
-  const result=office.start(task,target);task.active=true;changed();
-  result.then(async()=>{task.active=false;changed();if(task.status!=='Bitti')return;
+  const result=office.start(task,target,options);clearQuota(task,{keepTries:true});task.active=true;changed();
+  result.then(async()=>{task.active=false;
+    const quota=task.status==='Beklemede'&&old===office&&scheduleQuota(old,task,target);
+    if(task.status!=='Beklemede'||!quota)delete task.quotaTries;
+    if(old===office)drainQueue();changed();if(task.status!=='Bitti')return;
     const report=old.s.reports.findLast(r=>r.task===task.id);
-    if(old===office&&Notification.isSupported())new Notification({title:'Katman · '+(old.s.agents.find(a=>a.id===target)?.name||old.s.teams.find(t=>t.id===target)?.name),body:task.title,silent:true}).show();
-    if(report){memory.suggest(old.s.project,task,report.text,old.s.decisions);report.memoryPending=memory.read(old.s.project).notes.some(n=>n.task===task.id&&n.status==='pending');changed();for(const k of old.s.autoIndexes||[])void memoryTools.index(old.s.project,k).catch(()=>{});const diff=await deliveryDiff(old.s.project);if(diff&&office===old){report.diff=diff;changed()}}
+    if(report){const team=old.s.teams.find(t=>t.id===target),author=old.s.agents.find(a=>a.id===(team?team.lead:target));memory.suggest(old.s.project,task,report.text,old.s.decisions,{author:author&&{engine:author.engine,agent:author.name,role:team?'Takım lideri':old.s.roles.find(r=>r.id===author.role)?.name},confidence:team?80:60});report.memoryPending=memory.read(old.s.project).notes.some(n=>n.task===task.id&&n.status==='pending');changed();for(const k of old.s.autoIndexes||[])void memoryTools.index(old.s.project,k).catch(()=>{});const diff=await deliveryDiff(old.s.project);if(diff&&office===old){report.diff=diff;changed()}}
   }).catch(err=>console.error('Teslim kaydı:',err.message));
 }
 const statuses=['Yapılacak','Yapılıyor','Kontrol','Bitti','Beklemede'];
 async function action(op,p={}){
   const s=office.s;
   switch(op){
-    case 'memoryMcp':{if(!memory.read(root()).active)throw Error('Hafızayı başlat.');s.memoryMcp||=[];const name=required(p.name,48);if(!/^[a-zA-Z][a-zA-Z0-9_-]*$/.test(name))throw Error('Sunucu adı harf ile başlamalı.');if(p.remove)s.memoryMcp=s.memoryMcp.filter(x=>x.name!==name);else{const u=new URL(required(p.url,2048));if(u.protocol!=='https:'||u.username||u.password||u.search)throw Error('Kimlik bilgisi içermeyen bir HTTPS MCP adresi gir.');s.memoryMcp=s.memoryMcp.filter(x=>x.name!==name).concat({name,url:u.href})}memory.change(root,m=>{m.mcp=s.memoryMcp});changed();return}
+    case 'memoryMcp':{s.memoryMcp||=[];const name=required(p.name,48);if(!/^[a-zA-Z][a-zA-Z0-9_-]*$/.test(name))throw Error('Sunucu adı harf ile başlamalı.');if(p.remove)s.memoryMcp=s.memoryMcp.filter(x=>x.name!==name);else{const u=new URL(required(p.url,2048));if(u.protocol!=='https:'||u.username||u.password||u.search)throw Error('Kimlik bilgisi içermeyen bir HTTPS MCP adresi gir.');s.memoryMcp=s.memoryMcp.filter(x=>x.name!==name).concat({name,url:u.href})}if(memory.read(root()).active)memory.change(root(),m=>{m.mcp=s.memoryMcp});changed();return}
     case 'memory':return memory.open(root());
+    case 'gardenStats':return {...gardener.stats(root()),superseded:gardener.superseded(root()),running:!!gardenRun};
+    case 'gardenAnalyze':case 'gardenSummary':{
+      if(gardenRun)throw Error('Bahçıvan zaten çalışıyor.');
+      const engine=required(p.engine,20);if(!engines[engine])throw Error('Geçersiz motor.');
+      const opts={engine,model:str(p.model,120),effort:str(p.effort,40)};
+      gardenRun=new AbortController();const timer=setTimeout(()=>gardenRun?.abort(),GARDEN_TIMEOUT);
+      try{return op==='gardenAnalyze'?await gardener.analyze(root(),root(),execute,opts,gardenRun.signal):(await gardener.summarize(root(),root(),execute,opts,gardenRun.signal),changed(),memory.read(root()))}
+      finally{clearTimeout(timer);gardenRun=null}
+    }
+    case 'gardenCancel':gardenRun?.abort();return;
+    case 'gardenApply':{if(!p.plan||typeof p.plan!=='object')throw Error('Plan gerekli.');const r=gardener.apply(root(),p.plan);changed();return r}
+    case 'gardenUndo':{const r=gardener.undo(root());changed();return r}
+    case 'memoryGlobal':{const g=memory.globalRoot(app.getPath('userData'));return p.op?memory.action(g,p.op,p):memory.open(g)}
+    case 'memoryShare':{const n=memory.read(root()).notes.find(n=>n.id===p.id);if(!n)throw Error('Geçersiz not.');const g=memory.globalRoot(app.getPath('userData'));if(!memory.read(g).active)memory.action(g,'init',{});return memory.action(g,'add',{title:n.title,body:n.body,type:n.type,tags:n.tags,source:path.basename(root())})}
+    case 'memoryCli':return p.engine?memory.linkCli(root(),String(p.engine)):memory.cliStatus(root());
+    case 'memoryExport':{const m=memory.read(root());if(!m.active)throw Error('Önce proje hafızasını başlat.');const r=await dialog.showSaveDialog(win,{defaultPath:path.join(app.getPath('downloads'),'katman-hafiza-'+path.basename(root())+'.'+(p.format==='json'?'json':'md')),filters:p.format==='json'?[{name:'JSON',extensions:['json']}]:[{name:'Markdown',extensions:['md']}]});if(r.canceled)return null;fs.writeFileSync(r.filePath,p.format==='json'?JSON.stringify(m.notes,null,2):fs.readFileSync(path.join(memory.location(root()),'MEMORY.md'),'utf8'));return r.filePath}
     case 'memoryAction':{const m=memory.action(root(),p.op,p);for(const r of s.reports)r.memoryPending=m.notes.some(n=>n.task===r.task&&n.status==='pending');changed();return m}
     case 'memoryFolder':{
       const dir=p.id?memoryTools.folder(root(),p.id):memory.location(root());
@@ -218,26 +362,55 @@ async function action(op,p={}){
       const error=await shell.openPath(dir);if(error)throw Error(error);return}
     case 'memoryGraph':return memoryTools.graphData(root(),p.id);
     case 'memoryPlugins':return memoryTools.list(root()).map(t=>({...t,auto:(s.autoIndexes||[]).includes(t.id)}));
-    case 'memoryTool':{if(!memory.read(root()).active)throw Error('Önce hafızayı başlat.');const dir=root(),k=p.id;if(!memoryTools.tools.includes(k))throw Error('Geçersiz araç.');
-      if(p.mode==='auto'){if(k==='rtk'||!memory.read(dir).plugins[k]?.linked)throw Error('İndeks aracı bağla.');s.autoIndexes=(s.autoIndexes||[]).filter(v=>v!==k);if(p.value)s.autoIndexes.push(k);changed();return}
-      if(p.mode==='unlink'){s.autoIndexes=(s.autoIndexes||[]).filter(v=>v!==k);memory.change(dir,m=>{if(m.plugins[k])m.plugins[k].linked=false});changed();return}
-      if(p.mode==='index')return memoryTools.index(dir,k);
-      if(p.mode==='install')return memoryTools.install(dir,k);
+    case 'memoryToolsDetect':return memoryTools.detect(root(),null,!!p.force);
+    case 'memoryTool':{const dir=root(),k=p.id;if(!memoryTools.tools.includes(k))throw Error('Geçersiz araç.');
+      const progress=job=>job.finally(()=>changed());
+      if(p.mode==='auto'){if(k==='rtk'||!memoryTools.state(dir)[k]?.linked)throw Error('İndeks aracı bağla.');s.autoIndexes=(s.autoIndexes||[]).filter(v=>v!==k);if(p.value)s.autoIndexes.push(k);changed();return}
+      if(p.mode==='unlink'){s.autoIndexes=(s.autoIndexes||[]).filter(v=>v!==k);memoryTools.unlink(dir,k);changed();return}
+      if(p.mode==='index')return progress(memoryTools.index(dir,k));
+      if(p.mode==='install')return progress(memoryTools.install(dir,k));
+      if(p.mode==='update')return progress(memoryTools.update(dir,k));
+      if(p.mode==='cancel')return memoryTools.cancel(dir,k);
+      if(p.mode==='check')return memoryTools.checkUpdate(dir,k);
       throw Error('Geçersiz eklenti işlemi.')
     }
     case 'session':{
       const target=required(p.target,90);
       if(!s.agents.some(a=>a.id===target)&&!s.teams.some(t=>t.id===target))throw Error('Sohbet hedefi bulunamadı.');
       if(p.mode==='new'){
-        const entry={id:randomUUID(),target,name:required(p.name,80),pinned:false};
+        const name=str(p.name,80);
+        const entry={id:randomUUID(),target,name:name||'Yeni sohbet',pinned:false,auto:!name};
         s.sessions.push(entry);changed();return entry.id;
       }
       const id=typeof p.id==='string'?p.id:null;
       const stored=s.sessions.find(entry=>entry.id===id&&entry.target===target);
       const entry=stored||(id===''?{id:'',target,name:'Genel sohbet',pinned:false}:null);
       if(!entry)throw Error('Oturum bulunamadı.');
-      if(p.mode==='rename'||p.mode==='pin'){
-        if(p.mode==='rename')entry.name=required(p.name,80);
+      if(p.mode==='fork'||p.mode==='compact'){
+        // Fork: history up to a message. Compact: whole history as a short ledger in a fresh CLI session.
+        let upTo=Date.now();
+        if(p.mode==='fork'){const t=s.tasks.find(t=>t.id===required(p.task,80)&&t.target===target&&(t.session||'')===id);if(!t)throw Error('Mesaj bu oturumda bulunamadı.');upTo=t.created||0}
+        else if(s.tasks.some(t=>t.target===target&&(t.session||'')===id&&office.runs.has(t.id)))throw Error('Oturumda görev çalışırken özetlenemez.');
+        const fresh={id:randomUUID(),target,name:((p.mode==='fork'?'Çatal: ':'Devam: ')+entry.name).slice(0,80),pinned:false,auto:false,fork:{session:id,upTo},instruction:entry.instruction||''};
+        s.sessions.push(fresh);changed();return fresh.id;
+      }
+      if(p.mode==='worktree'||p.mode==='merge'||p.mode==='discard'){
+        const wt=require('./worktree.cjs'),busy=s.tasks.some(t=>t.target===target&&(t.session||'')===id&&office.runs.has(t.id));
+        if(busy)throw Error('Oturumda görev çalışırken çalışma ağacı değiştirilemez.');
+        if(p.mode==='worktree'){if(entry.worktree)throw Error('Oturum zaten yalıtılmış.');entry.worktree=wt.create(root(),id||target)}
+        else{
+          if(!entry.worktree)throw Error('Oturumun çalışma ağacı yok.');
+          if(p.mode==='merge')wt.merge(root(),entry.worktree,entry.name);else wt.remove(root(),entry.worktree);
+          delete entry.worktree;
+        }
+        if(!stored)s.sessions.push(entry);
+        changed();return true;
+      }
+      if(p.mode==='instruction'){
+        entry.instruction=str(p.text,4000);
+        if(!stored)s.sessions.push(entry);
+      }else if(p.mode==='rename'||p.mode==='pin'){
+        if(p.mode==='rename'){entry.name=required(p.name,80);entry.auto=false}
         else entry.pinned=!entry.pinned;
         if(!stored)s.sessions.push(entry);
       }else if(p.mode==='delete'){
@@ -291,8 +464,8 @@ async function action(op,p={}){
       const teamFloor=destination.teams.find(t=>t.id===team.id)?.floor||Math.min(team.floor||1,destination.floors.length);
       let availableFloor=teamFloor;
       const occupied=n=>destination.teams.filter(t=>t.id!==team.id&&(t.floor||destination.agents.find(a=>a.id===t.lead)?.floor||1)===n).length;
-      if(occupied(availableFloor)>=4){
-        availableFloor=destination.floors.findIndex((_,i)=>occupied(i+1)<4)+1;
+      if(occupied(availableFloor)>=2){
+        availableFloor=destination.floors.findIndex((_,i)=>occupied(i+1)<2)+1;
         if(!availableFloor){destination.floors.push('Takım katı');availableFloor=destination.floors.length}
       }
       for(const agent of agents)if(!destination.agents.some(a=>a.id===agent.id))destination.agents.push({...agent,floor:availableFloor});
@@ -305,25 +478,54 @@ async function action(op,p={}){
       if(s.teams.some(t=>(t.floor||s.agents.find(a=>a.id===t.lead)?.floor)===n))throw Error('Önce bu kattaki takımları başka kata taşı.');
       for(const t of s.teams)if(t.floor>n)t.floor--;for(const a of people)a.floor=to;for(const a of s.agents)if(a.floor>n)a.floor--;s.floors.splice(n-1,1);break}
     case 'state':return snapshot();
-    case 'scan':void refresh(true);return;
+    case 'scan':void refresh(true);void Promise.all([claudeQuota({force:true}).then(q=>{if(q&&engineData.claude){engineData.claude.quota=q;changed()}}),codexQuota({force:true}).then(q=>{if(q&&engineData.codex){engineData.codex.quota=q;changed()}})]);return;
+    case 'refreshQuotas':{
+      const force=Boolean(p?.force);
+      const [cq,xq]=await Promise.all([claudeQuota({force}).catch(()=>null),codexQuota({force}).catch(()=>null)]);
+      if(cq&&engineData.claude)engineData.claude.quota=cq;
+      if(xq&&engineData.codex)engineData.codex.quota=xq;
+      changed();return snapshot();
+    }
+    case 'rescanCapabilities':{
+      const targets=p?.engine&&engines[p.engine]?[p.engine]:Object.keys(engines);
+      const project=root();
+      await Promise.all(targets.map(async k=>{
+        try{
+          const caps=await scanCapabilities(k,project);
+          if(project!==root())return;
+          const prev=engineData[k]||{id:k,...engines[k],installed:!!resolveTool(k),models:[],controls:{skills:'individual',plugins:k==='opencode'?'group':'individual',mcp:'individual'}};
+          engineData[k]={...prev,skills:caps.skills||[],plugins:caps.plugins||[],mcp:caps.mcp||[],additionalModels:caps.additionalModels||[]};
+        }catch{}
+      }));
+      changed();return snapshot();
+    }
     case 'setup':s.setup=true;preferences.setup=true;fs.writeFileSync(path.join(app.getPath('userData'),'preferences.json'),JSON.stringify(preferences));break;
     case 'project':{free();const r=await dialog.showOpenDialog(win,{properties:['openDirectory','createDirectory']});if(!r.canceled){endTerminal();setProject(fs.realpathSync(r.filePaths[0]));if(preferences.setup)office.s.setup=true;if(scan)await scan;void refresh()}break}
     case 'renameFloor':{const i=Number(p.floor)-1;if(!Number.isInteger(i)||!s.floors[i])throw Error('Kat bulunamadı.');s.floors[i]=required(p.name,40);break}
     case 'floor':s.floors.push(required(p.name,40));break;
     case 'role':{
       for(const a of s.agents.filter(a=>a.role===p.id||s.teams.some(t=>t.roleOverrides?.[a.id]===p.id)))editable(a.id);
-      const role={id:p.id||randomUUID(),name:required(p.name,60),functionName:str(p.functionName,80)||required(p.name,60),instructions:required(p.instructions,9000),kind:['lead','work','qa'].includes(p.kind)?p.kind:'work',template:str(p.template,80)};
+      const role={id:p.id||randomUUID(),name:required(p.name,60),functionName:str(p.functionName,80)||required(p.name,60),instructions:required(p.instructions,16000),kind:['lead','work','qa'].includes(p.kind)?p.kind:'work',template:str(p.template,80)};
       upsert(s.roles,role);if(shared().roles.some(r=>r.id===role.id)){shareRole(s,role.id);savePreferences()}break}
     case 'agent':{
       editable(p.id);const floor=Number(p.floor);if(!Number.isInteger(floor)||!s.floors[floor-1])throw Error('Kat seç.');
       if(s.agents.filter(a=>a.floor===floor&&a.id!==p.id).length>=40)throw Error('Bir katta en fazla 40 ajan çalışabilir.');
+      const isExistingInTeam=p.id&&s.teams.some(t=>t.members.includes(p.id));
+      if(!isExistingInTeam&&s.agents.filter(a=>a.floor===floor&&a.id!==p.id&&!s.teams.some(t=>t.members.includes(a.id))).length>=20)throw Error('Bu katta iki bireysel oda (20 masa) dolu. Yeni kat ekle veya başka kat seç.');
       if(!engines[p.engine])throw Error('Motor seç.');
       const scope=p.scope===undefined?s.agents.find(a=>a.id===p.id)?.scope||'project':p.scope==='global'?'global':'project';
       if(scope!=='global'&&shared().teams.some(t=>t.members.includes(p.id)))throw Error('Bu ajan global bir takımda. Önce takımdan çıkar.');
-      const template=require('./profiles.cjs').roleTemplates.find(r=>r.id===p.role);
-      if(!s.roles.some(r=>r.id===p.role)&&!template)throw Error('Rol seç.');
-      const a=require('./profiles.cjs').agentProfile(s,p,{id:p.id||randomUUID(),name:required(p.name,48),engine:p.engine,role:p.role,floor,model:str(p.model,200),effort:str(p.effort,40),fast:str(p.fast,40),enabled:!!p.enabled,disabled:Array.isArray(p.disabled)?p.disabled.map(x=>str(x,300)):[]});
-      if(template&&!s.roles.some(r=>r.id===p.role))s.roles.push({...template});
+      let roleId=p.role;
+      const roleTemplates=require('./profiles.cjs').roleTemplates;
+      const checkRole=s.roles.find(r=>r.id===roleId)||roleTemplates.find(r=>r.id===roleId);
+      if(!isExistingInTeam&&(roleId==='lead'||checkRole?.kind==='lead')){
+        roleId=s.roles.find(r=>r.id==='dev')?.id||s.roles.find(r=>r.kind!=='lead')?.id||'dev';
+      }
+      const template=roleTemplates.find(r=>r.id===roleId);
+      if(!s.roles.some(r=>r.id===roleId)&&!template)throw Error('Rol seç.');
+      const effectiveAccess=!isExistingInTeam?'full':(p.access||undefined);
+      const a=require('./profiles.cjs').agentProfile(s,{...p,role:roleId,access:effectiveAccess},{id:p.id||randomUUID(),name:required(p.name,48),engine:p.engine,role:roleId,floor,model:str(p.model,200),effort:str(p.effort,40),fast:str(p.fast,40),enabled:!!p.enabled,disabled:Array.isArray(p.disabled)?p.disabled.map(x=>str(x,300)):[]});
+      if(template&&!s.roles.some(r=>r.id===roleId))s.roles.push({...template});
       a.scope=scope;upsert(s.agents,a);shareAgent(s,a);savePreferences();save();break}
     case 'deleteTeam':{
       if(!s.teams.some(t=>t.id===p.id))throw Error('Takım bulunamadı.');
@@ -372,22 +574,39 @@ async function action(op,p={}){
       if(p.id&&!old)throw Error('Takım bulunamadı.');
       if(old&&s.tasks.some(t=>t.target===old.id&&office.runs.has(t.id)))throw Error('Takım şu anda çalışıyor.');
       if(!s.floors[floor-1]||!Number.isInteger(floor))throw Error('Kat seç.');
-      if(s.teams.filter(t=>t!==old&&(t.floor||s.agents.find(a=>a.id===t.lead)?.floor||1)===floor).length>=4)throw Error('Bu katta dört takım odası dolu.');
+      if(s.teams.filter(t=>t!==old&&(t.floor||s.agents.find(a=>a.id===t.lead)?.floor||1)===floor).length>=2)throw Error('Bu katta iki takım odası dolu. Yeni takım için başka kat seç veya kat ekle.');
       if(!Array.isArray(p.roster)||p.roster.length<1||p.roster.length>10)throw Error('1–10 ajan seç.');
-      if(s.agents.filter(a=>a.floor===floor).length+p.roster.length>40)throw Error('Katta yeterli masa yok.');
-      const {roleTemplates,agentProfile}=require('./profiles.cjs');
-      const roles=new Map(),roster=p.roster.map((entry,i)=>{
+      const {roleTemplates,agentProfile,suggestAgentName}=require('./profiles.cjs');
+      const newCount=p.roster.filter(e=>!e?.agentId).length;
+      if(s.agents.filter(a=>a.floor===floor).length+newCount>40)throw Error('Katta yeterli masa yok.');
+      const roles=new Map(),created=[],memberIds=[],roleOverrides={},usedNames=s.agents.map(a=>a.name),pickedIds=new Set();
+      p.roster.forEach((entry,i)=>{
         const role=s.roles.find(r=>r.id===entry.role)||roleTemplates.find(r=>r.id===entry.role);
-        if(!role||!engines[entry.engine])throw Error('Her ajan için rol ve motor seç.');
+        if(!role)throw Error('Her üye için rol seç.');
         if(i===0&&role.kind!=='lead')throw Error('İlk üye lider olmalı.');
         roles.set(role.id,role);
-        return {...agentProfile(s,{look:i,description:role.functionName,access:role.kind==='work'?entry.access==='write'?'write':'read':'read'},
-          {id:randomUUID(),name:required(entry.name,48),engine:entry.engine,role:role.id,floor,model:str(entry.model,200),effort:str(entry.effort,40),enabled:true,disabled:[]}),scope};
+        if(entry.agentId){
+          const existing=s.agents.find(a=>a.id===entry.agentId);
+          if(!existing)throw Error('Seçilen ajan ofiste bulunamadı.');
+          if(pickedIds.has(existing.id))throw Error('Aynı ajan bir takıma iki kez eklenemez.');
+          pickedIds.add(existing.id);memberIds.push(existing.id);
+          if(existing.role!==role.id)roleOverrides[existing.id]=role.id;
+          return;
+        }
+        if(!engines[entry.engine])throw Error('Her ajan için rol ve motor seç.');
+        const rawName=str(entry.name,48);
+        const name=rawName&&rawName.toLocaleLowerCase('tr')!==role.name.toLocaleLowerCase('tr')?rawName:suggestAgentName(role.id,usedNames,i);
+        usedNames.push(name);
+        const createdAgent={...agentProfile(s,{look:i,description:str(entry.description,4000)||role.functionName,roleDefinition:str(entry.roleDefinition,16000)||role.instructions,access:role.kind==='work'?(entry.access==='read'?'read':'write'):'read'},
+          {id:randomUUID(),name,engine:entry.engine,role:role.id,floor,model:str(entry.model,200),effort:str(entry.effort,40),enabled:true,disabled:[]}),scope};
+        created.push(createdAgent);memberIds.push(createdAgent.id);pickedIds.add(createdAgent.id);
       });
-      const team={id:old?.id||randomUUID(),name:required(p.name,60),description:old?.description||'',lead:roster[0].id,
-        members:roster.map(a=>a.id),scope,floor,workspace:scope==='global'?'':old?.workspace||'',paused:[],roleOverrides:{},limits:teamLimits(old?.limits)};
+      const team={id:old?.id||randomUUID(),name:required(p.name,60),description:old?.description||'',lead:memberIds[0],
+        members:memberIds,scope,floor,workspace:scope==='global'?'':old?.workspace||'',paused:[],roleOverrides,limits:teamLimits(old?.limits)};
       for(const role of roles.values())if(!s.roles.some(r=>r.id===role.id))s.roles.push({...role});
-      s.agents.push(...roster);upsert(s.teams,team);if(scope!=='global')for(const agent of roster)shareAgent(s,agent);
+      if(created.length)s.agents.push(...created);
+      upsert(s.teams,team);
+      if(scope!=='global')for(const agent of created)shareAgent(s,agent);
       shareTeam(s,team);savePreferences();save();changed();return snapshot()
     }
     case 'teamPause':{const t=s.teams.find(t=>t.id===p.id);if(!t?.members.includes(p.agent)||t.lead===p.agent)throw Error('Takım üyesi seç.');if(s.tasks.some(k=>k.target===t.id&&office.runs.has(k.id)))throw Error('Takım şu anda çalışıyor.');const muted=new Set(t.paused||[]);if(muted.has(p.agent))muted.delete(p.agent);else muted.add(p.agent);t.paused=[...muted];shareTeam(s,t);savePreferences();break}
@@ -399,7 +618,7 @@ async function action(op,p={}){
       const teamFloor=Number(p.floor||old?.floor||s.agents.find(a=>a.id===p.lead)?.floor||1);
       if(!Number.isInteger(teamFloor)||!s.floors[teamFloor-1])throw Error('Takım katı bulunamadı.');
       const homeFloor=t=>t.floor||s.agents.find(a=>a.id===t.lead)?.floor||1;
-      if(s.teams.filter(t=>t.id!==p.id&&homeFloor(t)===teamFloor).length>=4)throw Error('Bu katta dört takım odası dolu.');
+      if(s.teams.filter(t=>t.id!==p.id&&homeFloor(t)===teamFloor).length>=2)throw Error('Bu katta iki takım odası dolu. Yeni takım için başka kat seç veya kat ekle.');
       const scope=p.scope===undefined?old?.scope||'project':p.scope==='global'?'global':'project';
       const workspace=scope==='global'?'':p.workspace||'';
       if(workspace&&!preferences.projects.some(project=>project.id===workspace))throw Error('Proje bulunamadı.');
@@ -407,10 +626,138 @@ async function action(op,p={}){
       const team={id:p.id||randomUUID(),name:required(p.name,60),description:str(p.description??old?.description,4000),lead:p.lead,members,paused,roleOverrides,floor:teamFloor,workspace,scope,limits:teamLimits(p.limits??old?.limits)};
       upsert(s.teams,team);shareTeam(s,team);savePreferences();save();break}
     case 'attachments':return attachments();
-    case 'attachmentThumb':{const f=path.resolve(p.path);if(path.dirname(f)!==attachDir()||!/[.](png|webp|jpe?g|gif)$/i.test(f)||fs.statSync(f).size>12*1024*1024)return '';const image=require('electron').nativeImage.createFromPath(f);if(image.isEmpty())return '';return image.resize({width:160}).toDataURL()}
+    case 'attachmentThumb':{const f=path.resolve(p.path);if(path.dirname(f)!==attachDir()||!/[.](png|webp|jpe?g|gif)$/i.test(f)||fs.statSync(f).size>12*1024*1024)return '';const image=require('electron').nativeImage.createFromPath(f);if(image.isEmpty())return '';return image.resize({width:240}).toDataURL()}
     case 'dropAttachments':return copyAttachments(p.paths);
+    case 'pasteClipboard':{
+      const dir=attachDir();
+      if(typeof p?.dataUrl==='string'){
+        const m=/^data:image\/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/=]+)$/.exec(p.dataUrl);
+        if(!m||p.dataUrl.length>20000000)throw Error('Geçersiz pano görseli.');
+        const ext=m[1]==='jpeg'?'jpg':m[1];
+        const rawName=str(p.name,120).replace(/[<>:"/\\|?*\x00-\x1f]/g,'').replace(/\.[^.]+$/,'')||('gorsel-'+Date.now().toString().slice(-6));
+        const name=`${rawName}.${ext}`,dst=path.join(dir,randomUUID()+'-'+name),buf=Buffer.from(m[2],'base64');
+        await fs.promises.mkdir(dir,{recursive:true});await fs.promises.writeFile(dst,buf,{flag:'wx'});
+        return [{path:dst,name,size:buf.length}];
+      }
+      const dropped=[];
+      if(process.platform==='win32'){
+        try{
+          if(clipboard.has('CF_HDROP')){
+            const buf=clipboard.readBuffer('CF_HDROP');
+            if(buf.length>=20){
+              const off=buf.readUInt32LE(0),wide=buf.readUInt32LE(16)!==0;
+              const raw=buf.subarray(off).toString(wide?'utf16le':'latin1');
+              for(const part of raw.split('\0')){if(!part)break;dropped.push(part)}
+            }
+          }else if(clipboard.has('FileNameW')){
+            const raw=clipboard.readBuffer('FileNameW').toString('utf16le').split('\0')[0];
+            if(raw)dropped.push(raw);
+          }
+        }catch{}
+      }
+      if(dropped.length){
+        const files=dropped.filter(fp=>{try{return path.isAbsolute(fp)&&fs.statSync(fp).isFile()}catch{return false}});
+        if(files.length)return copyAttachments(files.slice(0,100));
+      }
+      const img=clipboard.readImage();
+      if(!img.isEmpty()){
+        const stamp=new Date().toISOString().replace(/[:.]/g,'-').slice(11,19);
+        const name=`ekran-${stamp}.png`,dst=path.join(dir,randomUUID()+'-'+name),buf=img.toPNG();
+        await fs.promises.mkdir(dir,{recursive:true});await fs.promises.writeFile(dst,buf,{flag:'wx'});
+        return [{path:dst,name,size:buf.length}];
+      }
+      return [];
+    }
+    case 'saveAnnotatedImage':{
+      const orig=path.resolve(String(p?.path||''));
+      if(path.dirname(orig)!==attachDir())throw Error('Ek bulunamadı.');
+      if(typeof p?.png!=='string'||p.png.length>20000000||!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(p.png))throw Error('Geçersiz çizim görseli.');
+      const baseName=(path.basename(orig).slice(37).replace(/\.[^.]+$/,'')||'gorsel').slice(0,80);
+      const name=`${baseName}.png`,dst=path.join(attachDir(),randomUUID()+'-'+name),buf=Buffer.from(p.png.slice(22),'base64');
+      await fs.promises.writeFile(dst,buf,{flag:'wx'});
+      return {path:dst,name,size:buf.length};
+    }
     case 'contextFolder':{const r=await dialog.showOpenDialog(win,{defaultPath:root(),properties:['openDirectory']});if(r.canceled)return null;return path.relative(root(),inside(r.filePaths[0]))||'.'}
-    case 'deleteTask':{const t=s.tasks.find(t=>t.id===p.id);if(!t||office.runs.has(t.id))throw Error('Çalışan veya bulunamayan kart silinemez.');s.tasks=s.tasks.filter(k=>k.id!==p.id);break}
+    case 'deleteTask':{const t=s.tasks.find(t=>t.id===p.id);if(!t||office.runs.has(t.id))throw Error('Çalışan veya bulunamayan kart silinemez.');clearQuota(t);s.tasks=s.tasks.filter(k=>k.id!==p.id);break}
+    case 'saveTaskMarkdown':{
+      const t=p?.id?s.tasks.find(x=>x.id===p.id):null;
+      const res=kanbanTransfer.saveTaskMarkdown(root(),{
+        title:str(p?.title,240),
+        description:str(p?.description,40000),
+        files:Array.isArray(p?.files)?p.files:[],
+        folders:Array.isArray(p?.folders)?p.folders:[],
+        existingPath:str(p?.existingPath||t?.markdownPath,500)
+      });
+      if(t){t.markdownPath=res.relPath;save();changed()}
+      return res;
+    }
+    case 'taskMarkdownStatus':return kanbanTransfer.resolveMarkdownStatus(root(),str(p?.path,500));
+    case 'revealProjectFile':{
+      const st=kanbanTransfer.resolveMarkdownStatus(root(),str(p?.path,500));
+      if(!st.exists)throw Error('Dosya artık bu konumda bulunmuyor.');
+      shell.showItemInFolder(st.fullPath);
+      return {ok:true};
+    }
+    case 'warpTargets':return kanbanTransfer.listWarpTargets(root());
+    case 'desktopAppsStatus':return kanbanTransfer.detectDesktopApps();
+    case 'sendToWarp':return kanbanTransfer.sendToWarp({
+      targetId:str(p?.targetId,80),
+      openNew:Boolean(p?.openNew),
+      text:str(p?.text,200000),
+      files:Array.isArray(p?.files)?p.files:[],
+      folders:Array.isArray(p?.folders)?p.folders:[],
+      markdownPath:str(p?.markdownPath,500),
+      projectDir:root(),
+      submit:Boolean(p?.submit),
+      submitKey:p?.submitKey==='ctrl-enter'?'ctrl-enter':'enter',
+      writeClipboard:v=>clipboard.writeText(String(v||'')),
+      openExternal:u=>shell.openExternal(u)
+    });
+    case 'sendToDesktopApp':return kanbanTransfer.sendToDesktopApp({
+      app:str(p?.app,20),
+      mode:p?.mode==='deeplink'?'deeplink':'paste',
+      title:str(p?.title,240),
+      text:str(p?.text,200000),
+      files:Array.isArray(p?.files)?p.files:[],
+      folders:Array.isArray(p?.folders)?p.folders:[],
+      markdownPath:str(p?.markdownPath,500),
+      projectDir:root(),
+      newChat:Boolean(p?.newChat),
+      submit:Boolean(p?.submit),
+      writeClipboard:v=>clipboard.writeText(String(v||'')),
+      openExternal:u=>shell.openExternal(u)
+    });
+    case 'deleteReports':{
+      if(p?.all){s.reports=[];save();break}
+      const ids=new Set((Array.isArray(p?.ids)?p.ids:[p?.id]).filter(x=>typeof x==='string'&&x));
+      if(!ids.size)throw Error('Silinecek rapor seçilmedi.');
+      s.reports=s.reports.filter(r=>!ids.has(r.id));
+      save();break
+    }
+    case 'deleteDecisions':{
+      const isLive=d=>office.questions.has(d.id)||office.reviews.has(d.id);
+      if(p?.all){s.decisions=s.decisions.filter(isLive);save();break}
+      const ids=new Set((Array.isArray(p?.ids)?p.ids:[p?.id]).filter(x=>typeof x==='string'&&x));
+      if(!ids.size)throw Error('Silinecek karar seçilmedi.');
+      if(ids.size===1){
+        const only=s.decisions.find(d=>ids.has(d.id));
+        if(only&&isLive(only))throw Error('Aktif görevde yanıt veya onay bekleyen karar silinemez.');
+      }
+      s.decisions=s.decisions.filter(d=>!ids.has(d.id)||isLive(d));
+      save();break
+    }
+    case 'deleteFeed':{
+      const feedKey=e=>e?.id||`${e?.time||0}:${e?.type||''}:${e?.title||''}`;
+      const types=Array.isArray(p?.types)&&p.types.length?new Set(p.types.filter(x=>typeof x==='string')):null;
+      if(p?.all){
+        s.feed=types?s.feed.filter(e=>!types.has(e.type)):[];
+        save();break;
+      }
+      const ids=new Set((Array.isArray(p?.ids)?p.ids:[p?.id]).filter(x=>typeof x==='string'&&x));
+      if(!ids.size)throw Error('Silinecek kayıt seçilmedi.');
+      s.feed=s.feed.filter(e=>!ids.has(feedKey(e)));
+      save();break;
+    }
     case 'previewAttachment':{const f=path.resolve(p.path);if(path.dirname(f)!==attachDir())throw Error('Ek bulunamadı.');return preview(f)}
     case 'task':{
       const old=s.tasks.find(v=>v.id===p.id);if(old && office.runs.has(old.id))throw Error('Çalışan kart düzenlenemez.');
@@ -418,10 +765,63 @@ async function action(op,p={}){
       const description=str(p.description,40000),title=str(p.title,240)||required(description,100).split('\n')[0];
       const folders=[...new Set((Array.isArray(p.folders)?p.folders:[]).map(v=>{const dir=inside(v);if(!fs.statSync(dir).isDirectory())throw Error('Klasör bulunamadı.');return path.relative(root(),dir)||'.'}))];
       const session=p.session||old?.session||'';if(session&&!(old?.session===session&&old.target===p.target)&&!s.sessions.some(v=>v.id===session&&v.target===p.target))throw Error('Oturum hedefi geçersiz.');
-      const task={id:old?.id||randomUUID(),session,title,description,files,folders,approval:['read','write','full'].includes(p.approval)?p.approval:old?.approval,autoHandoff:typeof p.autoHandoff==='boolean'?p.autoHandoff:old?.autoHandoff,autoApprove:typeof p.autoApprove==='boolean'?p.autoApprove:old?.autoApprove,plan:!!p.plan,goal:str(p.goal,2000),status:statuses.includes(p.status)?p.status:'Yapılacak',target:str(p.target,80),created:old?.created||Date.now(),error:old?.error||''};if(p.run)runTask(task,task.target);upsert(s.tasks,task);changed();return task.id}
+      const task={id:old?.id||randomUUID(),session,title,description,files,folders,markdownPath:str(p.markdownPath??old?.markdownPath,500),approval:['read','write','full'].includes(p.approval)?p.approval:old?.approval,autoHandoff:typeof p.autoHandoff==='boolean'?p.autoHandoff:old?.autoHandoff,autoApprove:typeof p.autoApprove==='boolean'?p.autoApprove:old?.autoApprove,plan:!!p.plan,goal:str(p.goal,2000),status:statuses.includes(p.status)?p.status:'Yapılacak',target:str(p.target,80),created:old?.created||Date.now(),error:old?.error||''};
+      const responder=str(p.responder,80);if(responder&&responder!==task.target){if(!s.agents.some(a=>a.id===task.target))throw Error('Ajan değiştirme yalnız bireysel sohbette yapılabilir.');if(!s.agents.some(a=>a.id===responder&&a.enabled))throw Error('Seçilen ajan bulunamadı veya kapalı.');task.responder=responder}
+      const mention=str(p.mention,80);if(mention){const team=s.teams.find(t=>t.id===task.target);if(!team)throw Error('Üye etiketi yalnız takım sohbetinde kullanılabilir.');if(!team.members.includes(mention)||team.paused?.includes(mention)||!s.agents.some(a=>a.id===mention&&a.enabled))throw Error('Etiketlenen üye takımda değil veya kapalı.');task.mention=mention;if(p.soloConsult===true)task.soloConsult=true}
+      if(p.run){
+        if(office.isBusy(task,task.target)||quotaHeld(task)){
+          if(!old?.queued&&s.tasks.filter(t=>t.queued&&t.target===task.target).length>=MAX_QUEUED)throw Error('Sırada en fazla '+MAX_QUEUED+' mesaj bekleyebilir.');
+          task.queued=old?.queued||Date.now();
+        }else runTask(task,task.target);
+      }
+      upsert(s.tasks,task);
+      const named=s.sessions.find(v=>v.id===session&&v.target===task.target&&v.auto);
+      if(named){named.name=sessionTitle(title);named.auto=false}
+      changed();return task.id}
+    case 'escalateToTeam':{
+      const teamId=required(p.teamId,80),session=str(p.session,80),taskId=required(p.taskId,80),note=str(p.note,4000);
+      const pkg=buildSoloHandoffPackage(s,teamId,session,taskId);
+      const escalatedFrom={...pkg,note,preferSameAgent:p.preferSameAgent===true};
+      const title=('Takıma devir: '+pkg.agentName+' çalışması').slice(0,240);
+      const description=[
+        `${pkg.agentName} (${pkg.roleName}) tarafından tek başına yürütülen çalışma takıma yönlendirildi.`,
+        note?`Kullanıcı notu: ${note}`:'Takım lideri yapılan işlemleri, test sonuçlarını ve raporu inceleyerek sonraki adımları belirlesin.'
+      ].join('\n');
+      const task={id:randomUUID(),session,title,description,files:[],folders:[],approval:['read','write','full'].includes(p.approval)?p.approval:undefined,autoHandoff:true,autoApprove:!!p.autoApprove,plan:!!p.plan,goal:'',status:'Yapılacak',target:teamId,created:Date.now(),error:'',escalatedFrom};
+      if(office.isBusy(task,teamId)||quotaHeld(task)){
+        if(s.tasks.filter(t=>t.queued&&t.target===teamId).length>=MAX_QUEUED)throw Error('Sırada en fazla '+MAX_QUEUED+' mesaj bekleyebilir.');
+        task.queued=Date.now();
+      }else runTask(task,teamId);
+      upsert(s.tasks,task);
+      changed();return task.id}
+    case 'normalChatNew':{
+      const entry=normalChat.create(p,preferences.normalChatDefaults||{});
+      save();return entry.id}
+    case 'normalChatConfigure':{
+      normalChat.configure({id:required(p.id,80),...(p.engine!==undefined?{engine:p.engine}:{}),...(p.model!==undefined?{model:p.model}:{}),...(p.effort!==undefined?{effort:p.effort}:{}),...(p.fast!==undefined?{fast:p.fast}:{}),...(p.webMode!==undefined?{webMode:p.webMode}:{}),...(p.cliMode!==undefined?{cliMode:p.cliMode}:{}),...(p.title!==undefined?{title:p.title}:{}),...(typeof p.pinned==='boolean'?{pinned:p.pinned}:{}),...(p.instruction!==undefined?{instruction:p.instruction}:{})});
+      save();return snapshot()}
+    case 'normalChatSend':{
+      const files=(p.files||[]).filter(f=>typeof f.path==='string'&&path.dirname(path.resolve(f.path))===attachDir()&&fs.existsSync(f.path)).map(f=>({path:f.path,name:path.basename(f.path).slice(37),size:fs.statSync(f.path).size}));
+      const folders=[...new Set((Array.isArray(p.folders)?p.folders:[]).map(v=>{const dir=inside(v);if(!fs.statSync(dir).isDirectory())throw Error('Klasör bulunamadı.');return path.relative(root(),dir)||'.'}))];
+      normalChat.send({id:required(p.id,80),text:str(p.text,40000),files,folders,plan:!!p.plan});
+      save();return snapshot()}
+    case 'normalChatStop':{normalChat.stop(required(p.id,80));return snapshot()}
+    case 'normalChatUnqueue':{normalChat.unqueue(required(p.id,80),required(p.queueId,80));save();return snapshot()}
+    case 'normalChatResume':{normalChat.resume(required(p.id,80));save();return snapshot()}
+    case 'normalChatFork':{const copy=normalChat.fork(required(p.id,80),str(p.messageId,80));save();return copy.id}
+    case 'normalChatDelete':{normalChat.delete(required(p.id,80));save();return snapshot()}
+    case 'normalChatWorktree':{normalChat.worktree(required(p.id,80),required(p.mode,20),require('./worktree.cjs'),root());save();return snapshot()}
     case 'move':{const t=s.tasks.find(t=>t.id===p.id);if(!t||office.runs.has(t.id)||!statuses.includes(p.status))throw Error('Kart taşınamadı.');t.status=p.status;break}
     case 'run':{const t=s.tasks.find(t=>t.id===p.id);if(!t)throw Error('Kart bulunamadı.');runTask(t,p.target||t.target);break}
+    case 'recover':{
+      // Startup offer for tasks cut off by a crash/close: resume all or dismiss.
+      const list=s.tasks.filter(t=>t.interrupted&&t.status==='Beklemede'&&!office.runs.has(t.id));
+      for(const t of list){delete t.interrupted;if(p.mode==='all'&&t.target)runTask(t,t.target,{resume:true})}
+      break}
+    case 'resume':{const t=s.tasks.find(t=>t.id===required(p.id,80));if(!t)throw Error('Kart bulunamadı.');if(!t.target)throw Error('Kartın sahibi yok.');if(office.runs.has(t.id))throw Error('Kart zaten çalışıyor.');delete t.interrupted;clearQuota(t);runTask(t,t.target,{resume:true});break}
+    case 'quotaCancel':{const t=s.tasks.find(t=>t.id===required(p.id,80));if(!t?.quotaWait)throw Error('Kota bekleyen görev bulunamadı.');clearQuota(t);t.error='Kota beklemesi iptal edildi. '+t.error.slice(0,300);drainQueue();break}
     case 'stop':office.runs.get(p.id)?.ctl.abort();break;
+    case 'unqueue':{const t=s.tasks.find(t=>t.id===p.id);if(!t?.queued||office.runs.has(t.id))throw Error('Sırada bekleyen mesaj bulunamadı.');s.tasks=s.tasks.filter(k=>k.id!==t.id);break}
     case 'answer':office.answer(p.id,required(p.text,10000));break;
     case 'planReview':{
       const d=s.decisions.find(d=>d.id===p.decision&&d.kind==='plan');if(!d||d.task!==p.task)throw Error('Onay bekleyen plan bulunamadı.');
@@ -439,6 +839,14 @@ async function action(op,p={}){
       if(scene.length>4000000)throw Error('Çizim çok büyük.');
       const note={id:old?.id||randomUUID(),kind:p.kind==='sketch'?'sketch':'text',title:str(p.title,120)||'Başlıksız',body:str(p.body,20000),scene};
       upsert(notes,note);save();return note}
+    case 'deleteNote':{
+      if(p.project!==root())throw Error('Proje değişti.');
+      const notes=s.notebook||=([]);
+      if(p?.all){s.notebook=[];save();return []}
+      const ids=new Set((Array.isArray(p?.ids)?p.ids:[p?.id]).filter(x=>typeof x==='string'&&x));
+      if(!ids.size)throw Error('Silinecek not seçilmedi.');
+      s.notebook=notes.filter(n=>!ids.has(n.id));
+      save();return s.notebook}
     case 'noteImage':{
       if(p.project!==root())throw Error('Proje değişti.');
       if(typeof p.png!=='string'||p.png.length>8000000||!/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(p.png))throw Error('Geçersiz çizim eki.');
@@ -446,8 +854,14 @@ async function action(op,p={}){
       fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(file,Buffer.from(p.png.slice(22),'base64'),{flag:'wx'});return {path:file,name:'cizim.png'}}
     case 'fileMenu':{
       const file=inside(p.rel);if(file===fs.realpathSync(root())||path.basename(file)==='.git')return '';
+      const isDir=fs.existsSync(file)&&fs.statSync(file).isDirectory();
       return new Promise(resolve=>{
         const menu=Menu.buildFromTemplate([
+          ...(isDir?[
+            {label:'Yeni dosya…',click:()=>resolve('newFile')},
+            {label:'Yeni klasör…',click:()=>resolve('newFolder')},
+            {type:'separator'}
+          ]:[]),
           {label:'Yeniden adlandır',click:()=>resolve('rename')},
           {label:'Geri Dönüşüm Kutusu’na taşı',click:()=>resolve('trash')},
           {type:'separator'},
@@ -467,26 +881,159 @@ async function action(op,p={}){
       if(dest===file)return;
       if(fs.existsSync(dest))throw Error('Bu ad zaten kullanılıyor.');
       fs.renameSync(file,dest);return}
+    case 'fileWrite':{
+      if(p.project!==root())throw Error('Proje değişti.');
+      const file=inside(p.rel);
+      const relParts=path.relative(root(),file).split(path.sep);
+      if(file===fs.realpathSync(root())||relParts.includes('.git'))throw Error('Bu dosya düzenlenemez.');
+      if(typeof p.text!=='string'||p.text.length>5*1024*1024)throw Error('Dosya içeriği geçersiz veya çok büyük.');
+      fs.writeFileSync(file,p.text,'utf8');
+      return {ok:true,size:Buffer.byteLength(p.text,'utf8')};
+    }
+    case 'fileCreate':{
+      if(p.project!==root())throw Error('Proje değişti.');
+      const rawName=required(p.name,255).replace(/\\/g,'/').replace(/^\/+|\/+$/g,'');
+      const segs=rawName.split('/').filter(Boolean);
+      if(!segs.length||segs.some(seg=>seg==='.'||seg==='..'||seg==='.git'||/[<>:"|?*]/.test(seg)||/[. ]$/.test(seg)))throw Error('Geçersiz dosya adı.');
+      const baseDir=p.dir?inside(p.dir):fs.realpathSync(root());
+      if(!fs.existsSync(baseDir)||!fs.statSync(baseDir).isDirectory())throw Error('Hedef klasör bulunamadı.');
+      const target=path.resolve(baseDir,...segs);
+      const realRoot=fs.realpathSync(root());
+      const relOut=path.relative(realRoot,target);
+      if(!relOut||relOut.startsWith('..')||path.isAbsolute(relOut))throw Error('Proje dışına dosya oluşturulamaz.');
+      if(fs.existsSync(target))throw Error('Bu adla bir dosya veya klasör zaten var.');
+      fs.mkdirSync(path.dirname(target),{recursive:true});
+      const body=typeof p.content==='string'?p.content.slice(0,2*1024*1024):'';
+      fs.writeFileSync(target,body,{encoding:'utf8',flag:'wx'});
+      return {ok:true,rel:relOut.replace(/\\/g,'/')};
+    }
+    case 'folderCreate':{
+      if(p.project!==root())throw Error('Proje değişti.');
+      const rawName=required(p.name,255).replace(/\\/g,'/').replace(/^\/+|\/+$/g,'');
+      const segs=rawName.split('/').filter(Boolean);
+      if(!segs.length||segs.some(seg=>seg==='.'||seg==='..'||seg==='.git'||/[<>:"|?*]/.test(seg)||/[. ]$/.test(seg)))throw Error('Geçersiz klasör adı.');
+      const baseDir=p.dir?inside(p.dir):fs.realpathSync(root());
+      if(!fs.existsSync(baseDir)||!fs.statSync(baseDir).isDirectory())throw Error('Hedef klasör bulunamadı.');
+      const target=path.resolve(baseDir,...segs);
+      const realRoot=fs.realpathSync(root());
+      const relOut=path.relative(realRoot,target);
+      if(!relOut||relOut.startsWith('..')||path.isAbsolute(relOut))throw Error('Proje dışına klasör oluşturulamaz.');
+      if(fs.existsSync(target))throw Error('Bu adla bir dosya veya klasör zaten var.');
+      fs.mkdirSync(target,{recursive:true});
+      return {ok:true,rel:relOut.replace(/\\/g,'/')};
+    }
     case 'tree':return fs.readdirSync(inside(p.rel||''),{withFileTypes:true}).filter(e=>!['node_modules','.git'].includes(e.name)&&!e.isSymbolicLink()).sort((a,b)=>Number(b.isDirectory())-Number(a.isDirectory())||a.name.localeCompare(b.name)).map(e=>({name:e.name,dir:e.isDirectory(),rel:path.join(p.rel||'',e.name)}));
+    case 'termBrowseDirs':return termDir.browseDirectories(p?.dir,root());
+    case 'termTree':return termDir.listTreeEntries(p?.cwd,p?.rel,root());
     case 'file':return preview(inside(p.rel));
     case 'git':return repo();
+    case 'termGitSummary':{
+      const gitDir=p?.cwd?termDir.resolveDir(p.cwd,root()):root();
+      try{
+        const [branch,rawStatus,rawBranches,diff]=await Promise.all([
+          git(['branch','--show-current'],{cwd:gitDir}).catch(()=>''),
+          git(['status','--porcelain=v1','-z','--untracked-files=all'],{cwd:gitDir,encoding:'buffer'}).catch(()=>Buffer.alloc(0)),
+          git(['branch','--format=%(refname:short)'],{cwd:gitDir}).catch(()=>''),
+          deliveryDiff(gitDir).catch(()=>null)
+        ]);
+        const statusList=parseStatus(rawStatus);
+        const statusMap=new Map(statusList.map(f=>[f.name,f.code]));
+        const diffMap=new Map((diff?.files||[]).map(f=>[f.name,f]));
+        const allPaths=[...new Set([...statusList.map(f=>f.name),...(diff?.files||[]).map(f=>f.name)])];
+        const changedFiles=allPaths.slice(0,200).map(pName=>{
+          const code=statusMap.get(pName)||' M';
+          const d=diffMap.get(pName);
+          const status=code==='??'?'A':(code[0]!==' '?code[0]:code[1])||'M';
+          return {path:pName,status,added:d?.add||0,removed:d?.del||0,binary:!!d?.binary};
+        });
+        const branches=String(rawBranches||'').split(/\r?\n/).map(b=>b.trim()).filter(Boolean);
+        return {
+          isRepo:true,
+          branch:branch||'HEAD',
+          branches,
+          filesCount:Math.max(statusList.length,diff?.count||0),
+          added:diff?.add||0,
+          removed:diff?.del||0,
+          changedFiles
+        };
+      }catch(e){
+        return {isRepo:false,branch:'',branches:[],filesCount:0,added:0,removed:0,changedFiles:[]};
+      }
+    }
+    case 'gitCheckout':{
+      const gitDir=p?.cwd?termDir.resolveDir(p.cwd,root()):root();
+      const target=required(p.branch,120);
+      if(target.startsWith('-')||/\s|\.\./.test(target))throw Error('Geçersiz dal adı.');
+      const rawBranches=await git(['branch','--format=%(refname:short)'],{cwd:gitDir});
+      const branches=String(rawBranches||'').split(/\r?\n/).map(b=>b.trim()).filter(Boolean);
+      if(!branches.includes(target))throw Error('Yerel dal bulunamadı.');
+      await git(['checkout',target],{cwd:gitDir});
+      return {ok:true,branch:target};
+    }
     case 'initGit':await git(['init']);return repo();
-    case 'diff':{const selected=required(p.name,4096);const args=['--literal-pathspecs','diff','--no-ext-diff','--no-color',...(p.staged?['--cached']:[]),'--',selected];return await git(args)||'Görüntülenecek fark yok.'}
-    case 'stageAll':await git(['add','-A','--','.']);return repo();
+    case 'diff':{const gitDir=p?.cwd?termDir.resolveDir(p.cwd,root()):root();const selected=required(p.name,4096);const args=['--literal-pathspecs','diff','--no-ext-diff','--no-color',...(p.staged?['--cached']:[]),'--',selected];return await git(args,{cwd:gitDir})||'Görüntülenecek fark yok.'}
+    case 'stageAll':{const gitDir=p?.cwd?termDir.resolveDir(p.cwd,root()):root();await git(['add','-A','--','.'],{cwd:gitDir});return repo(gitDir)}
     case 'gitPull':await git(['pull','--ff-only'],{timeout:90000,env:{...process.env,GIT_TERMINAL_PROMPT:'0'}});return repo();
     case 'stage':await git(['--literal-pathspecs','add','--',required(p.name,4096)]);return repo();
     case 'unstage':{const f=required(p.name,4096);let head=true;try{await git(['rev-parse','--verify','HEAD'])}catch{head=false}await git(head?['--literal-pathspecs','restore','--staged','--',f]:['--literal-pathspecs','rm','--cached','--',f]);return repo()}
-    case 'commit':await git(['commit','-m',required(p.message,4000)],{timeout:90000});return repo();
+    case 'gitIdentity':{const gitDir=p?.cwd?termDir.resolveDir(p.cwd,root()):root();return gitIdentity(gitDir)}
+    case 'gitSetIdentity':{
+      const gitDir=p?.cwd?termDir.resolveDir(p.cwd,root()):root();
+      await setGitIdentity(gitDir,{name:p.name,email:p.email,global:p.global!==false});
+      return repo(gitDir);
+    }
+    case 'commit':{
+      const gitDir=p?.cwd?termDir.resolveDir(p.cwd,root()):root();
+      const msg=required(p.message,4000);
+      let id=await gitIdentity(gitDir);
+      if(id.missing&&p.authorName&&p.authorEmail){
+        await setGitIdentity(gitDir,{name:p.authorName,email:p.authorEmail,global:p.global!==false});
+        id=await gitIdentity(gitDir);
+      }
+      if(id.missing&&id.githubConnected&&id.githubName&&id.githubEmail){
+        await setGitIdentity(gitDir,{name:id.githubName,email:id.githubEmail,global:true});
+        id=await gitIdentity(gitDir);
+      }
+      if(id.missing)throw Error('GIT_IDENTITY_MISSING: Commit oluşturmak için Git kullanıcı adı ve e-posta (veya bağlı GitHub hesabı) gerekli.');
+      await git(['commit','-m',msg],{cwd:gitDir,timeout:90000});
+      return repo(gitDir);
+    }
     case 'termNew':{
       const profiles={powershell:['PowerShell',''],cmd:['Komut İstemi','cmd.exe'],node:['Node.js','node']};
       if(!Object.hasOwn(profiles,p.profile))throw Error('Terminal profili bulunamadı.');
-      const id=randomUUID(),[label,command]=profiles[p.profile];makeTerminal(id,label,command);return id}
+      const cwd=p?.cwd?termDir.resolveDir(p.cwd,root()):root();
+      const id=randomUUID(),[label,command]=profiles[p.profile];makeTerminal(id,label,command,{profile:p.profile,cwd,cols:p?.cols,rows:p?.rows});return id}
+    case 'termAgent':{
+      if(!Object.hasOwn(engines,p.engine))throw Error('Motor bulunamadı.');
+      const cwd=p?.cwd?termDir.resolveDir(p.cwd,root()):root();
+      const e=engines[p.engine],bin=e.bin||p.engine;
+      const tool=resolveTool(p.engine);
+      const built=termDir.buildAgentArgs(p.engine,p.model,p.effort);
+      const id=randomUUID(),label=e.name+(built.effort?' · '+built.effort:'');
+      if(tool){
+        makeTerminal(id,label,'',{file:tool.file,argv:[...(tool.args||[]),...built.args],engine:p.engine,model:built.model,effort:built.effort,cwd,cols:p?.cols,rows:p?.rows});
+      }else{
+        const fallback=termDir.buildAgentCommand(p.engine,bin,p.model,p.effort);
+        makeTerminal(id,label,fallback.cmd,{engine:p.engine,model:fallback.model,effort:fallback.effort,cwd,cols:p?.cols,rows:p?.rows});
+      }
+      return id}
+    case 'termChdir':{
+      const dir=termDir.resolveDir(p?.cwd,root());
+      const t=terminals.get(p?.id);
+      if(!t||t.closed)return {changed:false,closed:!t||t.closed,cwd:dir};
+      const cmd=termDir.buildCdCommand(t.engine?'':t.profile,dir);
+      if(!cmd)return {changed:false,nonShell:true,cwd:t.cwd||root()};
+      if(await termDir.hasBusyChild(t.p.pid))return {changed:false,busy:true,cwd:t.cwd||root()};
+      t.cwd=dir;t.p.write(cmd);changed();
+      return {changed:true,cwd:dir};
+    }
     case 'termClose':{
       const t=terminals.get(p.id);if(!t)return;
+      clearTimeout(t.workTimer);t.workTimer=null;
       if(!t.closed)t.p.kill();
       terminals.delete(p.id);changed();return}
-    case 'terminal':if(!p.id||p.id==='shell')makeTerminal();return;
-    case 'termwrite':{const t=terminals.get(p.id||'shell')||(!p.id||p.id==='shell'?makeTerminal():null);if(t&&!t.closed)t.p.write(String(p.data));return}
+    case 'terminal':if(!p?.id||p.id==='shell')makeTerminal('shell','PowerShell','',{cwd:p?.cwd?termDir.resolveDir(p.cwd,root()):root(),cols:p?.cols,rows:p?.rows});return;
+    case 'termwrite':{const t=terminals.get(p.id||'shell')||(!p.id||p.id==='shell'?makeTerminal():null);if(t&&!t.closed){const strData=String(p.data);if(t.engine&&strData.includes('\r'))t.submittedAt=Date.now();t.p.write(strData)}return}
     case 'termsize':{const t=terminals.get(p.id||'shell');if(t&&!t.closed)t.p.resize(Math.max(12,Math.min(500,Math.floor(p.cols))),Math.max(4,Math.min(200,Math.floor(p.rows))));return}
     case 'engineCmd':{
       let cmd;
@@ -501,7 +1048,7 @@ async function action(op,p={}){
 }
 function upsert(list,item){const i=list.findIndex(x=>x.id===item.id);if(i<0)list.push(item);else list[i]=item}
 app.whenReady().then(()=>{
-  const base=app.getPath('userData');fs.mkdirSync(base,{recursive:true});preferences={};
+  const base=app.getPath('userData');fs.mkdirSync(base,{recursive:true});preferences={};memory.setGlobal(memory.globalRoot(base));
   const pref=path.join(base,'preferences.json');if(fs.existsSync(pref))preferences=JSON.parse(fs.readFileSync(pref,'utf8'));
   const scratch=path.join(base,'Stüdyo');fs.mkdirSync(scratch,{recursive:true});setProject(preferences.folder&&fs.existsSync(preferences.folder)?preferences.folder:scratch);
   app.setAppUserModelId('Katman.AgentStudio');
@@ -519,7 +1066,7 @@ app.whenReady().then(()=>{
   updateTimer=setInterval(()=>void refresh(),60*60*1000);
 });
 app.on('before-quit',e=>{
-  if(!quitting&&office?.runs.size&&dialog.showMessageBoxSync(win,{type:'question',buttons:['Çıkışı iptal et','Görevleri durdur ve çık'],defaultId:0,cancelId:0,message:'Katman’dan çıkmak çalışan ajan görevlerini durdurur.'})===0){e.preventDefault();return}
-  quitting=true;clearInterval(updateTimer);tray?.destroy();for(const r of office?.runs.values()||[])r.ctl.abort();endTerminal();save()});
+  if(!quitting&&(office?.runs.size||normalChat?.isBusy())&&dialog.showMessageBoxSync(win,{type:'question',buttons:['Çıkışı iptal et','Görevleri durdur ve çık'],defaultId:0,cancelId:0,message:'Katman’dan çıkmak çalışan ajan görevlerini ve aktif CLI sohbetlerini durdurur.'})===0){e.preventDefault();return}
+  quitting=true;clearInterval(updateTimer);tray?.destroy();for(const r of office?.runs.values()||[])r.ctl.abort();normalChat?.abortAll();stopHandshakes();endTerminal();save()});
 app.on('window-all-closed',()=>app.quit());
 

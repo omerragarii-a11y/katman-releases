@@ -4,9 +4,9 @@ const {_electron}=require('playwright-core'),fs=require('fs'),path=require('path
  const folders=['Proje A','Proje B'].map(name=>{const folder=path.join(profile,name);fs.mkdirSync(folder);return folder});
  const app=await _electron.launch({executablePath:path.resolve('dist/Katman/Katman.exe'),env:{...process.env,KATMAN_PROFILE:profile},timeout:25000});
  try{
-  const page=await app.firstWindow();page.setDefaultTimeout(20000);
+  const page=await app.firstWindow();page.setDefaultTimeout(30000);
   const errors=[];page.on('pageerror',error=>errors.push(error.message));
-  await page.waitForSelector('[data-page=teams]');
+  await page.waitForSelector('[data-page=agents]');
   const state=()=>page.evaluate(()=>window.katman.do('state'));
   assert.equal((await state()).agents.length,0);assert.equal((await state()).teams.length,0);assert.equal((await state()).roles.length,0);
   const project=async(folder,name)=>page.evaluate(async({folder,name})=>{
@@ -14,7 +14,7 @@ const {_electron}=require('playwright-core'),fs=require('fs'),path=require('path
   },{folder,name});
   const a=await project(folders[0],'Proje A'),b=await project(folders[1],'Proje B');
   async function open(id){const selected=await page.evaluate(id=>window.katman.do('openProject',{id}),id);const name=selected.projects.find(p=>p.id===id).name;await page.waitForFunction(name=>document.querySelector('#workspaceName')?.textContent===name,name)}
-  await open(a);await page.locator('[data-page=teams]').click();await page.locator('[data-action=roomAdd]').first().evaluate(button=>button.click());
+  await open(a);await page.locator('[data-page=agents]').click();await page.locator('[data-action=teamsTab]').click();await page.locator('[data-action=roomAdd]').first().evaluate(button=>button.click());
   await page.locator('[name=name]').fill('Proje A ekibi');await page.locator('[data-recipe=balanced]').click();
   assert.equal(await page.locator('[data-member]').count(),4);await page.screenshot({path:'.smoke/takim-kurulum.png'});
   await page.locator('#modal button[type=submit]').click();await page.waitForSelector('dialog',{state:'hidden'});

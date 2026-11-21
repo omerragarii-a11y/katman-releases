@@ -52,6 +52,9 @@ dialog{background:var(--panel);border:1px solid #515b4d;border-radius:13px;paddi
 .scene-team{pointer-events:auto;max-width:min(24%,175px);overflow:hidden;text-overflow:ellipsis;display:block;background:#24382aee;border:1px solid #587557;color:#eff4dc;padding:6px 10px;border-radius:8px;font-weight:650;font-size:12px;box-shadow:0 4px 14px #121912a0}
 .scene-team[aria-pressed=true]{border-color:#cfe49c;color:#f0ffc8;background:#405939}
 .scene-team[data-vacant=true]{border-style:dashed;background:#202821ed;color:#bdc8b9}
+.scene-team[data-kind="solo"]{border-color:#5b8c80;background:#1f3532ee;color:#dff8ee}
+.scene-team[data-kind="solo"][aria-pressed=true]{border-color:#9cead3;background:#2c4d46;color:#ecfff8}
+.scene-team[data-kind="solo"][data-vacant=true]{border-style:dashed;background:#1b2826ed;color:#b4cec7}
 .scene-team:hover,.scene-team:focus-visible{border-color:#dceca6;color:#fff}
 .scene-park{pointer-events:none;color:#f3e9d5;background:#3c5447e6;border:1px solid #9caa8b9e;border-radius:7px;padding:3px 8px;font-size:11px}
 .scene-team[hidden],.scene-park[hidden]{display:none}
@@ -75,3 +78,20 @@ dialog{background:var(--panel);border:1px solid #515b4d;border-radius:13px;paddi
 @keyframes dot-pulse{50%{box-shadow:0 0 0 4px rgba(236,170,114,.25)}}
 .agent-activity .dot.warm,.chat-status .dot.warm{animation:dot-pulse 1.6s ease-in-out infinite}
 @media(prefers-reduced-motion:reduce){.scene-rain,.dot.warm{animation:none}}
+body.nav-closed #layout{grid-template-columns:minmax(0,1fr)}
+body.nav-closed .nav{display:none}
+.crumb .panel-toggle{margin-right:2px}.crumb .panel-toggle[aria-expanded="false"]{color:#d9b36c}
+/* Rol üstte / Ajan adı altta + Birleşik Yönetim Alanı */
+.member-stack{display:grid;gap:1px;min-width:0;text-align:left}
+.member-stack b,.member-stack h2,.member-stack h3{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.member-role-top{display:block;font-size:10.5px;font-weight:620;letter-spacing:.02em;color:var(--lime);line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.member-engine-sub{display:block;font-size:10.5px;color:var(--muted)}
+.team-member-chip{display:inline-flex;align-items:center;gap:7px;padding:5px 9px;border-radius:8px;text-align:left}
+.team-member-chip .member-role-top{font-size:9.5px;line-height:1.15}
+.team-member-chip b{font-size:11.5px;line-height:1.2}
+.mgmt-section-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:14px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+.mgmt-section-head > span{display:inline-flex;align-items:center;gap:7px;font:600 11px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:#c2d2b8}
+.mgmt-section-head .ico{width:14px;height:14px;color:var(--lime)}
+.mgmt-leader-box{display:flex;align-items:center;gap:10px;padding:8px 10px;margin-top:10px;border-radius:10px;background:#19211b;border:1px solid #354437}
+.mgmt-leader-box .avatar{width:32px;height:32px;border-radius:8px}
+.role-preview{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}

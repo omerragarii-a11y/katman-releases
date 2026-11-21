@@ -1,0 +1,147 @@
+/* Sohbet içi adım kartları */
+.step-cards{margin:10px 0 4px;border:1px solid #33433a;border-radius:10px;background:#18201b;font-size:12.5px;flex-shrink:0;animation:step-in .2s ease-out}
+.step-cards>header,.step-cards>summary{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 12px;color:#cfd8cc;cursor:default}
+.step-cards>summary{cursor:pointer;list-style:none}
+.step-cards>summary::-webkit-details-marker{display:none}
+.step-cards>header span,.step-cards>summary span{display:inline-flex;align-items:center;gap:6px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.step-cards>header small,.step-cards>summary small{color:#93a08f;flex-shrink:0}
+.step-cards.is-running>header small{color:#ecaa72}
+.step-list{list-style:none;margin:0;padding:0 8px 8px}
+.step-older>summary{padding:4px 12px;color:#93a08f;font-size:11.5px;cursor:pointer}
+.step-older .step-list{opacity:.8}
+.step-card{display:flex;gap:8px;align-items:flex-start;padding:6px 6px;border-radius:7px;animation:step-in .2s ease-out}
+.step-card+.step-card{border-top:1px solid #243028}
+.step-card>.ico{margin-top:2px;flex-shrink:0;opacity:.85}
+.step-main{min-width:0;flex:1}
+.step-line{display:flex;align-items:center;gap:6px;min-width:0}
+.step-line b{flex-shrink:0;font-weight:600}
+.step-label{color:#93a08f;flex-shrink:0}
+.step-target{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;background:#202a23;padding:1px 5px;border-radius:4px}
+.file-link{display:inline-flex;align-items:center;gap:4px;min-width:0;max-width:100%;padding:1px 6px;border:1px solid #2f4a37;border-radius:4px;background:#1b2a20;color:#b9e3c2;font:inherit;font-size:11.5px;cursor:pointer;transition:background .15s,border-color .15s}
+.file-link code{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:none;padding:0}
+.file-link .ico{width:12px;height:12px;flex-shrink:0;opacity:.75}
+.file-link:hover{background:#24392b;border-color:#4b7a58}
+.file-link:focus-visible{outline:2px solid #9bd5a6;outline-offset:1px}
+.file-links{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-top:8px}
+.file-links small{color:var(--muted)}
+@media (prefers-reduced-motion:reduce){.file-link{transition:none}}
+.step-count{color:#93a08f;flex-shrink:0}
+.step-diff{flex-shrink:0;font-size:11.5px}
+.step-line time{margin-left:auto;color:#7d8a79;font-size:11px;flex-shrink:0;padding-left:6px}
+.step-detail{margin:4px 0 0;padding:6px 8px;max-height:140px;overflow:auto;background:#121814;border-radius:6px;font-size:11.5px;white-space:pre-wrap;overflow-wrap:anywhere;color:#b9c4b5}
+.step-düzenleme>.ico{color:#ecaa72}
+.step-test>.ico,.step-bitti>.ico{color:#2f9e5b}
+.step-hata>.ico{color:#d0454c}
+.step-devir>.ico{color:#9d5be6}
+.step-card.is-live{background:#1f2a22}
+.step-card.is-live>.ico{animation:step-pulse 1.4s ease-in-out infinite}
+.handoff-dots{display:inline-flex;gap:3px;flex-shrink:0}
+.handoff-dots i{width:4px;height:4px;border-radius:50%;background:#9d5be6;animation:handoff-travel 1s ease-in-out infinite}
+.handoff-dots i:nth-child(2){animation-delay:.15s}
+.handoff-dots i:nth-child(3){animation-delay:.3s}
+@keyframes step-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@keyframes step-pulse{50%{opacity:.35}}
+@keyframes handoff-travel{0%,100%{opacity:.25;transform:translateX(0)}50%{opacity:1;transform:translateX(3px)}}
+@media (prefers-reduced-motion:reduce){.step-cards,.step-card,.step-card.is-live>.ico,.handoff-dots i{animation:none}}
+/* Doğrulama rozeti */
+.verify-badge{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:999px;font-size:11px;font-weight:600;line-height:1.4;white-space:nowrap;border:1px solid transparent}
+.verify-badge svg{width:12px;height:12px;flex-shrink:0}
+.verify-passed{color:#7fd6a4;background:#163226;border-color:#2a5c43}
+.verify-failed{color:#ff9a9a;background:#3a1a1d;border-color:#6b2c31}
+.verify-none{color:var(--muted);background:transparent;border-color:var(--line)}
+.step-cards summary .verify-badge{margin-left:auto}
+.record .section-title .verify-badge{margin-top:6px}
+.step-card.step-geçti>.ico{color:#7fd6a4}
+.step-card.step-kaldı>.ico{color:#ff9a9a}
+.step-status{display:inline-flex;align-items:center;gap:5px}
+.step-emoji{font-size:12px;line-height:1}
+
+/* Özet mod canlı durum göstergesi (sade, çerçevesiz, Görsel 5 & 6 düzeni) */
+.summary-live-stack{display:flex;flex-direction:column;gap:12px;margin:14px 0 8px;padding:2px 0}
+.summary-live-row{display:flex;align-items:flex-start;gap:12px;padding:4px 2px;max-width:560px;animation:step-in .22s ease-out}
+.summary-live-avatar{width:34px;height:34px;border-radius:10px;overflow:hidden;flex-shrink:0;display:grid;place-items:center;background:rgba(24,33,26,.92);border:1px solid rgba(210,244,122,.22);box-shadow:0 3px 12px rgba(0,0,0,.26)}
+.summary-live-avatar .avatar{width:100%;height:100%;border-radius:9px}
+.summary-live-avatar.is-normal-mark{border-color:rgba(210,244,122,.26)}
+.summary-live-avatar.is-normal-mark .engine-mark{width:24px;height:24px;border:0;background:transparent}
+.summary-live-body{display:flex;flex-direction:column;gap:5px;min-width:0;padding-top:1px}
+.summary-live-head{display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;line-height:1.25}
+.summary-live-name{font-size:13.5px;font-weight:600;color:#e7f0e2;letter-spacing:-.01em}
+.summary-live-sep{font-size:12px;color:rgba(164,180,159,.5)}
+.summary-live-role{font-size:12.5px;font-weight:500;color:#9bb094}
+.summary-live-clock{font-size:11.5px;font-variant-numeric:tabular-nums;color:#7e9079;margin-left:3px}
+.summary-live-status{display:inline-flex;align-items:center;gap:8px;min-width:0;font-size:13px;color:#c7d4c1;line-height:1.35}
+.summary-live-text{color:#cfdaca;font-weight:450;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.summary-live-file{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11.5px;color:#d8ef9c;background:rgba(210,244,122,.09);border:1px solid rgba(210,244,122,.2);padding:1px 7px;border-radius:6px;max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex-shrink:0}
+.summary-live-dot{color:#6f7f6b;font-weight:600;flex-shrink:0}
+.summary-live-elapsed{font-size:12.5px;font-variant-numeric:tabular-nums;color:#8e9f89;flex-shrink:0}
+
+/* 285 durum için tatlı, sade kategori mikro animasyonları */
+.st-anim{--st-c:#d2f47a;position:relative;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;flex-shrink:0;color:var(--st-c)}
+.st-anim.is-inline{width:13px;height:13px;margin-right:1px}
+.st-tone-acid{--st-c:#d2f47a}
+.st-tone-mint{--st-c:#7fd6a4}
+.st-tone-ice{--st-c:#99b8fa}
+.st-tone-amber{--st-c:#ecaa72}
+.st-tone-violet{--st-c:#c7b5e9}
+.st-tone-coral{--st-c:#ff9a9a}
+
+/* 1. Ring & Gear: pürüzsüz dairesel yay (Görsel 6 stili) */
+.st-anim-ring svg,.st-anim-gear svg{width:100%;height:100%;display:block}
+.st-anim-ring .st-track,.st-anim-gear .st-track{stroke:rgba(215,230,210,.16);stroke-width:2}
+.st-anim-ring .st-arc{stroke:var(--st-c);stroke-width:2.1;stroke-linecap:round;stroke-dasharray:26 16;transform-origin:9px 9px;animation:st-spin 1.05s linear infinite}
+.st-anim-gear .st-arc{stroke:var(--st-c);stroke-width:2.1;stroke-linecap:round;stroke-dasharray:11 9.4;transform-origin:9px 9px;animation:st-spin 1.35s linear infinite}
+
+/* 2. Write: ritmik yazma / kodlama dalgası */
+.st-anim-write{gap:2px;align-items:flex-end;padding:2px 1px}
+.st-anim-write i{display:block;width:2.5px;height:11px;border-radius:99px;background:var(--st-c);transform-origin:bottom center;animation:st-wave 1.05s ease-in-out infinite}
+.st-anim-write.is-inline i{width:2px;height:9px}
+.st-anim-write i:nth-child(2){animation-delay:.16s}
+.st-anim-write i:nth-child(3){animation-delay:.32s}
+
+/* 3. Pulse: nefes alan derin düşünme / bağlam halkası */
+.st-anim-pulse i:first-child{width:6px;height:6px;border-radius:50%;background:var(--st-c);box-shadow:0 0 8px color-mix(in srgb,var(--st-c) 60%,transparent)}
+.st-anim-pulse i:last-child{position:absolute;inset:1px;border-radius:50%;border:1.6px solid var(--st-c);opacity:0;animation:st-halo 1.75s ease-out infinite}
+
+/* 4. Scan: dosya / görsel tarama radarı */
+.st-anim-scan i:first-child{position:absolute;inset:1.5px;border-radius:50%;border:1.5px solid rgba(215,230,210,.22)}
+.st-anim-scan i:last-child{position:absolute;inset:1.5px;border-radius:50%;border:1.8px solid transparent;border-top-color:var(--st-c);border-right-color:color-mix(in srgb,var(--st-c) 45%,transparent);animation:st-spin 1.15s cubic-bezier(.4,.1,.6,.9) infinite}
+
+/* 5. Check: test / doğrulama / git taze halkası */
+.st-anim-check i:first-child{width:6px;height:6px;border-radius:50%;background:var(--st-c)}
+.st-anim-check i:last-child{position:absolute;inset:1px;border-radius:50%;border:1.6px solid var(--st-c);animation:st-ripple 1.45s ease-out infinite}
+
+/* 6. Signal: web / API / MCP sinyal dalgası */
+.st-anim-signal i:first-child{width:5px;height:5px;border-radius:50%;background:var(--st-c)}
+.st-anim-signal i:last-child{position:absolute;inset:1px;border-radius:50%;border:1.5px solid var(--st-c);border-bottom-color:transparent;border-left-color:transparent;transform:rotate(-45deg);animation:st-signal 1.3s ease-out infinite}
+
+/* 7. Orbit: alt ajan / ekip devri yörüngesi */
+.st-anim-orbit{animation:st-spin 1.5s linear infinite}
+.st-anim-orbit i:nth-child(1){position:absolute;top:1px;left:50%;width:4.5px;height:4.5px;margin-left:-2.25px;border-radius:50%;background:var(--st-c)}
+.st-anim-orbit i:nth-child(2){position:absolute;bottom:1px;left:50%;width:4.5px;height:4.5px;margin-left:-2.25px;border-radius:50%;background:var(--st-c);opacity:.48}
+.st-anim-orbit i:nth-child(3){width:3px;height:3px;border-radius:50%;background:rgba(235,245,230,.35)}
+
+/* 8. Plan: sıralı plan adımı noktaları */
+.st-anim-plan{gap:2px}
+.st-anim-plan i{width:3.5px;height:3.5px;border-radius:50%;background:var(--st-c);animation:st-plan-dot 1.2s ease-in-out infinite}
+.st-anim-plan.is-inline i{width:3px;height:3px}
+.st-anim-plan i:nth-child(2){animation-delay:.18s}
+.st-anim-plan i:nth-child(3){animation-delay:.36s}
+
+/* 9. Warn: izin / uyarı / hata yumuşak nefesi */
+.st-anim-warn i:first-child{width:6px;height:6px;border-radius:50%;background:var(--st-c);animation:st-warn-core 1.35s ease-in-out infinite}
+.st-anim-warn i:last-child{position:absolute;inset:1.5px;border-radius:50%;border:1.5px solid var(--st-c);opacity:.45;animation:st-halo 1.35s ease-out infinite}
+
+/* 10. Done: sakin tamamlandı noktası */
+.st-anim-done i{width:6px;height:6px;border-radius:50%;background:var(--st-c);opacity:.85}
+
+@keyframes st-spin{to{transform:rotate(360deg)}}
+@keyframes st-wave{0%,100%{transform:scaleY(.32);opacity:.5}50%{transform:scaleY(1);opacity:1}}
+@keyframes st-halo{0%{transform:scale(.45);opacity:.85}100%{transform:scale(1.18);opacity:0}}
+@keyframes st-ripple{0%{transform:scale(.5);opacity:.9}100%{transform:scale(1.15);opacity:0}}
+@keyframes st-signal{0%{transform:rotate(-45deg) scale(.55);opacity:.95}100%{transform:rotate(-45deg) scale(1.18);opacity:0}}
+@keyframes st-plan-dot{0%,100%{opacity:.28;transform:scale(.78)}45%{opacity:1;transform:scale(1.12)}}
+@keyframes st-warn-core{0%,100%{opacity:.55;transform:scale(.9)}50%{opacity:1;transform:scale(1.08)}}
+
+@media (prefers-reduced-motion:reduce){
+  .summary-live-row,.st-anim,.st-anim *,.st-anim-ring .st-arc,.st-anim-gear .st-arc{animation:none !important}
+}

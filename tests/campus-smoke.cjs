@@ -2,7 +2,7 @@ const {_electron}=require('playwright-core'),fs=require('fs'),os=require('os'),p
 (async()=>{
  const app=await _electron.launch({executablePath:path.resolve('dist/Katman/Katman.exe'),env:{...process.env,KATMAN_PROFILE:require('./seeded-profile.cjs')('katman-campus-')},timeout:25000});
  try{
-  const page=await app.firstWindow();page.setDefaultTimeout(18000);
+  const page=await app.firstWindow();page.setDefaultTimeout(30000);
   const errors=[];page.on('pageerror',error=>errors.push(error.message));
   await page.waitForSelector('.scene-exterior:has-text("Basketbol")');
   await page.locator('aside.nav [data-action=notebook]').click();

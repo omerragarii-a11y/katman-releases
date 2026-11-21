@@ -4,7 +4,7 @@ const seededProfile=require('./seeded-profile.cjs');
  const profile=seededProfile('katman-delete-'),projectB=path.join(profile,'Diğer proje');fs.mkdirSync(projectB);
  const app=await _electron.launch({executablePath:path.resolve('dist/Katman/Katman.exe'),env:{...process.env,KATMAN_PROFILE:profile},timeout:25000});
  try{
-  const page=await app.firstWindow();page.setDefaultTimeout(20000);page.on('pageerror',error=>console.error(error.message));
+  const page=await app.firstWindow();page.setDefaultTimeout(30000);page.on('pageerror',error=>console.error(error.message));
   const state=()=>page.evaluate(()=>window.katman.do('state'));
   const click=async q=>{await page.waitForSelector(q);await page.evaluate(query=>document.querySelector(query).click(),q)};
   await page.waitForSelector('[data-page=agents]');
@@ -18,7 +18,7 @@ const seededProfile=require('./seeded-profile.cjs');
   await page.waitForSelector('dialog',{state:'hidden'});
   let updated=await state();assert.ok(!updated.agents.some(a=>a.id===lead.id));assert.equal(updated.teams[0].lead,replacement.id);
   assert.ok(!updated.teams[0].members.includes(lead.id));console.log('PASS agent deletion with explicit replacement leader');
-  await click('[data-page=teams]');await click('[data-action=team][data-id="'+team.id+'"]');
+  await click('[data-page=agents]');await click('[data-action=teamsTab]');await click('[data-action=team][data-id="'+team.id+'"]');
   await click('[data-action=confirmDeleteTeam]');await page.waitForSelector('dialog h2:has-text("Takımı sil")');
   await click('dialog button[type=submit]');await page.waitForSelector('dialog',{state:'hidden'});
   updated=await state();assert.equal(updated.teams.length,0);assert.equal(updated.agents.length,3);

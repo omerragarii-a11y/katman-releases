@@ -1,0 +1,465 @@
+const {randomUUID:id}=require('node:crypto');
+const fs=require('node:fs');
+const {engines,execute,activityKind,FALLBACK_MODELS}=require('./engine.cjs');
+const {editedPath}=require('./office.cjs');
+
+const LIVE_THROTTLE_MS=250;
+const MAX_QUEUED=5;
+const MAX_MESSAGES=400;
+const MAX_STEPS_PER_TURN=120;
+const MAX_EDITED_FILES=40;
+const TITLE_MAX=52;
+const CONTEXT_OVERFLOW=/context[ _-]?(length|window)|too long|prompt is too long|maximum context|token limit/i;
+const CLI_MODES=['read','write','full'];
+
+function autoTitle(text){
+  const line=String(text||'').replace(/\s+/g,' ').trim()||'Yeni sohbet';
+  return line.length>TITLE_MAX?line.slice(0,TITLE_MAX-1).trimEnd()+'…':line;
+}
+
+function normalizeNormalChats(list){
+  if(!Array.isArray(list))return [];
+  return list.filter(c=>c&&typeof c.id==='string').map(c=>({
+    id:c.id.slice(0,80),
+    title:String(c.title||'Yeni sohbet').trim().slice(0,80)||'Yeni sohbet',
+    autoTitle:c.autoTitle===true,
+    pinned:c.pinned===true,
+    engine:engines[c.engine]?c.engine:'claude',
+    model:String(c.model||'').slice(0,200),
+    effort:String(c.effort||'').slice(0,40),
+    fast:String(c.fast||'').slice(0,40),
+    webMode:['default','on','off'].includes(c.webMode)?c.webMode:'default',
+    cliMode:CLI_MODES.includes(c.cliMode)?c.cliMode:'write',
+    nativeSessionId:String(c.nativeSessionId||'').slice(0,160),
+    instruction:String(c.instruction||'').slice(0,4000),
+    worktree:c.worktree&&typeof c.worktree.path==='string'?c.worktree:null,
+    messages:Array.isArray(c.messages)?c.messages.slice(-MAX_MESSAGES).map(m=>{
+      if(m?.running)return {...m,running:false,error:m.error||'Yarım kaldı: uygulama kapandı.'};
+      return m;
+    }):[],
+    queue:[],
+    createdAt:Number(c.createdAt)||Date.now(),
+    updatedAt:Number(c.updatedAt)||Date.now()
+  }));
+}
+
+function compactHistory(messages,upToIndex){
+  const slice=(messages||[]).slice(0,upToIndex);
+  const parts=[];
+  let size=0;
+  for(let i=slice.length-1;i>=0;i--){
+    const m=slice[i];
+    if(!m||m.role==='system'||!String(m.text||'').trim())continue;
+    const prefix=m.role==='user'?'User':'Assistant';
+    const body=String(m.text).trim().slice(0,3200);
+    const entry=`${prefix}: ${body}`;
+    if(size+entry.length>24000)break;
+    parts.unshift(entry);
+    size+=entry.length+2;
+  }
+  return parts.length?`Previous conversation for context only (do not repeat completed actions):\n${parts.join('\n\n')}`:'';
+}
+
+function modelsForProvider(engineData,provider){
+  const live=engineData?.[provider]?.models;
+  if(Array.isArray(live)&&live.length)return live;
+  return FALLBACK_MODELS[provider]||[];
+}
+
+class NormalChatManager{
+  constructor(getState,changed,runner=execute,{getEngineData=()=>({}),onDefaults=()=>{},onWrite=()=>{}}={}){
+    this.getState=getState;
+    this.changed=changed;
+    this.runner=runner;
+    this.getEngineData=getEngineData;
+    this.onDefaults=onDefaults;
+    this.onWrite=onWrite;
+    this.runs=new Map();
+    this.liveTimer=null;
+  }
+
+  list(){
+    const s=this.getState();
+    s.normalChats=Array.isArray(s.normalChats)?s.normalChats:[];
+    return s.normalChats;
+  }
+
+  find(chatId){
+    const chat=this.list().find(c=>c.id===chatId);
+    if(!chat)throw Error('Normal sohbet bulunamadı.');
+    return chat;
+  }
+
+  liveChanged(){
+    if(this.liveTimer)return;
+    this.liveTimer=setTimeout(()=>{this.liveTimer=null;this.changed()},LIVE_THROTTLE_MS);
+    this.liveTimer.unref?.();
+  }
+
+  isRunning(chatId){return this.runs.has(chatId)}
+  isBusy(){return this.runs.size>0}
+
+  workdir(chat){
+    const dir=chat.worktree?.path;
+    return dir&&fs.existsSync(dir)?dir:this.getState().project;
+  }
+
+  pickDefaultEngine(preferred){
+    const data=this.getEngineData();
+    if(preferred&&engines[preferred]&&(data[preferred]?.installed||!Object.values(data).some(e=>e?.installed)))return preferred;
+    const firstInstalled=Object.keys(engines).find(k=>data[k]?.installed);
+    return firstInstalled||preferred||'claude';
+  }
+
+  create(input={},defaults={}){
+    const engine=this.pickDefaultEngine(input.engine||defaults.engine||'claude');
+    if(!engines[engine])throw Error('Geçerli bir sağlayıcı seç.');
+    const models=modelsForProvider(this.getEngineData(),engine);
+    let model=input.model!==undefined?String(input.model||'').trim().slice(0,200):(defaults.engine===engine?String(defaults.model||''):'');
+    if(!model&&models.length&&engine!=='opencode')model=models[0].id;
+    let effort=input.effort!==undefined?String(input.effort||'').trim().slice(0,40):(defaults.engine===engine?String(defaults.effort||''):'');
+    const selectedModel=models.find(m=>m.id===model);
+    if(effort&&selectedModel?.efforts?.length&&!selectedModel.efforts.includes(effort))effort='';
+    const cliMode=CLI_MODES.includes(input.cliMode)?input.cliMode:(CLI_MODES.includes(defaults.cliMode)?defaults.cliMode:'write');
+    const webMode=['default','on','off'].includes(input.webMode)?input.webMode:(defaults.webMode||'default');
+    const fast=String(input.fast??(defaults.engine===engine?defaults.fast:'')??'').slice(0,40);
+    const title=String(input.title||'').trim().slice(0,80);
+    const now=Date.now();
+    const entry={
+      id:id(),
+      title:title||'Yeni sohbet',
+      autoTitle:!title,
+      pinned:false,
+      engine,
+      model,
+      effort,
+      fast,
+      webMode,
+      cliMode,
+      nativeSessionId:'',
+      instruction:String(input.instruction||'').trim().slice(0,4000),
+      worktree:null,
+      messages:[],
+      queue:[],
+      createdAt:now,
+      updatedAt:now
+    };
+    this.list().push(entry);
+    this.onDefaults({engine,model,effort,fast,webMode,cliMode});
+    this.changed();
+    return entry;
+  }
+
+  configure(input={}){
+    const chat=this.find(input.id);
+    const running=this.runs.has(chat.id);
+    const metaOnly=input.engine===undefined&&input.model===undefined&&input.effort===undefined&&input.fast===undefined&&input.webMode===undefined&&input.cliMode===undefined;
+    if(running&&!metaOnly)throw Error('Yanıt sürerken sağlayıcı veya model ayarları değiştirilemez.');
+    let resetSession=false;
+    if(input.engine!==undefined){
+      if(!engines[input.engine])throw Error('Geçersiz sağlayıcı.');
+      if(input.engine!==chat.engine){
+        chat.engine=input.engine;
+        resetSession=true;
+        const models=modelsForProvider(this.getEngineData(),chat.engine);
+        if(input.model===undefined)chat.model=chat.engine!=='opencode'&&models[0]?models[0].id:'';
+        if(input.effort===undefined)chat.effort='';
+        if(input.fast===undefined)chat.fast='';
+      }
+    }
+    if(input.model!==undefined){
+      chat.model=String(input.model||'').trim().slice(0,200);
+      const models=modelsForProvider(this.getEngineData(),chat.engine);
+      const found=models.find(m=>m.id===chat.model);
+      if(input.effort===undefined&&chat.effort&&found?.efforts?.length&&!found.efforts.includes(chat.effort))chat.effort='';
+      if(input.fast===undefined&&chat.fast&&found&&!(found.tiers||[]).includes(chat.fast))chat.fast='';
+    }
+    if(input.effort!==undefined)chat.effort=String(input.effort||'').trim().slice(0,40);
+    if(input.fast!==undefined)chat.fast=String(input.fast||'').trim().slice(0,40);
+    if(input.webMode!==undefined&&['default','on','off'].includes(input.webMode))chat.webMode=input.webMode;
+    if(input.cliMode!==undefined){
+      if(!CLI_MODES.includes(input.cliMode))throw Error('Geçersiz çalışma modu.');
+      chat.cliMode=input.cliMode;
+    }
+    if(input.title!==undefined){
+      const title=String(input.title||'').trim().slice(0,80);
+      if(!title)throw Error('Oturum adı boş olamaz.');
+      chat.title=title;chat.autoTitle=false;
+    }
+    if(typeof input.pinned==='boolean')chat.pinned=input.pinned;
+    if(input.instruction!==undefined)chat.instruction=String(input.instruction||'').trim().slice(0,4000);
+    if(resetSession)chat.nativeSessionId='';
+    chat.updatedAt=Date.now();
+    if(!metaOnly)this.onDefaults({engine:chat.engine,model:chat.model,effort:chat.effort,fast:chat.fast,webMode:chat.webMode,cliMode:chat.cliMode});
+    this.changed();
+    return chat;
+  }
+
+  unqueue(chatId,queueId){
+    const chat=this.find(chatId);
+    const before=(chat.queue||[]).length;
+    chat.queue=(chat.queue||[]).filter(q=>q.id!==queueId);
+    if(chat.queue.length===before)throw Error('Sırada bekleyen mesaj bulunamadı.');
+    this.changed();
+    return chat;
+  }
+
+  stop(chatId){
+    const run=this.runs.get(chatId);
+    if(run)run.ctl.abort();
+  }
+
+  abortAll(){
+    for(const run of this.runs.values())run.ctl.abort();
+  }
+
+  delete(chatId){
+    const chat=this.find(chatId);
+    if(this.runs.has(chat.id))throw Error('Yanıt sürerken sohbet silinemez. Önce durdur.');
+    const s=this.getState();
+    s.normalChats=this.list().filter(c=>c.id!==chat.id);
+    this.changed();
+  }
+
+  fork(chatId,messageId){
+    const src=this.find(chatId);
+    const idx=messageId?src.messages.findIndex(m=>m.id===messageId):src.messages.length-1;
+    const cut=idx>=0?src.messages.slice(0,idx+1):src.messages.slice();
+    const now=Date.now();
+    const copy={
+      id:id(),
+      title:('Çatal: '+src.title).slice(0,80),
+      autoTitle:false,
+      pinned:false,
+      engine:src.engine,
+      model:src.model,
+      effort:src.effort,
+      fast:src.fast,
+      webMode:src.webMode,
+      cliMode:src.cliMode,
+      nativeSessionId:'',
+      instruction:src.instruction||'',
+      worktree:null,
+      messages:structuredClone(cut).map(m=>({...m,running:false})),
+      queue:[],
+      createdAt:now,
+      updatedAt:now
+    };
+    this.list().push(copy);
+    this.changed();
+    return copy;
+  }
+
+  worktree(chatId,mode,wtModule,rootDir){
+    const chat=this.find(chatId);
+    if(this.runs.has(chat.id))throw Error('Yanıt sürerken çalışma ağacı değiştirilemez.');
+    if(mode==='worktree'){
+      if(chat.worktree)throw Error('Oturum zaten yalıtılmış.');
+      chat.worktree=wtModule.create(rootDir,'cli-'+chat.id);
+      chat.nativeSessionId='';
+    }else if(mode==='merge'||mode==='discard'){
+      if(!chat.worktree)throw Error('Oturumun çalışma ağacı yok.');
+      if(mode==='merge')wtModule.merge(rootDir,chat.worktree,chat.title);
+      else wtModule.remove(rootDir,chat.worktree);
+      chat.worktree=null;
+      chat.nativeSessionId='';
+    }else throw Error('Geçersiz çalışma ağacı işlemi.');
+    chat.updatedAt=Date.now();
+    this.changed();
+    return chat;
+  }
+
+  resume(chatId){
+    const chat=this.find(chatId);
+    if(this.runs.has(chat.id))throw Error('Sohbet zaten çalışıyor.');
+    const last=chat.messages.at(-1);
+    if(!last||last.role!=='assistant'||!last.error)throw Error('Devam ettirilecek yarım kalan yanıt yok.');
+    const prompt=chat.nativeSessionId
+      ?'Your previous response was interrupted ('+String(last.error).slice(0,240)+'). Continue from where you left off in this same session without repeating finished steps.'
+      :'Continue the last user request from where the interrupted attempt stopped. Inspect the workspace before making edits and complete the task.';
+    return this.runTurn(chat,{text:prompt,files:[],folders:[],plan:false,resuming:true,targetReply:last});
+  }
+
+  send(input={}){
+    const chat=this.find(input.id);
+    const text=String(input.text||'').trim().slice(0,40000);
+    const files=Array.isArray(input.files)?input.files:[];
+    const folders=Array.isArray(input.folders)?input.folders:[];
+    const plan=!!input.plan;
+    if(!text&&!files.length)throw Error('Mesaj yaz veya dosya ekle.');
+    if(this.runs.has(chat.id)){
+      chat.queue||=[];
+      if(chat.queue.length>=MAX_QUEUED)throw Error('Sırada en fazla '+MAX_QUEUED+' mesaj bekleyebilir.');
+      chat.queue.push({id:id(),text:text||'Eklere bak.',files,folders,plan,time:Date.now()});
+      this.changed();
+      return {queued:true,chat};
+    }
+    return this.runTurn(chat,{text:text||'Eklere bak.',files,folders,plan});
+  }
+
+  drainQueue(chat){
+    if(this.runs.has(chat.id)||!chat.queue?.length)return;
+    const next=chat.queue.shift();
+    if(!next)return;
+    void this.runTurn(chat,{text:next.text,files:next.files||[],folders:next.folders||[],plan:!!next.plan});
+  }
+
+  runTurn(chat,{text,files=[],folders=[],plan=false,resuming=false,targetReply=null}){
+    const now=Date.now();
+    let reply;
+    if(resuming&&targetReply){
+      reply=targetReply;
+      reply.error='';
+      reply.running=true;
+      reply.liveStatus={kind:'düşünüyor',text:'Kaldığı yerden devam ediyor…',since:now};
+      reply.steps=[...(reply.steps||[]),{id:id(),time:now,type:'resume',title:chat.nativeSessionId?'Kaldığı yerden devam ediyor · aynı oturum':'Kaldığı yerden devam ediyor · yeni oturum',detail:''}];
+    }else{
+      const userMsg={id:id(),role:'user',text,time:now,files,folders,plan};
+      reply={
+        id:id(),
+        role:'assistant',
+        text:'',
+        time:now,
+        running:true,
+        engine:chat.engine,
+        model:chat.model,
+        effort:chat.effort,
+        steps:[],
+        todos:null,
+        verification:null,
+        edited:[],
+        usage:null,
+        tokens:0,
+        cost:null,
+        durationMs:0,
+        error:'',
+        liveStatus:{kind:'düşünüyor',text:'Yanıt hazırlanıyor',since:now}
+      };
+      if(chat.autoTitle&&!chat.messages.length){chat.title=autoTitle(text);chat.autoTitle=false}
+      chat.messages.push(userMsg,reply);
+      if(chat.messages.length>MAX_MESSAGES)chat.messages=chat.messages.slice(-MAX_MESSAGES);
+    }
+    chat.updatedAt=now;
+    const ctl=new AbortController();
+    this.runs.set(chat.id,{ctl,replyId:reply.id,startedAt:now});
+    this.changed();
+
+    const workdir=this.workdir(chat);
+    const buildPrompt=(useHistory)=> {
+      const history=useHistory?compactHistory(chat.messages,Math.max(0,chat.messages.length-2)):'';
+      return [
+        chat.instruction?'Session instruction from the user (always apply): '+chat.instruction:'',
+        plan?'PLAN MODE. Inspect in read-only mode. Deliver a clear step-by-step plan without editing files.':'',
+        folders.length?'Project folders selected by the user: '+folders.join(', '):'',
+        history,
+        files.length?'Attachments (absolute local paths): '+files.map(f=>f.path).join('\n'):'',
+        text
+      ].filter(Boolean).join('\n\n');
+    };
+
+    const pushStep=(step)=>{
+      if(step.type==='cli'&&step.merge){
+        const last=reply.steps.at(-1);
+        if(last?.type==='cli'&&last.title===step.title){last.detail=step.detail;last.time=step.time;this.liveChanged();return}
+      }
+      reply.steps.push(step);
+      if(reply.steps.length>MAX_STEPS_PER_TURN)reply.steps=reply.steps.slice(-MAX_STEPS_PER_TURN);
+      this.liveChanged();
+    };
+
+    const onActivity=(detail)=>{
+      const t=Date.now();
+      if(detail?.info){
+        pushStep({id:id(),time:t,type:'cli',title:String(detail.info.title||'CLI').slice(0,80),detail:String(detail.info.text||'').slice(0,600),merge:!!detail.info.merge});
+        return;
+      }
+      if(detail?.session){
+        chat.nativeSessionId=String(detail.session).slice(0,160);
+        this.liveChanged();
+        return;
+      }
+      if(detail?.todos){
+        reply.todos={time:t,items:detail.todos.slice(0,30).map(x=>({text:String(x.text||'').slice(0,240),status:String(x.status||'pending')}))};
+        this.liveChanged();
+        return;
+      }
+      if(detail?.test){
+        const runs=(reply.verification?.runs||0)+1;
+        reply.verification={status:detail.test.passed?'passed':'failed',source:'command',command:String(detail.test.command||'').slice(0,300),time:t,runs};
+        pushStep({id:id(),time:t,type:detail.test.passed?'test-pass':'test-fail',title:detail.test.passed?'Testler geçti':'Testler kaldı',detail:String(detail.test.command||'').slice(0,300)});
+        return;
+      }
+      if(typeof detail==='string'){
+        const kind=activityKind(detail);
+        reply.liveStatus={kind,text:detail,since:reply.liveStatus?.since||now};
+        pushStep({id:id(),time:t,type:'tool',title:'Araç kullanımı',detail,kind});
+        if(kind==='yazıyor'){
+          const rel=editedPath(detail,workdir);
+          if(rel&&!reply.edited.includes(rel))reply.edited=[...reply.edited,rel].slice(-MAX_EDITED_FILES);
+          this.onWrite?.();
+        }
+      }
+    };
+
+    const runPromise=(async()=>{
+      let recovered=false;
+      try{
+        for(;;){
+          const spec={
+            engine:chat.engine,
+            model:chat.model,
+            effort:chat.effort,
+            fast:chat.fast,
+            webMode:chat.webMode,
+            access:plan?'read':(chat.cliMode||'write'),
+            write:!plan&&(chat.cliMode||'write')!=='read',
+            resumeId:chat.nativeSessionId||undefined,
+            normalChat:true,
+            disabled:[]
+          };
+          const prompt=buildPrompt(!spec.resumeId);
+          let result;
+          try{
+            result=await this.runner(spec,prompt,workdir,ctl.signal,onActivity,files);
+          }catch(e){
+            if(recovered||!spec.resumeId||ctl.signal.aborted||!CONTEXT_OVERFLOW.test(String(e?.message||e)))throw e;
+            recovered=true;
+            chat.nativeSessionId='';
+            pushStep({id:id(),time:Date.now(),type:'turn-recover',title:'Bağlam doldu · oturum yenilendi',detail:''});
+            continue;
+          }
+          ctl.signal.throwIfAborted();
+          if(result.sessionId)chat.nativeSessionId=String(result.sessionId).slice(0,160);
+          reply.text=result.text||'';
+          const u=result.usage||{};
+          reply.usage=result.usage||null;
+          reply.tokens=Number(u.total_tokens??u.total??u.totalTokens??((u.input_tokens??u.input??0)+(u.output_tokens??u.output??0)))||0;
+          reply.cost=result.cost??null;
+          reply.durationMs=Date.now()-now;
+          reply.running=false;
+          reply.liveStatus=null;
+          reply.error='';
+          pushStep({id:id(),time:Date.now(),type:'done',title:'Tamamlandı',detail:''});
+          chat.updatedAt=Date.now();
+          break;
+        }
+      }catch(e){
+        const cancelled=ctl.signal.aborted;
+        reply.running=false;
+        reply.liveStatus=null;
+        reply.durationMs=Date.now()-now;
+        reply.error=cancelled?'Çalışma durduruldu.':String(e?.message||e);
+        pushStep({id:id(),time:Date.now(),type:'error',title:cancelled?'Durduruldu':'Hata',detail:reply.error.slice(0,400)});
+        chat.updatedAt=Date.now();
+      }finally{
+        this.runs.delete(chat.id);
+        this.changed();
+        if(!ctl.signal.aborted)this.drainQueue(chat);
+      }
+    })();
+
+    return {queued:false,chat,reply,done:runPromise};
+  }
+}
+
+module.exports={NormalChatManager,normalizeNormalChats,autoTitle,compactHistory,CLI_MODES};

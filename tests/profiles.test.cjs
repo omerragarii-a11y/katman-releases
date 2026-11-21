@@ -18,12 +18,13 @@ test('Her motor üç farklı gerçek çalışma modunu geçer',()=>{
   for(const [id,flag,values] of [
     ['codex','--sandbox',['read-only','workspace-write','danger-full-access']],
     ['claude','--permission-mode',['plan','acceptEdits','bypassPermissions']],
-    ['gemini','--approval-mode',['plan','auto_edit','yolo']],
+    ['gemini','--mode',['plan','accept-edits',undefined]],
     ['opencode','--agent',['plan','build','build']]
   ]){
     ['read','write','full'].forEach((access,i)=>{
       const {flags,extraEnv}=invocation({engine:id,access},'',process.cwd());
-      assert.equal(flags[flags.indexOf(flag)+1],values[i]);
+      if(values[i]===undefined)assert(!flags.includes(flag)&&flags.includes('--dangerously-skip-permissions'));
+      else assert.equal(flags[flags.indexOf(flag)+1],values[i]);
       if(id==='opencode'){
         const p=JSON.parse(extraEnv.OPENCODE_CONFIG_CONTENT).permission;assert.equal(p.task,'deny');
         if(access==='read')assert.equal(p.edit,'deny');if(access==='write')assert.equal(p.external_directory,'deny');if(access==='full')assert.equal(p['*'],'allow');

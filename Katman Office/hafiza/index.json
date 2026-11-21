@@ -1,6 +1,168 @@
 {
+  "inject": true,
+  "budget": 1200,
   "active": true,
   "auto": true,
-  "notes": [],
-  "plugins": {}
+  "notes": [
+    {
+      "scope": "oturum",
+      "confidence": null,
+      "author": null,
+      "links": [],
+      "archivedAt": null,
+      "uses": 249,
+      "id": "811382d8-50eb-497d-941f-2f1f10e1448a",
+      "title": "Oturum: Görev",
+      "body": "Plan: \nTamamlanan işler: verify\nSonuç: ok",
+      "type": "Bağlam",
+      "tags": [
+        "oturum"
+      ],
+      "task": "",
+      "source": "Takım oturumu",
+      "status": "active",
+      "time": 1795088882389,
+      "updated": 1795288186208,
+      "sessionKey": "oturum:t"
+    },
+    {
+      "scope": "oturum",
+      "confidence": null,
+      "author": null,
+      "links": [],
+      "archivedAt": null,
+      "uses": 1478,
+      "id": "833f75ff-b278-4e5f-a89f-e77ba61220c4",
+      "title": "Oturum: Test teslimi",
+      "body": "Plan: Onaylı plan\nTamamlanan işler: a, b, q\nSonuç: Teslim edildi",
+      "type": "Bağlam",
+      "tags": [
+        "oturum"
+      ],
+      "task": "",
+      "source": "Takım oturumu",
+      "status": "active",
+      "time": 1795088882530,
+      "updated": 1795288186463,
+      "sessionKey": "oturum:card"
+    },
+    {
+      "scope": "oturum",
+      "confidence": null,
+      "author": null,
+      "links": [],
+      "archivedAt": null,
+      "uses": 1478,
+      "id": "efa1d222-923e-4c2a-9c71-f7e9f1bd835e",
+      "title": "Oturum: Test teslimi",
+      "body": "Plan: P\nTamamlanan işler: a\nSonuç: Rapor",
+      "type": "Bağlam",
+      "tags": [
+        "oturum"
+      ],
+      "task": "",
+      "source": "Takım oturumu",
+      "status": "active",
+      "time": 1795088882781,
+      "updated": 1795218081714,
+      "sessionKey": "oturum:auto-0.741607337373637"
+    },
+    {
+      "scope": "oturum",
+      "confidence": null,
+      "author": null,
+      "links": [],
+      "archivedAt": null,
+      "uses": 1478,
+      "id": "f08f9541-5f73-4ac8-bdef-8d39338ed7b5",
+      "title": "Oturum: Test teslimi",
+      "body": "Plan: Plan 1\nTamamlanan işler: a\nSonuç: Teslim raporu",
+      "type": "Bağlam",
+      "tags": [
+        "oturum"
+      ],
+      "task": "",
+      "source": "Takım oturumu",
+      "status": "active",
+      "time": 1795088883097,
+      "updated": 1795288193183,
+      "sessionKey": "oturum:gate-approve"
+    },
+    {
+      "scope": "oturum",
+      "confidence": null,
+      "author": null,
+      "links": [],
+      "archivedAt": null,
+      "uses": 1478,
+      "id": "8a8641cf-5a4a-4abd-b9d0-c82358253353",
+      "title": "Oturum: Test teslimi",
+      "body": "Plan: Plan 2\nTamamlanan işler: x\nSonuç: Teslim raporu",
+      "type": "Bağlam",
+      "tags": [
+        "oturum"
+      ],
+      "task": "",
+      "source": "Takım oturumu",
+      "status": "active",
+      "time": 1795088883203,
+      "updated": 1795288195506,
+      "sessionKey": "oturum:gate-edit"
+    },
+    {
+      "scope": "oturum",
+      "confidence": null,
+      "author": null,
+      "links": [],
+      "archivedAt": null,
+      "uses": 1478,
+      "id": "34fa58c8-5a69-426e-95ad-6d901bac8f4d",
+      "title": "Oturum: Test teslimi",
+      "body": "Plan: P\nTamamlanan işler: a\nSonuç: ok",
+      "type": "Bağlam",
+      "tags": [
+        "oturum"
+      ],
+      "task": "",
+      "source": "Takım oturumu",
+      "status": "active",
+      "secrets": [],
+      "time": 1795110170593,
+      "updated": 1795288192047,
+      "sessionKey": "oturum:gate-write"
+    },
+    {
+      "scope": "oturum",
+      "confidence": null,
+      "author": null,
+      "links": [],
+      "archivedAt": null,
+      "uses": 284,
+      "id": "22fb43fa-48cd-4143-aee8-3dd11cbee61f",
+      "title": "Oturum: Takıma aktarıldı",
+      "body": "Plan: QA doğrulaması\nTamamlanan işler: qa1\nSonuç: Lider inceledi ve ekip onayıyla tamamladı.",
+      "type": "Bağlam",
+      "tags": [
+        "oturum"
+      ],
+      "task": "",
+      "source": "Takım oturumu",
+      "status": "active",
+      "secrets": [],
+      "time": 1795215109062,
+      "updated": 1795287857362,
+      "sessionKey": "oturum:S1"
+    }
+  ],
+  "plugins": {},
+  "stats": {
+    "turns": 1668,
+    "notesInjected": 7923,
+    "tokensInjected": 186119,
+    "lastTurn": 1795288197477
+  },
+  "garden": {
+    "lastRun": 0,
+    "notesAtLastRun": 0
+  }
 }

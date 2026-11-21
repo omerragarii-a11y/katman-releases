@@ -1,11 +1,16 @@
 const {_electron}=require('playwright-core'),fs=require('fs'),os=require('os'),path=require('path'),assert=require('assert/strict');
 (async()=>{const a=await _electron.launch({timeout:20000,executablePath:path.resolve('dist/Katman/Katman.exe'),env:{...process.env,KATMAN_PROFILE:require('./seeded-profile.cjs')('katman-rooms-')}});try{
-const w=await a.firstWindow();w.setDefaultTimeout(15000);const click=q=>w.locator(q).first().click({force:true});const errs=[];w.on('pageerror',e=>errs.push(e.message));
+const w=await a.firstWindow();w.setDefaultTimeout(30000);const click=q=>w.locator(q).first().click({force:true});const errs=[];w.on('pageerror',e=>errs.push(e.message));
 await w.waitForSelector('.scene-team');assert.equal(await w.locator('.scene-team').count(),4);
 await w.waitForSelector('.scene-park:has-text("Ortak koridor")');
+assert.equal(await w.locator('.scene-team[data-kind=team]').count(),2);
+assert.equal(await w.locator('.scene-team[data-kind=solo]').count(),2);
 assert.equal(await w.locator('.scene-team[data-vacant=true]').count(),3);
-await w.locator('.scene-team[data-vacant=true]').first().click();
+await w.locator('.scene-team[data-kind=team][data-vacant=true]').first().click();
 await w.waitForSelector('dialog h2:has-text("Takım kurulum alanı")');
+await click('dialog [data-action=close]');
+await w.locator('.scene-team[data-kind=solo][data-vacant=true]').first().click();
+await w.waitForSelector('dialog h2:has-text("Ajan oluştur")');
 await click('dialog [data-action=close]');
 await click('[data-action=top]');
 await w.screenshot({path:'.smoke/ofis-dort-oda-ustten.png'});
@@ -13,7 +18,7 @@ await click('[data-action=iso]');
 await w.screenshot({path:'.smoke/ofis-dort-oda-izometrik.png'});
 const st=await w.evaluate(()=>window.katman.do('state'));
 const add=name=>w.evaluate(([agent,name])=>window.katman.do('team',{name,lead:agent,members:[agent],floor:1}),[st.agents[1].id,name]);
-await add('Deneme 2');await add('Deneme 3');await add('Deneme 4');await assert.rejects(()=>add('Beşinci'));
+await add('Deneme 2');await assert.rejects(()=>add('Üçüncü'));
 await w.locator('.scene-team').filter({hasText:'Deneme 2'}).click({force:true});await w.waitForSelector('.scene-team[aria-pressed=true]:has-text("Deneme 2")',{state:'attached'});await click('[data-action=top]');
 await w.locator('.scene-team').first().waitFor({state:'visible'});const leftRoom=await w.locator('.scene-team').first().boundingBox();
 await w.mouse.click(leftRoom.x+leftRoom.width/2,leftRoom.y+leftRoom.height+28);

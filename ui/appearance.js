@@ -1,205 +1,1436 @@
-export const appearanceColors=['#dc845c','#7cadd8','#a89acf','#8db299','#e2bb64','#d18eb2','#74bdbc','#b39878','#929dad','#b56867'];
+import * as THREE from '../node_modules/three/build/three.module.js';
+
+export const appearanceColors=[
+  '#e27d5f','#7cadd8','#a89acf','#8db299','#e2bb64','#d18eb2',
+  '#74bdbc','#b39878','#929dad','#b56867','#343d39','#a8d86b'
+];
+export const appearanceColorNames=[
+  'Kiremit','Buz Mavi','Lavanta','Adaçayı','Kehribar','Gül Pembe',
+  'Turkuaz','Kum','Arduvaz','Mercan','Gece','Fıstık'
+];
 export const LOOK_COUNT=64;
-const skinTones=['#d69a70','#b37a56','#e6b795','#aa7459','#e5b092','#925f46','#d2a080','#bc8666'];
-const hairTones=['#594034','#3d342d','#864c39','#343d37','#ba814d','#795947','#69433a','#56463c'];
-const clothNames=['Klasik','Kapüşonlu','Yelekli','Kolej','Tulum','Çizgili','Hırkalı','Atölye'];
-const styleNames=['Kiremit','Gökyüzü','Leylak','Adaçayı','Hardal','Gül','Turkuaz','Kum','Arduvaz','Mercan'];
-export const appearanceOptions={
-  hairStyle:{label:'Saç stili',names:['Yana taralı','Kabarık','Uzun düz','Kısa tıraş','Kıvırcık','Kaküllü','Asimetrik','Topuz','At kuyruğu','Örgülü']},
-  hairColor:{label:'Saç rengi',names:['Kestane','Gece','Bakır','Koyu kül','Bal','Kumral','Vişne','Mocha','Gümüş','Platin'],colors:[...hairTones,'#acafb4','#e1ce9d']},
-  eyeColor:{label:'Göz rengi',names:['Koyu kahve','Ela','Bal','Zeytin','Yeşil','Turkuaz','Mavi','Gri','Menekşe','Kehribar'],colors:['#412c28','#76603d','#9b683a','#58623b','#4b7854','#47868b','#557ead','#89929d','#816c9c','#ba7c40']},
-  skinColor:{label:'Ten rengi',names:['Sıcak buğday','Altın bronz','Açık şeftali','Sıcak kahve','Pembe bej','Koyu bronz','Nötr bej','Karamel','Porselen','Derin kahve'],colors:[...skinTones,'#f2c9aa','#674435']},
-  headwear:{label:'Baş aksesuarı',names:['Kep','Bere','Kulaklık','Gözlük','Bandana','Balıkçı şapkası','Baret','Fiyonk','Güneş gözlüğü','Taç','Aksesuar yok']},
-  top:{label:'Üst kıyafet',names:[...clothNames,'Blazer','Spor tişört']},
-  bottoms:{label:'Alt kıyafet',names:['Kot','Kanvas','Kumaş','Kargo','Eşofman','Chino','Kısa şort','İş pantolonu','Kadife','Bilekte kot']},
-  shoes:{label:'Ayakkabı',names:['Klasik','Beyaz spor','Süet bot','Renkli spor','Loafer','Yürüyüş botu','Kanvas','İş botu','Koşu ayakkabısı','Deri ayakkabı']}
+
+const skinTones=['#f2c9b0','#e6b795','#d9a484','#cf9a75','#be835f','#aa7459','#966246','#7d4f38','#f6d7c3','#643f2d'];
+const hairTones=['#594034','#232328','#a84a2d','#343d37','#d4a65a','#795947','#6a3c61','#4a372f','#b8c0cc','#37487a'];
+const eyeTones=['#2c221e','#76603d','#9b683a','#3b8c66','#4b7854','#47868b','#3c78b5','#7d8a96','#7b5eb5','#ba7c40'];
+
+const FEMALE_CATALOG={
+  hairStyle:{label:'Saç stili',names:['Uzun dalgalı','Küt bob','Yüksek at kuyruğu','Şık topuz','İkili örgü','Kaküllü uzun düz','Yarım toplu','Kıvırcık hacimli','Pixie kısa','Yan dalga']},
+  hairColor:{label:'Saç rengi',names:['Kestane','Gece siyahı','Bakır kızıl','Koyu kül','Bal sarısı','Kumral','Mürdüm','Mocha','Gümüş platin','Gece mavisi'],colors:hairTones},
+  eyeColor:{label:'Göz rengi',names:['Koyu kahve','Ela','Bal','Zümrüt','Yeşil','Turkuaz','Okyanus','Gümüş gri','Menekşe','Kehribar'],colors:eyeTones},
+  skinColor:{label:'Ten rengi',names:['Açık şeftali','Sıcak bej','Buğday','Altın buğday','Bronz','Sıcak kahve','Karamel','Derin bronz','Porselen','Espresso'],colors:skinTones},
+  faceShape:{label:'Yüz şekli',names:['Oval','Kalp','Elmas','Yumuşak yuvarlak','İnce uzun','Zarif çene','Porselen oval','Yüksek elmacık','Minik çene','Klasik zarif']},
+  expression:{label:'Yüz ifadesi',names:['Sıcak tebessüm','Neşeli gülüş','Odaklı','Sakin','Kendinden emin','Meraklı','Hafif gülüş','Gülümseyen','Ciddi','Enerjik']},
+  headwear:{label:'Baş aksesuarı',names:['İnci taç','Saç bandı','Büyük fiyonk','Kedi gözü gözlük','Stüdyo kulaklık','Örgü bere','Güneş gözlüğü','Fransız beresi','VR Vizör','Küpe & toka','Aksesuar yok']},
+  top:{label:'Üst giyim',names:['Triko kazak','Crop kapüşonlu','Blazer ceket','V yaka hırka','Fırfırlı bluz','Şişme yelek','Çizgili üst','Tulum elbise','Oversize sweat','Polo tişört']},
+  bottoms:{label:'Alt giyim',names:['Pilili etek','Yüksek bel jean','Kalem etek','Geniş paça kumaş','Kargo pantolon','Midi etek','Siyah tayt','Chino pantolon','Kadife pantolon','Bilekte denim'],colors:['#3b4252','#425d7d','#2d343a','#525c63','#4b5748','#6a4d5c','#22272a','#807058','#694655','#537294']},
+  shoes:{label:'Ayakkabı',names:['Topuklu bot','Beyaz sneaker','Zarif babet','Pastel spor','Tokalı loafer','Süet çizme','Platform kanvas','Kısa topuklu','Koşu ayakkabısı','Deri oxford'],colors:['#4a3731','#e4eae5','#c99b8e','#d68ea8','#5b4336','#7d5841','#748399','#2f2a2d','#9fd066','#332c2b']}
 };
-const ink='#344239',cream='#f2e3c8';
+
+const MALE_CATALOG={
+  hairStyle:{label:'Saç stili',names:['Yana taralı','Modern fade','Dağınık kısa','Kısa tıraş','Kıvırcık kısa','Geriye taralı','Perçemli modern','Orta dalgalı','Erkek topuzu','Kısa afro']},
+  hairColor:{label:'Saç rengi',names:['Kestane','Gece siyahı','Bakır','Koyu kül','Sarı','Kumral','Koyu kahve','Mocha','Kır gümüş','Gece mavisi'],colors:hairTones},
+  eyeColor:{label:'Göz rengi',names:['Koyu kahve','Ela','Bal','Zümrüt','Yeşil','Turkuaz','Okyanus','Çelik gri','Koyu mavi','Kehribar'],colors:eyeTones},
+  skinColor:{label:'Ten rengi',names:['Açık ten','Sıcak bej','Buğday','Altın buğday','Bronz','Sıcak kahve','Karamel','Derin bronz','Porselen','Espresso'],colors:skinTones},
+  faceShape:{label:'Yüz şekli',names:['Keskin çene','Kare atletik','Oval klasik','Kirli sakallı','Bakımlı sakallı','Keçi sakallı','Geniş çene','Uzun keskin','Elmas','Bıyıklı klasik']},
+  expression:{label:'Yüz ifadesi',names:['Kendinden emin','Sıcak tebessüm','Odaklı','Sakin','Cool','Neşeli','Ciddi','Meraklı','Kararlı','Enerjik']},
+  headwear:{label:'Baş aksesuarı',names:['Beyzbol şapkası','Ters şapka','Stüdyo kulaklık','Köşeli gözlük','Örgü bere','Pilot güneş gözlüğü','VR Vizör','Balıkçı şapkası','Spor bandana','Saha bareti','Aksesuar yok']},
+  top:{label:'Üst giyim',names:['Bisiklet yaka kazak','Kapüşonlu hoodie','Teknik yelek','Kolej ceketi','Gömlek & kravat','Bomber ceket','Oduncu gömlek','Blazer takım','Polo yaka','Spor tişört']},
+  bottoms:{label:'Alt giyim',names:['Klasik jean','Kargo pantolon','Takım pantolon','Chino pantolon','Jogger eşofman','Siyah slim jean','Kanvas pantolon','Bermuda şort','İş pantolonu','Kadife pantolon'],colors:['#3d5775','#485445','#2c3238','#7d6e56','#4a515c','#212529','#6b6254','#56665d','#5b5046','#5d464f']},
+  shoes:{label:'Ayakkabı',names:['Deri bot','Beyaz sneaker','Süet çöl botu','Basketbol spor','Klasik loafer','Trekking bot','Siyah kanvas','İş botu','Koşu ayakkabısı','Klasik oxford'],colors:['#3b332e','#dfe6e0','#825e45','#b55d64','#543d32','#51644b','#2c3035','#473a30','#92c962','#262222']}
+};
+
+export const appearanceOptions=FEMALE_CATALOG;
+export function genderAppearanceOptions(gender='female'){
+  return gender==='male'?MALE_CATALOG:FEMALE_CATALOG;
+}
+
+const INK='#222b26',CREAM='#f2e5cd',WHITE='#f7faf6';
 const part=(x,y,z,w,h,d,color,ry=0,rz=0,rx=0)=>({x,y,z,w,h,d,color,ry,rz,rx});
+
+export function shadeHex(hex,delta){
+  const clean=String(hex||'#888888').replace('#','');
+  const num=parseInt(clean.length===6?clean:'888888',16);
+  const clamp=v=>Math.max(0,Math.min(255,Math.round(v)));
+  const r=clamp(((num>>16)&255)*(1+delta));
+  const g=clamp(((num>>8)&255)*(1+delta));
+  const b=clamp((num&255)*(1+delta));
+  return '#'+((1<<24)|(r<<16)|(g<<8)|b).toString(16).slice(1);
+}
+
 export function appearanceOf(agent={}){
   const index=Number(agent.look),look=Number.isInteger(index)&&index>=0&&index<LOOK_COUNT?index:0;
   const gender=['female','male'].includes(agent.gender)?agent.gender:look%2===0?'female':'male';
-  const color=/^#[a-f\d]{6}$/i.test(agent.color||'')?agent.color:appearanceColors[look%8];
-  const details=Object.fromEntries(Object.keys(appearanceOptions).filter(key=>Number.isInteger(agent.details?.[key])&&agent.details[key]>=0&&agent.details[key]<appearanceOptions[key].names.length).map(key=>[key,agent.details[key]]));
+  const color=/^#[a-f\d]{6}$/i.test(agent.color||'')?agent.color:appearanceColors[look%10];
+  const catalog=genderAppearanceOptions(gender);
+  const details=Object.fromEntries(
+    Object.keys(catalog)
+      .filter(key=>Number.isInteger(agent.details?.[key])&&agent.details[key]>=0&&agent.details[key]<catalog[key].names.length)
+      .map(key=>[key,agent.details[key]])
+  );
   return {look,gender,color,details};
 }
-export function avatarParts(agent,seated=false){
-  const {look,gender,color,details}=appearanceOf(agent),tone=look%8,preset=Math.floor(look/8),style=details.top??preset;
-  const feminine=gender==='female',hair=appearanceOptions.hairColor.colors[details.hairColor??(tone+preset*3)%8],skin=appearanceOptions.skinColor.colors[details.skinColor??(tone+Math.floor(preset/2))%8];
-  const cut=details.hairStyle??(tone+preset*3)%8,accessory=(tone+preset*2)%8,customHair=details.hairStyle!==undefined,hat=details.headwear;
-  const eyes=appearanceOptions.eyeColor.colors[details.eyeColor]||ink;
-  const p=[],b=(...args)=>p.push(part(...args));
-  const accent=['#e4c4a0','#d0dbc3','#efd2ac','#aec5be','#ddba6c','#dfc1b3','#c2aece','#e2d5af'][tone];
-  const pants=['#475953','#4c6271','#686175','#4b6459','#73624f','#5c5363','#4b6464','#675e54','#695059','#536a7b'][details.bottoms??preset];
-  b(0,.98,0,feminine?.59:.65,.65,.43,color);b(0,1.33,.01,.25,.18,.25,skin);
-  b(0,1.61,.01,.53,.55,.48,skin);b(0,customHair&&cut===3?1.884:1.86,-.02,.57,customHair&&cut===3?.086:.19,.53,hair);
-  b(-.235,1.72,-.05,.10,.25,.43,hair);b(.235,1.75,-.07,.10,.19,.39,hair);b(0,1.67,-.22,.52,.38,.11,hair);
-  for(const s of [-1,1]){b(s*.286,1.60,-.015,.088,.13,.14,skin);b(s*.127,1.68,.258,.086,.067,.035,eyes);b(s*.122,1.746,.256,.102,.035,.028,hair)}
-  b(.01,1.568,.269,.10,.09,.07,skin);b(.01,1.468,.262,.13,.031,.021,'#a46d59');
-  if(cut===0){b(-.13,1.82,.24,.32,.15,.105,hair);b(.13,1.95,-.09,.30,.18,.28,hair)}
-  if(cut===1){b(-.13,1.95,.10,.34,.17,.33,hair);b(.14,1.99,-.06,.25,.23,.33,hair)}
-  if(cut===2){b(-.25,1.65,-.13,.16,.47,.38,hair);b(.24,1.60,-.18,.16,.48,.24,hair);b(-.09,1.83,.22,.36,.12,.12,hair)}
-  if(cut===3&&!customHair&&hat===undefined){b(0,1.96,-.015,.62,.20,.57,color);b(0,1.87,.26,.58,.077,.22,color);b(.03,1.97,.272,.17,.09,.035,accent)}
-  if(cut===4){for(const [x,y,z] of [[-.23,1.92,-.02],[.22,1.92,-.01],[-.11,2.01,.12],[.10,2.05,-.13],[-.12,2.02,-.18]])b(x,y,z,.26,.22,.26,hair)}
-  if(cut===5){b(0,1.93,0,.55,.16,.54,hair);b(-.12,1.84,.24,.32,.16,.085,hair);b(.15,1.88,.23,.23,.10,.07,hair)}
-  if(cut===6){b(-.19,1.94,-.07,.32,.18,.39,hair);b(-.22,1.82,.20,.19,.23,.15,hair);b(.12,1.90,.16,.28,.10,.17,hair)}
-  if(cut===7&&!customHair&&hat===undefined){b(0,1.97,-.03,.60,.19,.55,accent);b(0,1.90,.003,.65,.14,.59,color);b(.05,2.09,-.07,.27,.10,.26,accent)}
-  if(cut===3&&customHair)b(0,1.92,-.04,.53,.062,.47,hair);
-  if(cut===7&&customHair){b(0,1.96,-.06,.53,.13,.47,hair);b(0,2.10,-.18,.28,.24,.29,hair)}
-  if(cut===8){b(.09,1.70,-.35,.28,.34,.23,hair);b(.12,1.43,-.38,.21,.27,.21,hair);b(.08,1.81,-.35,.30,.07,.24,accent)}
-  if(cut===9){for(const side of [-1,1])for(let i=0;i<4;i++)b(side*(.235+i*.023),1.76-i*.14,-.105,.13,.17,.17,hair,0,side*.15);for(const side of [-1,1])b(side*.32,1.28,-.10,.14,.055,.18,accent)}
-  if(feminine&&!customHair){
-    if(cut%3===0){b(0,1.61,-.32,.29,.33,.28,hair);b(.02,1.37,-.34,.23,.25,.24,hair);b(0,1.75,-.32,.30,.08,.29,accent)}
-    else if(cut%3===1)b(0,1.96,-.31,.39,.33,.33,hair);
-    else{b(-.249,1.52,-.07,.16,.53,.30,hair);b(.249,1.52,-.10,.16,.54,.26,hair)}
-    if(accessory===3||accessory===6)for(const s of [-1,1])b(s*.29,1.52,.045,.061,.10,.055,'#dbb365');
-  }else if(!feminine&&hat===undefined&&(accessory===4||accessory===7)){b(0,1.39,.162,.42,.11,.22,hair);b(-.18,1.46,.22,.08,.12,.11,hair);b(.18,1.46,.22,.08,.12,.11,hair)}
-  if(hat===3||hat===8||hat===undefined&&(accessory===1||accessory===5)){
-    b(0,1.70,.286,.39,.032,.028,ink);
-    for(const side of [-1,1]){
-      const x=side*.132;
-      b(x,1.723,.299,.196,.021,.029,ink);b(x,1.608,.299,.196,.02,.029,ink);
-      for(const edge of [-1,1])b(x+edge*.087,1.665,.299,.021,.110,.028,ink);
-      if(hat===8)b(x,1.666,.299,.155,.093,.021,'#49595e');
-    }
-  }
-  if(hat===2||hat===undefined&&(accessory===2||accessory===6)){b(0,2.006,-.034,.56,.052,.105,ink);for(const s of [-1,1])b(s*.315,1.68,-.04,.115,.23,.22,ink);b(.267,1.55,.10,.055,.052,.30,ink)}
-  if(hat===0){b(0,1.99,-.023,.62,.20,.57,color);b(0,1.93,.31,.58,.07,.26,color);b(0,2.01,.263,.14,.09,.035,accent)}
-  if(hat===1){b(0,2.01,-.02,.58,.24,.54,accent);b(0,1.95,.01,.63,.10,.57,color);b(0,2.157,-.01,.14,.10,.14,color)}
-  if(hat===4){b(0,1.841,.265,.54,.075,.04,color);b(.265,1.84,0,.06,.09,.48,color);b(.25,1.74,-.25,.15,.09,.07,color,0,.35)}
-  if(hat===5){b(0,2.02,-.018,.59,.21,.55,'#baa280');b(0,1.94,-.01,.76,.07,.69,'#cfba93');b(0,1.989,-.018,.61,.05,.57,color)}
-  if(hat===6){b(0,2.01,-.04,.60,.19,.53,'#d4a653');b(0,2.12,-.04,.43,.08,.41,'#e5bf70');b(0,1.94,.01,.68,.07,.63,'#e9bc6d')}
-  if(hat===7){for(const side of [-1,1])b(.14+side*.10,2,.196,.17,.115,.055,'#bd6a82',0,side*.32);b(.14,2,.216,.065,.086,.05,accent)}
-  if(hat===9){b(0,1.98,.195,.52,.07,.18,'#d8ad62');for(const [x,h] of [[-.20,.11],[0,.16],[.20,.11]])b(x,2.05,.215,.085,h,.08,'#e5c379');b(0,2.072,.27,.048,.05,.025,'#be7773')}
-  if(style===0){b(0,1.27,.224,.18,.09,.036,cream);b(-.15,1.15,.23,.13,.12,.025,accent)}
-  if(style===1){b(0,1.22,-.20,.51,.22,.19,color);for(const s of [-1,1])b(s*.085,1.16,.225,.025,.22,.03,cream);b(0,.83,.224,.34,.145,.035,accent)}
-  if(style===2||style===6){b(0,.98,.226,.26,.62,.034,cream);for(const s of [-1,1])b(s*.094,1.245,.25,.105,.12,.035,accent,0,s*.35);for(let i=0;i<3;i++)b(.019,1.10-i*.115,.25,.038,.038,.02,ink)}
-  if(style===3){b(0,.985,.23,.046,.60,.028,cream);b(-.15,1.15,.23,.14,.15,.027,accent);b(0,.70,.228,.60,.065,.02,accent)}
-  if(style===4){for(const s of [-1,1])b(s*.16,1.19,.23,.09,.25,.03,pants);b(0,.88,.235,.49,.43,.034,pants);b(0,.92,.262,.25,.16,.025,color)}
-  if(style===5)for(let i=0;i<4;i++)b(0,.75+i*.12,.225,.57,.06,.03,cream);
-  if(style===7){b(.112,.98,.23,.036,.58,.022,accent);b(-.14,1.13,.23,.19,.13,.031,accent);b(.19,.85,.23,.11,.10,.022,pants)}
-  if(style===8){b(0,1.060,.23,.26,.46,.034,cream);for(const side of [-1,1])b(side*.14,1.18,.262,.12,.25,.035,color,0,side*.30);b(0,1.22,.278,.056,.18,.04,accent);b(.04,.87,.259,.038,.039,.03,ink)}
-  if(style===9){b(0,1.23,.23,.56,.085,.029,accent);b(.16,1.07,.23,.11,.091,.03,cream)}
-  const limbs=s=>[
-    part(s*.365,1.104,.016,.19,.32,.24,style===3?cream:color),
-    part(s*.365,.968,.085,.18,.22,.22,[1,5,6,7,8].includes(style)?color:skin),
-    part(s*.365,.90,.22,.175,.15,.20,skin)
-  ];
-  const bottom=details.bottoms,shoe=details.shoes;
-  const shoeColors=[ink,'#e5e1d2','#795641','#9c656c','#634a42','#62735b','#727d91','#4e4036','#91b0a4','#493a37'];
-  const legs=s=>{
-    const footwear=shoeColors[shoe??0],tx=s*.165,y=seated?.14:.09,z=seated?.41:.09;
-    const lower=bottom===6?skin:pants;
-    if(bottom===undefined&&shoe===undefined)return seated?[part(tx,.615,.16,.23,.22,.48,pants),part(tx,.37,.34,.22,.39,.24,pants),part(tx,y,z,.25,.16,.38,ink)]:[part(tx,.55,.015,.23,.43,.28,pants),part(tx,.28,.02,.22,.30,.26,pants),part(tx,y,z,.25,.16,.38,ink)];
-    const pieces=seated?[part(tx,.615,.16,.23,.22,.48,pants),part(tx,.37,.34,.22,.39,.24,lower)]:[part(tx,.55,.015,.23,.43,.28,pants),part(tx,.28,.02,.22,.30,.26,lower)];
-    const boot=[2,5,7].includes(shoe),sport=[1,3,6,8].includes(shoe),length=shoe===4?.33:.39;
-    pieces.push(part(tx,y,z,.25,.16,length,footwear));
-    if(shoe!==undefined)pieces.push(part(tx,y-.062,z,.262,.047,length+.018,sport?'#e4dfc8':ink));
-    if(boot)pieces.push(part(tx,y+.12,z-.045,.235,.24,.23,footwear));
-    if(sport)for(const offset of [.022,.071])pieces.push(part(tx,y+.083,z+offset,.13,.022,.026,shoe===1?'#929d96':cream));
-    if(bottom===3||bottom===7)pieces.push(part(tx+s*.111,seated?.57:.50,seated?.21:.071,.043,.15,.16,pants));
-    if(bottom===4||bottom===9)pieces.push(part(tx,seated?.30:.21,seated?.348:.021,.231,.043,.263,accent));
-    return pieces;
+
+export function resolvedAppearance(agent={}){
+  const base=appearanceOf(agent);
+  const {look,gender,details}=base;
+  const tone=look%8,preset=Math.floor(look/8);
+  const hairStyle=details.hairStyle??(tone+preset*3)%10;
+  const hairColor=details.hairColor??(tone+preset*3)%10;
+  const eyeColor=details.eyeColor??(tone+preset)%10;
+  const skinColor=details.skinColor??(tone+Math.floor(preset/2))%10;
+  const faceShape=details.faceShape??(tone%10);
+  const expression=details.expression??((tone+preset)%10);
+  const headwear=details.headwear!==undefined?details.headwear:((tone+preset*2)%8===1?3:(tone+preset*2)%8===2?4:10);
+  const top=details.top??(preset%10);
+  const bottoms=details.bottoms??(preset%10);
+  const shoes=details.shoes??((tone+preset)%10);
+  return {
+    ...base,
+    resolved:{hairStyle,hairColor,eyeColor,skinColor,faceShape,expression,headwear,top,bottoms,shoes}
   };
-  return {body:p,left:limbs(-1),right:limbs(1),footL:legs(-1),footR:legs(1)};
 }
 
-// Use the office mesh itself for thumbnails and the rotatable orthographic preview.
-const corners=[[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]];
-const faces=[[0,3,2,1],[4,5,6,7],[0,4,7,3],[1,2,6,5],[3,7,6,2],[0,1,5,4]];
-function renderCharacter(canvas,parts,angle,headOnly=false){
-  const ctx=canvas.getContext('2d'),w=canvas.width,h=canvas.height;
-  const scale=h/(headOnly?1.22:2.44),cy=headOnly?1.54:1.05,c=Math.cos(angle),s=Math.sin(angle),pitch=.11,cp=Math.cos(pitch),sp=Math.sin(pitch);
-  ctx.clearRect(0,0,w,h);
-  const frame=ctx.createImageData(w,h),rgba=new Uint32Array(frame.data.buffer),depth=new Float32Array(w*h);depth.fill(-Infinity);
-  function tri(a,b,c,color){
-    const x1=b[0]-a[0],y1=b[1]-a[1],x2=c[0]-a[0],y2=c[1]-a[1],area=x1*y2-y1*x2;
-    if(area>-.001)return;
-    const minX=Math.max(0,Math.floor(Math.min(a[0],b[0],c[0]))),maxX=Math.min(w-1,Math.ceil(Math.max(a[0],b[0],c[0])));
-    const minY=Math.max(0,Math.floor(Math.min(a[1],b[1],c[1]))),maxY=Math.min(h-1,Math.ceil(Math.max(a[1],b[1],c[1])));
-    for(let y=minY;y<=maxY;y++)for(let x=minX;x<=maxX;x++){
-      const px=x+.5-a[0],py=y+.5-a[1],u=(px*y2-py*x2)/area,v=(x1*py-y1*px)/area;
-      if(u<0||v<0||u+v>1)continue;
-      const z=a[2]+u*(b[2]-a[2])+v*(c[2]-a[2]),i=y*w+x;if(z>=depth[i]){depth[i]=z;rgba[i]=color}
+function randInt(max){
+  if(typeof globalThis.crypto?.getRandomValues==='function'){
+    return globalThis.crypto.getRandomValues(new Uint32Array(1))[0]%max;
+  }
+  return Math.floor(Math.random()*max);
+}
+
+// Seçili cinsiyete %100 sadık tam-bağımsız özellik rastgeleleştiricisi
+export function randomizeAppearance(current={},options={}){
+  const keepGender=options.keepGender!==false;
+  const nextGender=keepGender&&['female','male'].includes(current.gender)
+    ?current.gender
+    :(randInt(2)?'male':'female');
+  const catalog=genderAppearanceOptions(nextGender);
+  const palettePool=nextGender==='female'
+    ?['#e27d5f','#a89acf','#d18eb2','#74bdbc','#e2bb64','#8db299','#7cadd8','#b56867','#a8d86b','#b39878']
+    :['#343d39','#7cadd8','#8db299','#929dad','#b39878','#e27d5f','#74bdbc','#e2bb64','#b56867','#a89acf'];
+  const nextColor=palettePool[randInt(palettePool.length)];
+  const nextDetails={};
+  for(const [key,entry] of Object.entries(catalog)){
+    if(key==='headwear'){
+      nextDetails[key]=randInt(100)<35?10:randInt(10);
+    }else{
+      nextDetails[key]=randInt(entry.names.length);
     }
   }
-  for(const p of parts){
-    if(headOnly&&p.y+p.h/2<.90)continue;
-    const verts=corners.map(([dx,dy,dz])=>{
+  const baseLook=randInt(LOOK_COUNT);
+  const nextLook=(baseLook&~1)|(nextGender==='male'?1:0);
+  return {look:nextLook,gender:nextGender,color:nextColor,details:nextDetails};
+}
+
+export const PIVOTS={
+  body:[0,0.72,0],
+  head:[0,1.38,0],
+  eyes:[0,1.38,0],
+  eyelids:[0,1.38,0],
+  brows:[0,1.38,0],
+  mouth:[0,1.38,0],
+  left:[-0.365,1.24,0],
+  right:[0.365,1.24,0],
+  footL:[-0.165,0.72,0],
+  footR:[0.165,0.72,0]
+};
+
+// ============================================================================
+// CİNSİYETE ÖZEL YONTULMUŞ 3B VOKSEL KARAKTER MODELLERİ
+// ============================================================================
+export function avatarParts(agent,seated=false){
+  const {look,gender,color,details}=appearanceOf(agent);
+  const feminine=gender==='female';
+  const catalog=genderAppearanceOptions(gender);
+  const tone=look%8,preset=Math.floor(look/8);
+
+  const style=details.top??preset;
+  const hairIdx=details.hairColor??(tone+preset*3)%10;
+  const skinIdx=details.skinColor??(tone+Math.floor(preset/2))%10;
+  const eyeIdx=details.eyeColor??(tone%10);
+  const cut=details.hairStyle??(tone+preset*3)%10;
+  const faceShape=details.faceShape??(tone%10);
+  const expr=details.expression??((tone+preset)%10);
+  const hat=details.headwear;
+  const fallbackAcc=(tone+preset*2)%8;
+  const bottom=details.bottoms??(preset%10);
+  const shoe=details.shoes??((tone+preset)%10);
+
+  const hair=catalog.hairColor.colors[hairIdx]||hairTones[0];
+  const hairDark=shadeHex(hair,-0.17);
+  const hairLight=shadeHex(hair,0.13);
+  const skin=catalog.skinColor.colors[skinIdx]||skinTones[2];
+  const skinShadow=shadeHex(skin,-0.12);
+  const skinBlush=feminine?'#e5928c':shadeHex(skin,-0.13);
+  const eyeHex=catalog.eyeColor.colors[eyeIdx]||'#2c221e';
+  const accent=['#e6c8a2','#d3e0c5','#f0d5b0','#b3cac3','#e3be6e','#e2c3b5','#c6b3d4','#d2f87c'][tone];
+  const pants=catalog.bottoms.colors[bottom]||'#4c565e';
+  const pantsDark=shadeHex(pants,-0.18);
+  const topDark=shadeHex(color,-0.15);
+  const topLight=shadeHex(color,0.14);
+
+  const body=[],head=[],eyes=[],eyelids=[],brows=[],mouth=[];
+  const add=(arr,...args)=>arr.push(part(...args));
+
+  // ---- GÖVDE & ÜST GİYİM (KADIN / ERKEK AYRI SİLÜET VE 10'AR FARKLI MODEL) ----
+  const torsoW=feminine?0.55:0.67;
+  const torsoD=feminine?0.39:0.45;
+  const fz=torsoD/2+0.012;
+
+  if(feminine){
+    // Feminen bel incelmesi + omuz konturu
+    add(body,0,1.03,0,torsoW,0.54,torsoD,color);
+    add(body,0,0.77,0,torsoW*0.92,0.14,torsoD*0.96,style===1?skin:color);
+    add(body,0,1.26,0,torsoW+0.03,0.10,torsoD-0.02,color);
+    add(body,0,0.71,0,torsoW*0.96,0.08,torsoD+0.01,pantsDark);
+    add(body,0,0.71,torsoD/2+0.012,0.08,0.055,0.024,'#e3c278');
+  }else{
+    // Maskülen geniş omuz ve dik gövde
+    add(body,0,0.99,0,torsoW,0.62,torsoD,color);
+    add(body,0,1.25,0,torsoW+0.06,0.13,torsoD-0.01,color);
+    add(body,0,0.72,0,torsoW*0.98,0.095,torsoD+0.02,'#262b28');
+    add(body,0,0.72,torsoD/2+0.014,0.12,0.065,0.026,'#c7b07a');
+  }
+  add(body,0,1.35,0.01,feminine?0.20:0.24,0.17,feminine?0.20:0.23,skin);
+  add(body,0,1.30,0.01,feminine?0.23:0.27,0.05,feminine?0.23:0.26,skinShadow);
+
+  if(feminine){
+    if(style===0){
+      // 0: Triko kazak (yumuşak yaka + ribana)
+      add(body,0,1.30,0.01,0.32,0.085,0.28,CREAM);
+      add(body,0,0.78,0,torsoW+0.015,0.07,torsoD+0.015,topDark);
+      add(body,-0.13,1.14,fz,0.11,0.08,0.022,accent);
+    }else if(style===1){
+      // 1: Crop kapüşonlu
+      add(body,0,1.26,-torsoD/2-0.08,0.44,0.22,0.18,topDark);
+      for(const s of [-1,1])add(body,s*0.075,1.14,fz+0.008,0.024,0.20,0.024,CREAM);
+      add(body,0,0.89,fz+0.006,0.34,0.13,0.032,topDark);
+    }else if(style===2){
+      // 2: Kadın Blazer ceket
+      add(body,0,1.03,fz,0.20,0.50,0.026,'#f4f2ec');
+      for(const s of [-1,1])add(body,s*0.13,1.14,fz+0.018,0.10,0.28,0.03,topDark,0,s*0.24);
+      add(body,0.04,0.92,fz+0.022,0.04,0.04,0.024,'#e3c278');
+      add(body,0.04,0.82,fz+0.022,0.04,0.04,0.024,'#e3c278');
+    }else if(style===3){
+      // 3: V yaka hırka
+      add(body,0,1.02,fz,0.22,0.54,0.025,CREAM);
+      for(const s of [-1,1])add(body,s*0.11,1.21,fz+0.014,0.09,0.18,0.028,topDark,0,s*0.30);
+      for(let i=0;i<3;i++)add(body,0,1.08-i*0.11,fz+0.02,0.032,0.032,0.02,'#e6d4b3');
+    }else if(style===4){
+      // 4: Fırfırlı bluz
+      add(body,0,1.25,fz+0.008,0.38,0.09,0.036,topLight);
+      add(body,0,1.16,fz+0.012,0.22,0.07,0.032,CREAM);
+      add(body,0,1.04,fz+0.008,0.06,0.32,0.025,topLight);
+    }else if(style===5){
+      // 5: Şişme yelek (kapitone şeritler)
+      add(body,0,1.02,0,torsoW+0.04,0.54,torsoD+0.04,'#2b3630');
+      for(let i=0;i<3;i++)add(body,0,0.84+i*0.16,fz+0.02,torsoW+0.01,0.04,0.02,'#3c4a42');
+      add(body,0.14,1.15,fz+0.024,0.12,0.045,0.022,accent);
+    }else if(style===6){
+      // 6: Çizgili üst
+      for(let i=0;i<4;i++)add(body,0,0.80+i*0.115,0,torsoW+0.014,0.048,torsoD+0.014,CREAM);
+      add(body,0,1.26,0.01,0.28,0.055,0.24,topDark);
+    }else if(style===7){
+      // 7: Tulum elbise
+      for(const s of [-1,1])add(body,s*0.14,1.18,fz,0.075,0.26,0.03,pants);
+      add(body,0,0.92,fz+0.006,0.44,0.38,0.032,pants);
+      add(body,0,0.96,fz+0.026,0.20,0.13,0.024,topLight);
+    }else if(style===8){
+      // 8: Oversize sweat
+      add(body,0,0.99,0,torsoW+0.06,0.60,torsoD+0.05,color);
+      add(body,0,1.10,fz+0.03,0.26,0.09,0.022,CREAM);
+      add(body,0,0.74,0,torsoW+0.07,0.065,torsoD+0.06,topDark);
+    }else{
+      // 9: Polo tişört
+      add(body,0,1.28,0.01,0.30,0.065,0.26,CREAM);
+      add(body,0,1.18,fz,0.07,0.16,0.024,CREAM);
+      add(body,0.14,1.08,fz+0.005,0.09,0.08,0.024,accent);
+    }
+  }else{
+    if(style===0){
+      // 0: Bisiklet yaka kazak
+      add(body,0,1.29,0.01,0.34,0.07,0.29,topDark);
+      add(body,0,0.78,0,torsoW+0.015,0.075,torsoD+0.015,topDark);
+      add(body,-0.16,1.14,fz,0.13,0.08,0.024,accent);
+    }else if(style===1){
+      // 1: Kapüşonlu hoodie
+      add(body,0,1.25,-torsoD/2-0.08,0.50,0.24,0.20,topDark);
+      for(const s of [-1,1])add(body,s*0.085,1.14,fz+0.008,0.028,0.24,0.026,CREAM);
+      add(body,0,0.85,fz+0.006,0.38,0.16,0.038,topDark);
+    }else if(style===2){
+      // 2: Teknik yelek
+      add(body,0,1.01,0,torsoW+0.04,0.56,torsoD+0.03,'#202a25');
+      for(const s of [-1,1])add(body,s*0.16,0.89,fz+0.02,0.18,0.15,0.032,'#303e37');
+      add(body,0.16,1.15,fz+0.02,0.16,0.05,0.025,accent);
+    }else if(style===3){
+      // 3: Kolej ceketi (varsity)
+      add(body,0,1.00,fz,0.06,0.58,0.028,CREAM);
+      add(body,-0.17,1.14,fz+0.006,0.14,0.14,0.028,accent);
+      add(body,0,0.76,0,torsoW+0.02,0.07,torsoD+0.02,CREAM);
+    }else if(style===4){
+      // 4: Gömlek & Kravat
+      add(body,0,1.01,0,torsoW+0.01,0.60,torsoD+0.01,'#edf2ee');
+      for(const s of [-1,1])add(body,s*0.10,1.26,fz+0.012,0.12,0.08,0.026,'#dfe7e1',0,s*0.28);
+      add(body,0,1.07,fz+0.022,0.07,0.34,0.028,color);
+      add(body,0,1.24,fz+0.026,0.09,0.07,0.03,topDark);
+    }else if(style===5){
+      // 5: Bomber ceket
+      add(body,0,1.00,0,torsoW+0.03,0.58,torsoD+0.03,topDark);
+      add(body,0,1.01,fz+0.02,0.04,0.54,0.024,'#c7d0c9');
+      add(body,0,1.28,0,0.38,0.07,0.34,'#222a26');
+      add(body,0,0.76,0,torsoW+0.04,0.07,torsoD+0.04,'#222a26');
+    }else if(style===6){
+      // 6: Oduncu gömlek (açık ön + iç tişört + yatay şeritler)
+      add(body,0,1.00,fz,0.22,0.58,0.025,'#e9ede6');
+      for(let i=0;i<3;i++)add(body,0,0.84+i*0.14,0,torsoW+0.016,0.045,torsoD+0.016,topDark);
+      for(const s of [-1,1])add(body,s*0.18,1.12,fz+0.012,0.14,0.12,0.026,topDark);
+    }else if(style===7){
+      // 7: Blazer takım
+      add(body,0,1.04,fz,0.22,0.50,0.028,'#eef2ec');
+      for(const s of [-1,1])add(body,s*0.15,1.15,fz+0.02,0.12,0.28,0.034,topDark,0,s*0.24);
+      add(body,-0.19,1.16,fz+0.025,0.09,0.04,0.02,accent);
+      add(body,0.05,0.88,fz+0.02,0.04,0.04,0.024,INK);
+    }else if(style===8){
+      // 8: Polo yaka
+      add(body,0,1.28,0.01,0.36,0.075,0.30,topDark);
+      add(body,0,1.18,fz,0.08,0.18,0.026,CREAM);
+      add(body,0.17,1.10,fz+0.005,0.10,0.08,0.024,accent);
+    }else{
+      // 9: Spor tişört
+      add(body,0,1.22,fz,torsoW-0.02,0.08,0.026,accent);
+      add(body,0.17,1.06,fz+0.005,0.12,0.09,0.026,CREAM);
+    }
+  }
+
+  // ---- KAFA & YÜZ ŞEKLİ (CİNSİYETE ÖZEL 10'AR MODEL) ----
+  const femaleShapes=[
+    {w:0.53,h:0.55,d:0.49,jawW:0.41,jawH:0.13,cheekW:0.54,chinW:0.22},
+    {w:0.56,h:0.54,d:0.49,jawW:0.36,jawH:0.13,cheekW:0.56,chinW:0.18},
+    {w:0.52,h:0.55,d:0.49,jawW:0.38,jawH:0.13,cheekW:0.58,chinW:0.21},
+    {w:0.57,h:0.53,d:0.51,jawW:0.48,jawH:0.14,cheekW:0.59,chinW:0.30},
+    {w:0.49,h:0.58,d:0.47,jawW:0.39,jawH:0.14,cheekW:0.50,chinW:0.24},
+    {w:0.53,h:0.56,d:0.49,jawW:0.37,jawH:0.15,cheekW:0.54,chinW:0.19},
+    {w:0.54,h:0.55,d:0.50,jawW:0.43,jawH:0.13,cheekW:0.55,chinW:0.25},
+    {w:0.55,h:0.54,d:0.50,jawW:0.40,jawH:0.13,cheekW:0.60,chinW:0.23},
+    {w:0.55,h:0.53,d:0.49,jawW:0.35,jawH:0.12,cheekW:0.55,chinW:0.17},
+    {w:0.54,h:0.55,d:0.50,jawW:0.44,jawH:0.14,cheekW:0.55,chinW:0.26}
+  ];
+  const maleShapes=[
+    {w:0.56,h:0.57,d:0.51,jawW:0.50,jawH:0.17,cheekW:0.57,chinW:0.36,beard:0},
+    {w:0.59,h:0.56,d:0.52,jawW:0.57,jawH:0.17,cheekW:0.59,chinW:0.46,beard:0},
+    {w:0.56,h:0.56,d:0.50,jawW:0.48,jawH:0.15,cheekW:0.56,chinW:0.32,beard:0},
+    {w:0.56,h:0.57,d:0.51,jawW:0.51,jawH:0.16,cheekW:0.57,chinW:0.36,beard:1}, // kirli sakal
+    {w:0.57,h:0.57,d:0.51,jawW:0.52,jawH:0.17,cheekW:0.57,chinW:0.38,beard:2}, // bakımlı dolu sakal
+    {w:0.55,h:0.57,d:0.50,jawW:0.47,jawH:0.16,cheekW:0.56,chinW:0.30,beard:3}, // keçi sakal
+    {w:0.58,h:0.55,d:0.52,jawW:0.56,jawH:0.18,cheekW:0.60,chinW:0.44,beard:0},
+    {w:0.52,h:0.60,d:0.49,jawW:0.46,jawH:0.16,cheekW:0.53,chinW:0.30,beard:0},
+    {w:0.55,h:0.57,d:0.51,jawW:0.44,jawH:0.15,cheekW:0.60,chinW:0.28,beard:0},
+    {w:0.57,h:0.56,d:0.51,jawW:0.50,jawH:0.16,cheekW:0.57,chinW:0.35,beard:4}  // bıyık
+  ];
+  const sh=(feminine?femaleShapes:maleShapes)[faceShape]||(feminine?femaleShapes[0]:maleShapes[0]);
+  const headY=1.67;
+  const faceZ=sh.d/2+0.008;
+
+  // Kafa + yanak + çene + alt çene
+  add(head,0,headY+0.04,0,sh.w,sh.h*0.76,sh.d,skin);
+  add(head,0,headY-0.06,0.008,sh.cheekW,0.18,sh.d*0.95,skin);
+  add(head,0,headY-0.21,0.012,sh.jawW,sh.jawH,sh.d*0.88,skin);
+  add(head,0,headY-0.275,0.025,sh.chinW,0.062,sh.d*0.72,skinShadow);
+
+  // Erkek sakal / bıyık modelleri
+  if(!feminine&&sh.beard){
+    const bc=shadeHex(hair,-0.08);
+    if(sh.beard===1){
+      // Kirli sakal (ince gölgeli hat)
+      add(head,0,headY-0.23,faceZ-0.002,sh.jawW+0.01,0.11,0.045,shadeHex(skin,-0.26));
+      add(head,0,headY-0.125,faceZ+0.004,0.22,0.028,0.02,shadeHex(skin,-0.24));
+    }else if(sh.beard===2){
+      // Bakımlı dolu sakal + bıyık
+      add(head,0,headY-0.235,0.02,sh.jawW+0.03,0.16,sh.d*0.90,bc);
+      add(head,0,headY-0.118,faceZ+0.012,0.23,0.045,0.032,bc);
+    }else if(sh.beard===3){
+      // Keçi sakal
+      add(head,0,headY-0.245,faceZ+0.008,0.20,0.12,0.045,bc);
+      add(head,0,headY-0.120,faceZ+0.012,0.21,0.042,0.03,bc);
+    }else if(sh.beard===4){
+      // Şık bıyık
+      add(head,0,headY-0.118,faceZ+0.016,0.25,0.048,0.036,bc);
+    }
+  }
+
+  // Kulaklar
+  for(const s of [-1,1]){
+    add(head,s*(sh.w/2+0.036),headY-0.02,-0.02,0.078,0.138,0.115,skin);
+    add(head,s*(sh.w/2+0.050),headY-0.02,0.005,0.028,0.072,0.048,skinShadow);
+  }
+  // Şekilli burun
+  add(head,0,headY-0.03,faceZ+0.016,feminine?0.062:0.078,0.10,0.048,skin);
+  add(head,0,headY-0.076,faceZ+0.022,feminine?0.076:0.094,0.046,0.045,skinShadow);
+  // Yanak allığı
+  for(const s of [-1,1]){
+    add(head,s*(sh.w*0.33),headY-0.09,faceZ+0.004,0.092,0.044,0.018,skinBlush);
+  }
+
+  // ---- GÖZLER (GÖZ AKI + İRİS + GÖZ BEBEĞİ + PARILTI + GÖZ KAPAĞI) ----
+  // Not: faceZ önünde net z-katmanları ile hiçbir dönüş açısında kaybolmaz!
+  const eyeY=headY+0.045;
+  const eyeSpacing=sh.w*0.235;
+  for(const s of [-1,1]){
+    const ex=s*eyeSpacing;
+    add(head,ex,eyeY,faceZ+0.010,0.146,feminine?0.110:0.098,0.024,WHITE);
+    // Üst kirpik hattı (kadında biraz daha belirgin ve kıvrık)
+    add(head,ex,eyeY+(feminine?0.055:0.049),faceZ+0.018,0.156,feminine?0.026:0.020,0.024,INK);
+    if(feminine)add(head,ex+s*0.078,eyeY+0.052,faceZ+0.018,0.028,0.020,0.020,INK,0,s*0.35);
+    // Hareketli iris + göz bebeği + parıltı
+    add(eyes,ex,eyeY-0.003,faceZ+0.023,0.090,feminine?0.092:0.084,0.020,eyeHex);
+    add(eyes,ex,eyeY-0.005,faceZ+0.031,0.046,0.050,0.016,'#111613');
+    add(eyes,ex-0.022,eyeY+0.024,faceZ+0.037,0.026,0.026,0.012,'#ffffff');
+    // Göz kapağı (eyelids grubu - kırpma için üstten iner)
+    add(eyelids,ex,eyeY+0.046,faceZ+0.035,0.156,0.024,0.026,skinShadow);
+  }
+
+  // ---- KAŞLAR & İFADELER ----
+  const browBaseY=eyeY+0.105;
+  const browColor=shadeHex(hair,-0.12);
+  const exprSpecs=[
+    {bL:0.06,bR:-0.06,bY:0,mW:0.15,mH:0.032,smile:1,open:0},
+    {bL:0.12,bR:-0.12,bY:0.016,mW:0.19,mH:0.054,smile:2,open:1},
+    {bL:-0.14,bR:0.14,bY:-0.014,mW:0.11,mH:0.024,smile:0,open:0},
+    {bL:0.02,bR:-0.02,bY:0.005,mW:0.12,mH:0.024,smile:1,open:0},
+    {bL:-0.06,bR:0.14,bY:0.006,mW:0.16,mH:0.030,smile:3,open:0},
+    {bL:0.16,bR:-0.04,bY:0.018,mW:0.095,mH:0.044,smile:0,open:1},
+    {bL:0.0,bR:0.0,bY:-0.006,mW:0.14,mH:0.025,smile:3,open:0},
+    {bL:0.08,bR:-0.08,bY:0.008,mW:0.17,mH:0.038,smile:1,open:0},
+    {bL:-0.18,bR:0.18,bY:-0.018,mW:0.13,mH:0.026,smile:-1,open:0},
+    {bL:0.14,bR:-0.14,bY:0.020,mW:0.20,mH:0.060,smile:2,open:1}
+  ];
+  const exSpec=exprSpecs[expr]||exprSpecs[0];
+  const browH=feminine?0.026:0.036;
+  add(brows,-eyeSpacing,browBaseY+exSpec.bY,faceZ+0.024,0.146,browH,0.026,browColor,0,exSpec.bL);
+  add(brows,eyeSpacing,browBaseY+exSpec.bY,faceZ+0.024,0.146,browH,0.026,browColor,0,exSpec.bR);
+
+  const lipColor=feminine?'#c86d6d':shadeHex(skin,-0.25);
+  const mouthY=headY-0.158;
+  if(exSpec.open){
+    add(mouth,0,mouthY,faceZ+0.018,exSpec.mW,exSpec.mH,0.022,'#7c3938');
+    add(mouth,0,mouthY+exSpec.mH*0.26,faceZ+0.024,exSpec.mW*0.76,exSpec.mH*0.36,0.016,WHITE);
+  }else{
+    add(mouth,0,mouthY,faceZ+0.018,exSpec.mW,exSpec.mH,0.022,lipColor);
+  }
+  if(exSpec.smile===1||exSpec.smile===2){
+    for(const s of [-1,1])add(mouth,s*(exSpec.mW/2+0.012),mouthY+0.014,faceZ+0.018,0.036,0.026,0.02,lipColor,0,s*0.35);
+  }else if(exSpec.smile===3){
+    add(mouth,exSpec.mW/2+0.015,mouthY+0.018,faceZ+0.018,0.042,0.026,0.02,lipColor,0,0.42);
+  }else if(exSpec.smile===-1){
+    for(const s of [-1,1])add(mouth,s*(exSpec.mW/2+0.01),mouthY-0.012,faceZ+0.018,0.034,0.024,0.02,lipColor,0,-s*0.30);
+  }
+
+  // ---- SAÇ STİLLERİ (10 KADIN SAÇI + 10 ERKEK SAÇI — TAMAMEN AYRI 3B MODELLER) ----
+  const hTopY=headY+sh.h*0.44;
+  add(head,0,hTopY+0.04,-0.02,sh.w+0.07,0.14,sh.d+0.07,hair);
+  add(head,0,headY+0.03,-sh.d/2-0.025,sh.w+0.05,0.40,0.12,hairDark);
+  add(head,-sh.w/2-0.02,headY+0.12,-0.06,0.085,0.22,sh.d*0.80,hair);
+  add(head,sh.w/2+0.02,headY+0.12,-0.06,0.085,0.22,sh.d*0.80,hair);
+
+  if(feminine){
+    if(cut===0){
+      // 0: Uzun dalgalı
+      add(head,-0.06,hTopY-0.01,faceZ+0.02,0.44,0.11,0.085,hairLight,0,-0.08);
+      for(const s of [-1,1]){
+        add(head,s*(sh.w/2+0.055),headY-0.12,-0.06,0.13,0.62,0.34,hair);
+        add(head,s*(sh.w/2+0.075),headY-0.36,-0.08,0.14,0.26,0.30,hairLight,0,s*0.10);
+      }
+      add(head,0,headY-0.25,-sh.d/2-0.055,sh.w+0.14,0.60,0.16,hairDark);
+    }else if(cut===1){
+      // 1: Küt bob + kakül
+      add(head,0,hTopY-0.02,faceZ+0.022,sh.w+0.04,0.13,0.08,hairLight);
+      for(const s of [-1,1])add(head,s*(sh.w/2+0.055),headY-0.03,-0.02,0.125,0.46,0.44,hair);
+      add(head,0,headY-0.13,-sh.d/2-0.045,sh.w+0.10,0.34,0.14,hairDark);
+    }else if(cut===2){
+      // 2: Yüksek at kuyruğu
+      add(head,0,hTopY-0.01,faceZ+0.018,0.48,0.095,0.075,hair);
+      add(head,0,hTopY+0.06,-sh.d/2-0.08,0.20,0.10,0.12,accent);
+      add(head,0,headY+0.04,-sh.d/2-0.16,0.25,0.36,0.20,hair);
+      add(head,0.01,headY-0.24,-sh.d/2-0.20,0.20,0.30,0.16,hairDark);
+    }else if(cut===3){
+      // 3: Şık yüksek topuz + yan perçemler
+      add(head,0,hTopY+0.19,-0.08,0.28,0.22,0.27,hairLight);
+      add(head,0,hTopY+0.10,-0.08,0.31,0.06,0.30,accent);
+      for(const s of [-1,1])add(head,s*(sh.w/2+0.02),headY+0.02,faceZ-0.02,0.06,0.26,0.06,hair);
+    }else if(cut===4){
+      // 4: İkili örgü
+      add(head,0,hTopY-0.01,faceZ+0.018,0.48,0.10,0.075,hair);
+      for(const s of [-1,1]){
+        for(let i=0;i<4;i++)add(head,s*(sh.w/2+0.03+i*0.02),headY+0.04-i*0.135,-0.06,0.12,0.15,0.15,i%2?hairLight:hair,0,s*0.14);
+        add(head,s*(sh.w/2+0.10),headY-0.43,-0.06,0.135,0.055,0.16,accent);
+      }
+    }else if(cut===5){
+      // 5: Kaküllü uzun düz
+      add(head,0,hTopY-0.02,faceZ+0.022,sh.w+0.03,0.14,0.08,hair);
+      for(const s of [-1,1])add(head,s*(sh.w/2+0.05),headY-0.18,-0.08,0.12,0.74,0.32,hair);
+      add(head,0,headY-0.28,-sh.d/2-0.05,sh.w+0.11,0.68,0.14,hairDark);
+    }else if(cut===6){
+      // 6: Yarım toplu
+      add(head,0,hTopY+0.13,-0.12,0.24,0.15,0.22,hairLight);
+      add(head,0,hTopY+0.08,-0.12,0.26,0.05,0.24,accent);
+      for(const s of [-1,1])add(head,s*(sh.w/2+0.05),headY-0.14,-0.09,0.12,0.58,0.30,hair);
+      add(head,0,headY-0.22,-sh.d/2-0.05,sh.w+0.12,0.54,0.15,hairDark);
+    }else if(cut===7){
+      // 7: Kıvırcık hacimli
+      const curls=[[-0.25,hTopY+0.08,0.04],[0.25,hTopY+0.08,0.02],[-0.12,hTopY+0.15,0.12],[0.12,hTopY+0.16,-0.08],[0,hTopY+0.17,0.02],[-0.29,headY-0.05,-0.06],[0.29,headY-0.05,-0.06],[-0.27,headY-0.24,-0.08],[0.27,headY-0.24,-0.08]];
+      for(const [cx,cy,cz] of curls)add(head,cx,cy,cz,0.24,0.22,0.24,cx>0?hair:hairDark);
+    }else if(cut===8){
+      // 8: Pixie kısa
+      add(head,-0.10,hTopY+0.06,0.06,0.38,0.13,0.40,hairLight,0,0.08);
+      add(head,-0.14,hTopY-0.03,faceZ+0.018,0.34,0.11,0.08,hair,0,-0.16);
+      add(head,0.16,hTopY-0.06,faceZ+0.012,0.16,0.12,0.07,hairDark,0,0.2);
+    }else{
+      // 9: Yan dalga (tek omuza toplanmış)
+      add(head,-0.08,hTopY-0.01,faceZ+0.02,0.44,0.11,0.08,hairLight,0,-0.1);
+      add(head,-sh.w/2-0.07,headY-0.18,0.04,0.18,0.68,0.34,hair,0,0.08);
+      add(head,sh.w/2+0.04,headY+0.02,-0.08,0.10,0.34,0.28,hairDark);
+      add(head,0,headY-0.18,-sh.d/2-0.05,sh.w+0.08,0.46,0.14,hairDark);
+    }
+  }else{
+    if(cut===0){
+      // 0: Yana taralı klasik
+      add(head,-0.08,hTopY+0.07,0.06,0.40,0.13,0.42,hairLight,0,0.07);
+      add(head,-0.12,hTopY-0.02,faceZ+0.018,0.34,0.10,0.08,hair,0,-0.12);
+    }else if(cut===1){
+      // 1: Modern fade (üst hacimli, yanlar kısa)
+      add(head,0,hTopY+0.11,0.04,0.44,0.16,0.44,hairLight);
+      add(head,0,hTopY-0.01,faceZ+0.018,0.40,0.09,0.08,hair);
+    }else if(cut===2){
+      // 2: Dağınık kısa (spiky/textured)
+      add(head,-0.14,hTopY+0.14,0.10,0.18,0.14,0.18,hairLight,0.2,0.18);
+      add(head,0.04,hTopY+0.17,0.04,0.22,0.17,0.20,hair,-0.12,-0.12);
+      add(head,0.18,hTopY+0.12,-0.06,0.16,0.12,0.18,hairDark,0.15,-0.18);
+      add(head,-0.03,hTopY-0.01,faceZ+0.016,0.38,0.08,0.075,hair);
+    }else if(cut===3){
+      // 3: Kısa tıraş (buzz)
+      add(head,0,hTopY+0.05,-0.02,sh.w+0.04,0.08,sh.d+0.04,hairDark);
+    }else if(cut===4){
+      // 4: Kıvırcık kısa (üstte bukleler)
+      for(const [cx,cy,cz] of [[-0.18,hTopY+0.12,0.08],[0.18,hTopY+0.12,0.06],[0,hTopY+0.16,0.10],[-0.10,hTopY+0.15,-0.08],[0.12,hTopY+0.14,-0.08]]){
+        add(head,cx,cy,cz,0.21,0.17,0.21,cx>=0?hair:hairLight);
+      }
+    }else if(cut===5){
+      // 5: Geriye taralı (pompadour)
+      add(head,0,hTopY+0.13,0.10,0.44,0.17,0.38,hairLight,0,0,-0.14);
+      add(head,0,hTopY+0.08,-0.10,0.46,0.14,0.30,hair);
+    }else if(cut===6){
+      // 6: Perçemli modern
+      add(head,-0.12,hTopY+0.08,0.02,0.42,0.14,0.44,hairLight);
+      add(head,-0.14,hTopY-0.04,faceZ+0.02,0.38,0.14,0.09,hair,0,-0.10);
+      add(head,0.14,hTopY-0.02,faceZ+0.016,0.22,0.09,0.07,hairDark);
+    }else if(cut===7){
+      // 7: Orta dalgalı
+      add(head,0,hTopY+0.08,0.02,sh.w+0.09,0.15,sh.d+0.08,hairLight);
+      for(const s of [-1,1])add(head,s*(sh.w/2+0.048),headY+0.04,-0.04,0.11,0.30,0.36,hair);
+    }else if(cut===8){
+      // 8: Erkek topuzu (man bun)
+      add(head,0,hTopY+0.06,-0.04,sh.w+0.02,0.11,sh.d+0.02,hair);
+      add(head,0,hTopY+0.04,-sh.d/2-0.11,0.21,0.18,0.20,hairDark);
+      add(head,0,hTopY+0.04,-sh.d/2-0.06,0.23,0.05,0.14,INK);
+    }else{
+      // 9: Kısa afro (geometrik hacim)
+      add(head,0,hTopY+0.15,-0.01,sh.w+0.10,0.24,sh.d+0.08,hairDark);
+      add(head,0,hTopY+0.22,0.02,sh.w+0.04,0.08,sh.d+0.02,hair);
+    }
+  }
+
+  // ---- BAŞ AKSESUARLARI (CİNSİYETE ÖZEL 10'AR MODEL + 10 = YOK) ----
+  const effHat=hat!==undefined?hat:(fallbackAcc===1?3:fallbackAcc===2?(feminine?4:2):10);
+  if(feminine){
+    if(effHat===0){
+      // 0: İnci taç
+      add(head,0,hTopY+0.11,0.13,0.44,0.06,0.14,'#e3be6e');
+      for(const [cx,ch] of [[-0.16,0.11],[0,0.16],[0.16,0.11]])add(head,cx,hTopY+0.17,0.15,0.075,ch,0.07,'#f0d48a');
+      add(head,0,hTopY+0.19,0.20,0.046,0.046,0.028,WHITE);
+    }else if(effHat===1){
+      // 1: Saç bandı
+      add(head,0,hTopY+0.13,0.05,sh.w+0.12,0.06,0.10,color);
+      for(const s of [-1,1])add(head,s*(sh.w/2+0.05),headY+0.14,0.04,0.045,0.26,0.08,color);
+    }else if(effHat===2){
+      // 2: Büyük fiyonk
+      for(const s of [-1,1])add(head,0.14+s*0.10,hTopY+0.14,0.15,0.17,0.11,0.055,'#d96c8c',0,s*0.32);
+      add(head,0.14,hTopY+0.14,0.17,0.065,0.085,0.05,accent);
+    }else if(effHat===3||effHat===6){
+      // 3: Kedi gözü gözlük / 6: Büyük güneş gözlüğü
+      const frame=effHat===6?'#221f24':'#573b46';
+      const lens=effHat===6?'#2a2c38':'#c5f0f7';
+      add(head,0,eyeY+0.024,faceZ+0.048,sh.w*0.24,0.024,0.024,frame);
+      for(const s of [-1,1]){
+        const gx=s*eyeSpacing;
+        add(head,gx+s*0.015,eyeY+0.070,faceZ+0.052,0.20,0.024,0.026,frame,0,s*0.12);
+        add(head,gx,eyeY-0.052,faceZ+0.052,0.18,0.022,0.026,frame);
+        for(const e of [-1,1])add(head,gx+e*0.085,eyeY+0.008,faceZ+0.052,0.022,0.115,0.026,frame);
+        add(head,gx,eyeY+0.008,faceZ+0.048,0.155,0.095,0.016,lens);
+        add(head,s*(sh.w/2+0.025),eyeY+0.025,0.03,0.022,0.024,sh.d*0.86,frame);
+      }
+    }else if(effHat===4){
+      // 4: Stüdyo kulaklık
+      add(head,0,hTopY+0.17,-0.02,sh.w+0.14,0.055,0.10,'#27302c');
+      for(const s of [-1,1]){
+        add(head,s*(sh.w/2+0.082),headY+0.02,-0.02,0.105,0.23,0.21,'#1e2622');
+        add(head,s*(sh.w/2+0.120),headY+0.02,-0.02,0.042,0.13,0.12,accent);
+      }
+    }else if(effHat===5){
+      // 5: Örgü bere + ponpon
+      add(head,0,hTopY+0.13,-0.01,sh.w+0.09,0.23,sh.d+0.08,color);
+      add(head,0,hTopY+0.05,0,sh.w+0.13,0.095,sh.d+0.12,topDark);
+      add(head,0,hTopY+0.27,-0.01,0.15,0.12,0.15,CREAM);
+    }else if(effHat===7){
+      // 7: Fransız beresi (yana eğik zarif beret)
+      add(head,0.06,hTopY+0.14,-0.02,sh.w+0.16,0.14,sh.d+0.12,color,0,-0.18);
+      add(head,0.08,hTopY+0.23,-0.02,0.05,0.06,0.05,topDark,0,-0.18);
+    }else if(effHat===8){
+      // 8: İnce modern VR vizör
+      add(head,0,eyeY+0.01,faceZ+0.062,sh.w+0.05,0.145,0.09,'#18211d');
+      add(head,0,eyeY+0.01,faceZ+0.095,sh.w-0.02,0.085,0.036,accent);
+      for(const s of [-1,1])add(head,s*(sh.w/2+0.035),eyeY+0.02,0,0.045,0.07,sh.d+0.04,'#18211d');
+    }else if(effHat===9){
+      // 9: Sallantılı altın küpe & yan toka
+      for(const s of [-1,1]){
+        add(head,s*(sh.w/2+0.045),headY-0.11,0.02,0.045,0.095,0.045,'#e5c16c');
+        add(head,s*(sh.w/2+0.045),headY-0.16,0.02,0.055,0.045,0.055,accent);
+      }
+      add(head,-0.19,hTopY-0.01,faceZ+0.025,0.13,0.038,0.025,'#e5c16c',0,0.18);
+    }
+  }else{
+    if(effHat===0||effHat===1){
+      // 0: Beyzbol şapkası / 1: Ters şapka
+      const back=effHat===1?-1:1;
+      add(head,0,hTopY+0.11,-0.02,sh.w+0.10,0.20,sh.d+0.09,color);
+      add(head,0,hTopY+0.04,back*(faceZ+0.11),sh.w+0.04,0.06,0.26,topDark);
+      add(head,0,hTopY+0.12,back*(faceZ+0.045),0.14,0.085,0.03,accent);
+    }else if(effHat===2){
+      // 2: Stüdyo kulaklık + mikrofon
+      add(head,0,hTopY+0.17,-0.02,sh.w+0.14,0.058,0.11,'#202824');
+      for(const s of [-1,1]){
+        add(head,s*(sh.w/2+0.088),headY+0.02,-0.02,0.11,0.24,0.22,'#19201d');
+        add(head,s*(sh.w/2+0.128),headY+0.02,-0.02,0.045,0.14,0.13,accent);
+      }
+      add(head,sh.w/2+0.02,headY-0.12,0.12,0.042,0.042,0.24,'#202824');
+    }else if(effHat===3||effHat===5){
+      // 3: Köşeli gözlük / 5: Pilot güneş gözlüğü
+      const frame=effHat===5?'#c4a664':'#1c2420';
+      const lens=effHat===5?'#233338':'#b6edf7';
+      add(head,0,eyeY+0.028,faceZ+0.048,sh.w*0.26,0.026,0.025,frame);
+      if(effHat===5)add(head,0,eyeY+0.062,faceZ+0.048,sh.w*0.44,0.020,0.022,frame);
+      for(const s of [-1,1]){
+        const gx=s*eyeSpacing;
+        add(head,gx,eyeY+0.068,faceZ+0.052,0.195,0.022,0.028,frame);
+        add(head,gx,eyeY-0.052,faceZ+0.052,0.195,0.022,0.028,frame);
+        for(const e of [-1,1])add(head,gx+e*0.088,eyeY+0.008,faceZ+0.052,0.022,0.115,0.028,frame);
+        add(head,gx,eyeY+0.008,faceZ+0.048,0.158,0.095,0.016,lens);
+        add(head,s*(sh.w/2+0.025),eyeY+0.025,0.03,0.022,0.026,sh.d*0.86,frame);
+      }
+    }else if(effHat===4){
+      // 4: Örgü erkek beresi (ponponsuz sade)
+      add(head,0,hTopY+0.13,-0.01,sh.w+0.09,0.24,sh.d+0.08,color);
+      add(head,0,hTopY+0.05,0,sh.w+0.13,0.10,sh.d+0.12,topDark);
+    }else if(effHat===6){
+      // 6: VR Vizör
+      add(head,0,eyeY+0.01,faceZ+0.064,sh.w+0.07,0.16,0.10,'#17211c');
+      add(head,0,eyeY+0.01,faceZ+0.098,sh.w-0.01,0.095,0.04,accent);
+      for(const s of [-1,1])add(head,s*(sh.w/2+0.04),eyeY+0.02,0,0.05,0.08,sh.d+0.05,'#17211c');
+    }else if(effHat===7){
+      // 7: Balıkçı şapkası
+      add(head,0,hTopY+0.13,-0.01,sh.w+0.08,0.20,sh.d+0.07,'#baa280');
+      add(head,0,hTopY+0.04,0,sh.w+0.26,0.065,sh.d+0.24,'#d2bf99');
+      add(head,0,hTopY+0.09,-0.01,sh.w+0.10,0.048,sh.d+0.09,color);
+    }else if(effHat===8){
+      // 8: Spor bandana
+      add(head,0,hTopY-0.01,faceZ+0.028,sh.w+0.08,0.08,0.05,color);
+      for(const s of [-1,1])add(head,s*(sh.w/2+0.04),hTopY-0.01,0,0.055,0.085,sh.d+0.04,color);
+      add(head,0.22,hTopY-0.08,-sh.d/2-0.04,0.14,0.12,0.06,accent,0,0.32);
+    }else if(effHat===9){
+      // 9: Saha bareti
+      add(head,0,hTopY+0.13,-0.03,sh.w+0.11,0.19,sh.d+0.08,'#d4a653');
+      add(head,0,hTopY+0.24,-0.03,0.40,0.08,0.40,'#e5bf70');
+      add(head,0,hTopY+0.05,0.03,sh.w+0.18,0.065,sh.d+0.16,'#e9bc6d');
+    }
+  }
+
+  // ---- KOLLAR ----
+  const shortSleeve=style===9||(!feminine&&style===8)||(feminine&&style===4);
+  const sleeveColor=!feminine&&style===3?CREAM:!feminine&&style===4?'#edf2ee':(style===2&&!feminine)||(style===5&&feminine)?'#242f29':color;
+  const forearmColor=shortSleeve?skin:sleeveColor;
+  const armX=torsoW/2+0.095;
+  const makeArm=s=>[
+    part(s*armX,1.15,0.0,feminine?0.17:0.195,0.28,feminine?0.20:0.23,sleeveColor),
+    part(s*armX,0.96,0.03,feminine?0.15:0.175,0.22,feminine?0.18:0.21,forearmColor),
+    part(s*armX,0.82,0.06,feminine?0.135:0.155,0.14,feminine?0.15:0.17,skin),
+    part(s*(armX-0.02),0.84,0.12,0.05,0.058,0.058,skinShadow)
+  ];
+
+  // ---- BACAKLAR, ETEK/PANTOLON & AYAKKABILAR ----
+  const isSkirt=feminine&&(bottom===0||bottom===2||bottom===5);
+  const isShorts=!feminine&&bottom===7;
+  if(isSkirt){
+    // Etek üst gövdede bel altına sabitlenir (yürürken bacaklar içinden temiz hareket eder)
+    const skH=bottom===5?0.42:bottom===2?0.34:0.28;
+    const skW=bottom===0?torsoW+0.10:torsoW+0.04;
+    add(body,0,0.68-skH/2,0,skW,skH,torsoD+0.08,pants);
+    if(bottom===0){
+      for(let i=-2;i<=2;i++)add(body,i*0.11,0.68-skH/2,torsoD/2+0.048,0.03,skH,0.022,pantsDark);
+    }
+  }
+
+  const shoeHex=catalog.shoes.colors[shoe]||INK;
+  const makeLeg=s=>{
+    const tx=s*(feminine?0.15:0.17);
+    const y=seated?0.14:0.095;
+    const z=seated?0.41:0.065;
+    const upper=isSkirt?skin:pants;
+    const lower=(isSkirt||isShorts)?skin:pants;
+    const legW=feminine?0.20:0.23;
+    const pieces=seated
+      ?[part(tx,0.615,0.16,legW,0.215,0.47,upper),part(tx,0.37,0.34,legW-0.01,0.38,0.225,lower)]
+      :[part(tx,0.53,0.0,legW,0.42,0.255,upper),part(tx,0.26,0.005,legW-0.01,0.30,0.235,lower)];
+
+    const boot=feminine?[0,5].includes(shoe):[0,2,5,7].includes(shoe);
+    const sport=[1,3,6,8].includes(shoe);
+    const heel=feminine&&(shoe===0||shoe===7);
+    const len=shoe===4||shoe===2&&feminine?0.33:0.39;
+    pieces.push(part(tx,y,z,legW+0.025,heel?0.13:0.155,len,shoeHex));
+    pieces.push(part(tx,y-0.058,z,legW+0.038,0.044,len+0.018,sport?'#ece8d8':'#1d2320'));
+    if(heel)pieces.push(part(tx,y-0.075,z-0.12,0.08,0.08,0.08,'#1b1e1c'));
+    if(boot)pieces.push(part(tx,y+0.12,z-0.045,legW+0.012,shoe===5&&feminine?0.29:0.21,0.22,shadeHex(shoeHex,-0.08)));
+    if(sport)for(const off of [0.02,0.072])pieces.push(part(tx,y+0.08,z+off,0.12,0.022,0.025,shoe===1?'#7f8c84':WHITE));
+    if((!feminine&&(bottom===1||bottom===8))||(feminine&&bottom===4)){
+      pieces.push(part(tx+s*0.105,seated?0.57:0.49,seated?0.21:0.065,0.044,0.15,0.16,pantsDark));
+    }
+    if((!feminine&&bottom===4)||(feminine&&bottom===9)){
+      pieces.push(part(tx,seated?0.30:0.20,seated?0.348:0.015,legW+0.005,0.042,0.25,accent));
+    }
+    return pieces;
+  };
+
+  return {
+    body,head,eyes,eyelids,brows,mouth,
+    left:makeArm(-1),right:makeArm(1),
+    footL:makeLeg(-1),footR:makeLeg(1)
+  };
+}
+
+// ============================================================================
+// 16+ ZENGİN CANLI KARAKTER ANİMASYON MOTORU
+// (Nefes, göz kırpma, göz bakışı, klavye yazma, mouse, kahve içme, su içme,
+//  telefona bakma, saç düzeltme, esneme, düşünme, not alma, etrafa bakınma,
+//  yaslanma, kutlama, yürüyüş, koşu)
+// ============================================================================
+function smoothstep(a,b,x){
+  const t=Math.max(0,Math.min(1,(x-a)/(b-a)));
+  return t*t*(3-2*t);
+}
+
+export const DESK_ROUTINES=[
+  'typing','mouse','drinkCoffee','typing','phone','hairFix','mouse',
+  'drinkWater','stretch','thinkChin','typing','readNotes','lookAround',
+  'headNod','leanBack','neckRoll'
+];
+
+export function characterPose(tSec,{seed=0,mode='idle',deskAction='',forceGesture=''}={}){
+  const t=Number(tSec)||0;
+  const ph=t+seed*3.17;
+
+  // 1. Canlı nefes alma
+  const breath=Math.sin(ph*2.15);
+  let rootY=0;
+  let bodyY=breath*0.024;
+  let bodyRy=Math.sin(ph*0.72)*0.032;
+  let bodyRx=0;
+
+  // 2. Doğal göz kırpma (çift kırpmalı)
+  const blinkCycle=(t+seed*1.73)%3.9;
+  let blink=0;
+  if(blinkCycle>3.58&&blinkCycle<3.74){
+    blink=Math.sin(((blinkCycle-3.58)/0.16)*Math.PI);
+  }else if(seed%3===0&&blinkCycle>3.77&&blinkCycle<3.89){
+    blink=Math.sin(((blinkCycle-3.77)/0.12)*Math.PI)*0.9;
+  }
+
+  // 3. Canlı sakkadik göz hareketi
+  const gazeStep=Math.floor((t+seed*2.1)/1.65);
+  const gazeHash=Math.sin(gazeStep*12.9898+seed*78.233)*43758.5453;
+  const gFrac=gazeHash-Math.floor(gazeHash);
+  let eyeX=(gFrac-0.5)*0.044;
+  let eyeY=(Math.sin(gazeStep*4.7+seed)*0.5)*0.018;
+
+  // 4. Varsayılan baş/kol/bacak
+  let headRx=Math.sin(ph*1.15)*0.042;
+  let headRy=Math.sin(ph*0.64)*0.14;
+  let headRz=Math.sin(ph*0.50)*0.048;
+  let browsY=breath*0.005;
+  let mouthTalk=0;
+
+  let armLRx=-0.05+Math.sin(ph*1.5)*0.055;
+  let armLRz=0.06+breath*0.016;
+  let armRRx=-0.05-Math.sin(ph*1.5)*0.055;
+  let armRRz=-0.06-breath*0.016;
+  let legLRx=0,legRRx=0;
+  let activeProp=''; // '', 'coffee', 'water', 'phone'
+  let hairFix=0;
+
+  const act=forceGesture||deskAction||'';
+
+  if(mode==='walking'||mode==='running'){
+    const speed=mode==='running'?11.2:8.4;
+    const stride=Math.sin(t*speed+seed);
+    const amp=mode==='running'?0.92:0.78;
+    rootY=Math.abs(stride)*(mode==='running'?0.16:0.125);
+    bodyRy=stride*0.18;
+    bodyRx=mode==='running'?0.16:0.09;
+    legLRx=stride*amp;
+    legRRx=-stride*amp;
+    armLRx=-stride*amp*0.95;
+    armRRx=stride*amp*0.95;
+    armLRz=0.14;
+    armRRz=-0.14;
+    headRy=Math.sin(t*1.9+seed)*0.11;
+    headRx=-bodyRx*0.42;
+    eyeX=Math.sin(t*1.2+seed)*0.03;
+  }else if(mode==='coffee'){
+    // Kahve barında fincan doldurma ve yudumlama
+    activeProp='coffee';
+    const sip=smoothstep(0.25,0.65,(Math.sin(ph*1.5)+1)/2);
+    armRRx=-1.15-sip*0.55;
+    armRRz=0.14+sip*0.12;
+    armLRx=-0.35;
+    headRx=-0.06-sip*0.14;
+    headRy=Math.sin(ph*0.8)*0.12;
+  }else if(mode==='seated'||mode==='working'||act){
+    // Masa başı / önizleme zengin aksiyonları
+    const working=mode==='working';
+    const effectiveAct=act||(working?(Math.floor((t+seed*2)%16)<10?'fastCode':(Math.floor((t+seed*2)%16)<13?'mouse':'thinkChin')):'typing');
+
+    if(effectiveAct==='typing'||effectiveAct==='fastCode'){
+      const rate=effectiveAct==='fastCode'?15.5:9.8;
+      const amp=effectiveAct==='fastCode'?0.22:0.15;
+      bodyRx=effectiveAct==='fastCode'?0.13+Math.sin(ph*2.0)*0.03:0.07+Math.sin(ph*1.4)*0.025;
+      armLRx=-1.02+Math.sin(t*rate+seed)*amp;
+      armRRx=-1.02+Math.sin(t*rate+seed+2.3)*amp;
+      armLRz=0.18+Math.sin(t*rate*0.5)*0.06;
+      armRRz=-0.18-Math.cos(t*rate*0.5)*0.06;
+      headRx=0.10+Math.sin(ph*2.1)*0.05;
+      headRy=Math.sin(ph*(effectiveAct==='fastCode'?1.7:1.0))*0.18;
+      eyeX=Math.sin(t*3.2+seed)*0.04;
+      browsY=effectiveAct==='fastCode'?-0.010:0.002;
+      mouthTalk=effectiveAct==='fastCode'?Math.max(0,Math.sin(t*6.5+seed))*0.35:0;
+    }else if(effectiveAct==='mouse'){
+      // Sol el klavyede, sağ el fareyi kaydırıp tıklıyor
+      bodyRx=0.06;
+      armLRx=-0.95+Math.sin(t*4.2+seed)*0.07;
+      armLRz=0.16;
+      armRRx=-0.98+Math.sin(t*2.6+seed)*0.09;
+      armRRz=-0.26+Math.sin(t*2.1+seed)*0.16;
+      headRy=-0.06+Math.sin(t*1.8+seed)*0.15;
+      headRx=0.08;
+      eyeX=Math.sin(t*2.2+seed)*0.042;
+    }else if(effectiveAct==='drinkCoffee'){
+      // Masadaki kahveden yudumlama
+      activeProp='coffee';
+      const cyc=(t%3.6)/3.6;
+      const lift=smoothstep(0.08,0.34,cyc)*(1-smoothstep(0.68,0.92,cyc));
+      bodyRx=0.04-lift*0.09;
+      armLRx=-0.78;armLRz=0.14;
+      armRRx=-0.88*(1-lift)+(-1.95)*lift;
+      armRRz=-0.14*(1-lift)+(0.26)*lift;
+      headRx=0.06*(1-lift)+(-0.22)*lift;
+      headRy=-0.08*lift;
+      browsY=0.008*lift;
+    }else if(effectiveAct==='drinkWater'){
+      // Su şişesinden su içme
+      activeProp='water';
+      const cyc=(t%3.8)/3.8;
+      const lift=smoothstep(0.08,0.32,cyc)*(1-smoothstep(0.68,0.92,cyc));
+      bodyRx=0.02-lift*0.12;
+      armLRx=-0.72;armLRz=0.12;
+      armRRx=-0.82*(1-lift)+(-2.10)*lift;
+      armRRz=-0.12*(1-lift)+(0.28)*lift;
+      headRx=-0.30*lift;
+      browsY=0.010*lift;
+    }else if(effectiveAct==='phone'){
+      // Masa başında telefona bakma & kaydırma
+      activeProp='phone';
+      bodyRx=-0.08;
+      armRRx=-1.42+Math.sin(t*2.2)*0.04;
+      armRRz=0.22;
+      armLRx=-1.32+Math.sin(t*5.5)*0.08;
+      armLRz=-0.20;
+      headRx=0.28+Math.sin(t*1.5)*0.04;
+      headRy=Math.sin(t*0.9)*0.08;
+      eyeY=-0.018;
+      browsY=0.008+Math.sin(t*2.4)*0.004;
+      mouthTalk=Math.max(0,Math.sin(t*3.2))*0.22;
+    }else if(effectiveAct==='hair'||effectiveAct==='hairFix'){
+      const p=(t%3.2)/3.2;
+      hairFix=smoothstep(0.05,0.26,p)*(1-smoothstep(0.74,0.95,p));
+      const stroke=Math.sin(t*6.8)*0.11*hairFix;
+      armLRx=mode==='seated'?-0.78:armLRx;
+      armRRx=armRRx*(1-hairFix)+(-2.45+stroke)*hairFix;
+      armRRz=armRRz*(1-hairFix)+(0.26-stroke*0.45)*hairFix;
+      headRz=headRz*(1-hairFix)+(-0.14-stroke*0.25)*hairFix;
+      headRy=headRy*(1-hairFix)+(-0.16)*hairFix;
+      browsY+=0.011*hairFix;
+    }else if(effectiveAct==='stretch'){
+      // İki kolu havaya kaldırıp esneme
+      const cyc=(t%3.4)/3.4;
+      const up=smoothstep(0.08,0.34,cyc)*(1-smoothstep(0.68,0.92,cyc));
+      bodyRx=-0.16*up;
+      armLRx=-0.7*(1-up)+(-2.75)*up;
+      armRRx=-0.7*(1-up)+(-2.75)*up;
+      armLRz=0.14+0.32*up;
+      armRRz=-0.14-0.32*up;
+      headRx=-0.20*up;
+      browsY=0.012*up;
+    }else if(effectiveAct==='thinkChin'){
+      // Düşünme: sağ el çenede, kafa hafif eğik
+      bodyRx=0.06;
+      armLRx=-0.80;armLRz=0.16;
+      armRRx=-1.82+Math.sin(t*1.8)*0.04;
+      armRRz=0.30;
+      headRz=0.14;
+      headRx=0.04+Math.sin(t*1.2)*0.04;
+      headRy=0.15;
+      eyeY=0.018;
+      browsY=-0.010;
+    }else if(effectiveAct==='readNotes'){
+      // Masa kenarındaki not defterine bakıp yazma
+      bodyRx=0.12;bodyRy=-0.14;
+      armLRx=-0.88;armLRz=0.12;
+      armRRx=-0.96+Math.sin(t*8.5)*0.11;
+      armRRz=-0.18+Math.cos(t*4.5)*0.08;
+      headRy=-0.32;headRx=0.22;
+      eyeX=-0.032;eyeY=-0.014;
+    }else if(effectiveAct==='lookAround'){
+      // Ofise ve ekip arkadaşlarına göz gezdirme
+      bodyRx=-0.04;
+      bodyRy=Math.sin(t*1.1)*0.16;
+      armLRx=-0.70;armRRx=-0.70;
+      headRy=Math.sin(t*1.3)*0.48;
+      headRx=-0.03;
+      eyeX=Math.sin(t*1.3)*0.042;
+    }else if(effectiveAct==='headNod'){
+      // Müzik / ritmik baş sallama
+      armLRx=-0.92+Math.sin(t*5.5)*0.08;
+      armRRx=-0.92+Math.sin(t*5.5+1.6)*0.08;
+      headRx=Math.sin(t*5.5)*0.16;
+      headRz=Math.sin(t*2.75)*0.10;
+      bodyY+=Math.abs(Math.sin(t*5.5))*0.018;
+    }else if(effectiveAct==='leanBack'){
+      // Sandalyeye yaslanıp ekranı değerlendirme
+      bodyRx=-0.18;
+      armLRx=-0.55;armLRz=0.22;
+      armRRx=-0.55;armRRz=-0.22;
+      headRx=0.10;headRy=Math.sin(t*0.9)*0.18;
+    }else if(effectiveAct==='neckRoll'){
+      // Boyun rahatlatma esnemesi
+      armLRx=-0.65;armRRx=-0.65;
+      headRz=Math.sin(t*2.1)*0.28;
+      headRx=Math.cos(t*2.1)*0.10;
+    }else if(effectiveAct==='celebrate'){
+      // Kısa başarı kutlaması
+      const pump=Math.abs(Math.sin(t*7.5));
+      armLRx=-2.25-pump*0.42;armLRz=0.28;
+      armRRx=-2.25-pump*0.42;armRRz=-0.28;
+      headRx=-0.12;browsY=0.014;mouthTalk=0.5;
+    }
+  }
+
+  // Canlı önizleme modunda (preview) ara sıra saç düzeltme & selamlama
+  if(mode==='preview'&&!forceGesture){
+    const gestCycle=(t+seed*4.3)%10.2;
+    if(gestCycle>6.2&&gestCycle<9.4){
+      const p=(gestCycle-6.2)/3.2;
+      hairFix=smoothstep(0.0,0.24,p)*(1-smoothstep(0.72,1.0,p));
+      const stroke=Math.sin(t*6.8)*0.11*hairFix;
+      armRRx=armRRx*(1-hairFix)+(-2.45+stroke)*hairFix;
+      armRRz=armRRz*(1-hairFix)+(0.26-stroke*0.45)*hairFix;
+      headRz=headRz*(1-hairFix)+(-0.13-stroke*0.25)*hairFix;
+      headRy=headRy*(1-hairFix)+(-0.14)*hairFix;
+      browsY+=0.010*hairFix;
+    }else if(gestCycle>2.0&&gestCycle<4.0){
+      const p=(gestCycle-2.0)/2.0;
+      const w=smoothstep(0,0.3,p)*(1-smoothstep(0.7,1,p));
+      headRy+=0.15*w;
+      armLRx+=-0.30*w;
+      browsY+=0.008*w;
+    }
+  }
+
+  return {
+    rootY,bodyY,bodyRx,bodyRy,
+    headRx,headRy,headRz,
+    eyeX,eyeY,blink,browsY,mouthTalk,
+    armLRx,armLRz,armRRx,armRRz,
+    legLRx,legRRx,hairFix,activeProp
+  };
+}
+
+// ============================================================================
+// PAYLAŞILAN THREE.JS ARTİKÜLASYONLU KARAKTER RİGİ + ETKİLEŞİMLİ PROPLAR
+// (Hem 3B Ofis hem de Ajan Oluşturma Stüdyosu birebir aynı 3B modeli kullanır!)
+// ============================================================================
+const unitBoxGeo=new THREE.BoxGeometry(1,1,1);
+const rigDummy=new THREE.Object3D();
+
+function makeInstanced(boxes,material){
+  const mesh=new THREE.InstancedMesh(unitBoxGeo,material,Math.max(1,boxes.length));
+  mesh.frustumCulled=false;
+  if(!boxes.length){mesh.visible=false;return mesh}
+  for(const [i,p] of boxes.entries()){
+    rigDummy.position.set(p.x,p.y,p.z);
+    rigDummy.scale.set(p.w,p.h,p.d);
+    rigDummy.rotation.set(p.rx||0,p.ry||0,p.rz||0);
+    rigDummy.updateMatrix();
+    mesh.setMatrixAt(i,rigDummy.matrix);
+    mesh.setColorAt(i,new THREE.Color(p.color));
+  }
+  mesh.instanceMatrix.needsUpdate=true;
+  if(mesh.instanceColor)mesh.instanceColor.needsUpdate=true;
+  mesh.castShadow=false;mesh.receiveShadow=true;
+  return mesh;
+}
+
+function makePivoted(boxes,material,pivot,parentPivot=[0,0,0]){
+  const [px,py,pz]=pivot,[ppx,ppy,ppz]=parentPivot;
+  const g=new THREE.Group();
+  g.position.set(px-ppx,py-ppy,pz-ppz);
+  if(boxes&&boxes.length){
+    const local=boxes.map(b=>({...b,x:b.x-px,y:b.y-py,z:b.z-pz}));
+    g.add(makeInstanced(local,material));
+  }
+  return g;
+}
+
+function makeHandProps(material){
+  // 1. Kahve kupası (el altında durur, kaldırılınca ağza gelir)
+  const coffee=makeInstanced([
+    part(0,0,0,0.13,0.15,0.13,'#e9ddbe'),
+    part(0,0.068,0,0.10,0.02,0.10,'#4f3424'),
+    part(0.075,0,0,0.04,0.08,0.03,'#d9caa6')
+  ],material);
+  coffee.position.set(-0.02,-0.44,0.12);
+  coffee.visible=false;
+
+  // 2. Su şişesi (şeffaf-mavi gövde + kapak)
+  const water=makeInstanced([
+    part(0,0,0,0.11,0.24,0.11,'#7dd3fc'),
+    part(0,-0.02,0,0.115,0.07,0.115,'#e0f2fe'),
+    part(0,0.145,0,0.065,0.05,0.065,'#0284c7')
+  ],material);
+  water.position.set(-0.02,-0.44,0.12);
+  water.visible=false;
+
+  // 3. Akıllı telefon (koyu kasa + parlak ekran)
+  const phone=makeInstanced([
+    part(0,0,0,0.12,0.20,0.026,'#18201d'),
+    part(0,0,-0.015,0.10,0.17,0.01,'#86efac')
+  ],material);
+  phone.position.set(-0.08,-0.45,0.12);
+  phone.rotation.set(-0.45,0.2,0);
+  phone.visible=false;
+
+  return {coffee,water,phone};
+}
+
+export function buildCharacterRig(agent,material){
+  const group=new THREE.Group();
+  const parts=avatarParts(agent,false);
+  const seatedModel=avatarParts(agent,true);
+  parts.seatL=seatedModel.footL;
+  parts.seatR=seatedModel.footR;
+
+  const bodyPivot=makePivoted(parts.body,material,PIVOTS.body);
+  const headPivot=makePivoted(parts.head,material,PIVOTS.head,PIVOTS.body);
+  const eyesGroup=makePivoted(parts.eyes,material,PIVOTS.eyes,PIVOTS.head);
+  const eyelidsGroup=makePivoted(parts.eyelids,material,[0,1.76,0],PIVOTS.head);
+  const browsGroup=makePivoted(parts.brows,material,PIVOTS.brows,PIVOTS.head);
+  const mouthGroup=makePivoted(parts.mouth,material,[0,1.512,0],PIVOTS.head);
+  headPivot.add(eyesGroup,eyelidsGroup,browsGroup,mouthGroup);
+
+  const leftPivot=makePivoted(parts.left,material,PIVOTS.left,PIVOTS.body);
+  const rightPivot=makePivoted(parts.right,material,PIVOTS.right,PIVOTS.body);
+  const props=makeHandProps(material);
+  rightPivot.add(props.coffee,props.water,props.phone);
+
+  bodyPivot.add(headPivot,leftPivot,rightPivot);
+  const footLPivot=makePivoted(parts.footL,material,PIVOTS.footL);
+  const footRPivot=makePivoted(parts.footR,material,PIVOTS.footR);
+  const seatLMesh=makeInstanced(parts.seatL,material);
+  const seatRMesh=makeInstanced(parts.seatR,material);
+  seatLMesh.visible=false;seatRMesh.visible=false;
+
+  group.add(bodyPivot,footLPivot,footRPivot,seatLMesh,seatRMesh);
+
+  const pieces={
+    body:bodyPivot,head:headPivot,eyes:eyesGroup,eyelids:eyelidsGroup,
+    brows:browsGroup,mouth:mouthGroup,left:leftPivot,right:rightPivot,
+    footL:footLPivot,footR:footRPivot,seatL:seatLMesh,seatR:seatRMesh
+  };
+  return {group,pieces,parts,props};
+}
+
+const lerpVal=(a,b,k)=>a+(b-a)*k;
+export function applyRigPose(rig,pose,seated=false,dt=0){
+  const p=rig.pieces;
+  const smooth=dt>0?Math.min(1,dt*14):1;
+  const cur=rig.smooth||(rig.smooth={...pose});
+  if(smooth<1){
+    for(const key of ['bodyY','bodyRx','bodyRy','headRx','headRy','headRz','eyeX','eyeY','browsY','mouthTalk','armLRx','armLRz','armRRx','armRRz','legLRx','legRRx']){
+      cur[key]=lerpVal(cur[key]??pose[key],pose[key],smooth);
+    }
+    cur.blink=pose.blink;
+    cur.activeProp=pose.activeProp;
+  }else{
+    Object.assign(cur,pose);
+  }
+  p.body.position.y=PIVOTS.body[1]+cur.bodyY;
+  p.body.rotation.set(cur.bodyRx,cur.bodyRy,0);
+  p.head.rotation.set(cur.headRx,cur.headRy,cur.headRz);
+  p.eyes.position.set(cur.eyeX,cur.eyeY,0);
+  p.eyelids.scale.set(1,1+cur.blink*3.6,1);
+  p.brows.position.set(0,cur.browsY,0);
+  p.mouth.scale.set(1,1+cur.mouthTalk*0.42,1);
+  p.left.rotation.set(cur.armLRx,0,cur.armLRz);
+  p.right.rotation.set(cur.armRRx,0,cur.armRRz);
+  p.footL.visible=!seated;p.footR.visible=!seated;
+  p.footL.rotation.set(cur.legLRx,0,0);
+  p.footR.rotation.set(cur.legRRx,0,0);
+  p.seatL.visible=seated;p.seatR.visible=seated;
+  if(rig.props){
+    rig.props.coffee.visible=cur.activeProp==='coffee';
+    rig.props.water.visible=cur.activeProp==='water';
+    rig.props.phone.visible=cur.activeProp==='phone';
+  }
+}
+
+// ============================================================================
+// Z-BUFFER'LI PORTRE VE YEDEK 2B RASTERİZER (GÖZ KAYBOLMASI İMKANSIZ!)
+// ============================================================================
+const CORNERS=[[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]];
+const FACES=[
+  {idx:[0,3,2,1],light:0.80},
+  {idx:[4,5,6,7],light:1.00},
+  {idx:[0,4,7,3],light:0.84},
+  {idx:[1,2,6,5],light:0.92},
+  {idx:[3,7,6,2],light:1.10},
+  {idx:[0,1,5,4],light:0.70}
+];
+
+function rotPoint(x,y,z,rx,ry,rz){
+  let nx=x,ny=y,nz=z;
+  if(rz){const c=Math.cos(rz),s=Math.sin(rz);const tx=nx*c-ny*s;ny=nx*s+ny*c;nx=tx}
+  if(rx){const c=Math.cos(rx),s=Math.sin(rx);const ty=ny*c-nz*s;nz=ny*s+nz*c;ny=ty}
+  if(ry){const c=Math.cos(ry),s=Math.sin(ry);const tx=nx*c+nz*s;nz=-nx*s+nz*c;nx=tx}
+  return [nx,ny,nz];
+}
+
+export function renderCharacterCanvas(canvas,partsObj,angle,{headOnly=false}={}){
+  const ctx=canvas.getContext('2d');
+  if(!ctx)return;
+  const w=canvas.width,h=canvas.height;
+  const scale=h/(headOnly?1.16:2.45),cy=headOnly?1.64:1.06;
+  const c=Math.cos(angle),s=Math.sin(angle),pitch=0.12,cp=Math.cos(pitch),sp=Math.sin(pitch);
+  ctx.clearRect(0,0,w,h);
+  const frame=ctx.createImageData(w,h),rgba=new Uint32Array(frame.data.buffer),depth=new Float32Array(w*h);
+  depth.fill(-Infinity);
+
+  function tri(a,b,d,col){
+    const x1=b[0]-a[0],y1=b[1]-a[1],x2=d[0]-a[0],y2=d[1]-a[1],area=x1*y2-y1*x2;
+    if(area>-0.001)return;
+    const minX=Math.max(0,Math.floor(Math.min(a[0],b[0],d[0]))),maxX=Math.min(w-1,Math.ceil(Math.max(a[0],b[0],d[0])));
+    const minY=Math.max(0,Math.floor(Math.min(a[1],b[1],d[1]))),maxY=Math.min(h-1,Math.ceil(Math.max(a[1],b[1],d[1])));
+    for(let y=minY;y<=maxY;y++)for(let x=minX;x<=maxX;x++){
+      const px=x+0.5-a[0],py=y+0.5-a[1],u=(px*y2-py*x2)/area,v=(x1*py-y1*px)/area;
+      if(u<0||v<0||u+v>1)continue;
+      const z=a[2]+u*(b[2]-a[2])+v*(d[2]-a[2]),i=y*w+x;
+      if(z>=depth[i]){depth[i]=z;rgba[i]=col}
+    }
+  }
+
+  const flat=Array.isArray(partsObj)?partsObj:Object.values(partsObj).flat();
+  for(const p of flat){
+    if(headOnly&&p.y+p.h/2<1.12)continue;
+    const verts=CORNERS.map(([dx,dy,dz])=>{
       let x=dx*p.w/2,y=dy*p.h/2,z=dz*p.d/2;
-      if(p.rz){const cx=x*Math.cos(p.rz)-y*Math.sin(p.rz);y=x*Math.sin(p.rz)+y*Math.cos(p.rz);x=cx}
-      x+=p.x;y+=p.y-cy;z+=p.z;const vx=x*c-z*s,vz=x*s+z*c;
+      if(p.rx||p.ry||p.rz)[x,y,z]=rotPoint(x,y,z,p.rx||0,p.ry||0,p.rz||0);
+      x+=p.x;y+=p.y-cy;z+=p.z;
+      const vx=x*c-z*s,vz=x*s+z*c;
       return [w/2+vx*scale,h/2-(y*cp-vz*sp)*scale,y*sp+vz*cp];
     });
     const base=parseInt(p.color.slice(1),16);
-    faces.forEach((face,i)=>{
-      const intensity=[.81,.98,.80,.88,1.10,.70][i],ch=n=>Math.min(255,Math.round(n*intensity));
-      const color=(255<<24)|(ch(base&255)<<16)|(ch((base>>>8)&255)<<8)|ch(base>>>16);
-      const [a,b,c,d]=face.map(k=>verts[k]);tri(a,b,c,color);tri(a,c,d,color);
-    });
+    for(const f of FACES){
+      const ch=n=>Math.min(255,Math.round(n*f.light));
+      const col=(255<<24)|(ch(base&255)<<16)|(ch((base>>>8)&255)<<8)|ch(base>>>16);
+      const [a,b,d,e]=f.idx.map(k=>verts[k]);
+      tri(a,b,d,col);tri(a,d,e,col);
+    }
   }
   ctx.putImageData(frame,0,0);
 }
+
 const portraits=new Map();
 export function avatar(agent={}){
   const data=appearanceOf(agent),key=JSON.stringify(data);
   if(!portraits.has(key)){
-    const canvas=document.createElement('canvas');canvas.width=canvas.height=52;renderCharacter(canvas,Object.values(avatarParts(data)).flat(),.28,true);
+    const canvas=document.createElement('canvas');
+    canvas.width=canvas.height=64;
+    renderCharacterCanvas(canvas,avatarParts(data),0.26,{headOnly:true});
     if(portraits.size>=480)portraits.delete(portraits.keys().next().value);
     portraits.set(key,canvas.toDataURL());
   }
   return '<img class="avatar voxel-portrait" src="'+portraits.get(key)+'" alt="">';
 }
-export function appearanceEditor(container,agent={}){
-  const state=appearanceOf(agent);let page=Math.floor(state.look/8),angle=.36;
-  container.classList.add('appearance-editor');
-  container.innerHTML='<div class="appearance-stage"><canvas width="164" height="206" aria-label="Döndürülebilir üç boyutlu karakter önizlemesi" role="img"></canvas><div class="appearance-orbit"><button type="button" aria-label="Karakteri sola döndür" data-orbit="-1">↶</button><button type="button" aria-label="Karakteri sağa döndür" data-orbit="1">↷</button></div></div><div class="appearance-options"><div class="appearance-toolbar"><div class="appearance-switch" role="group" aria-label="Karakter"><button type="button" data-gender="female">Kadın</button><button type="button" data-gender="male">Erkek</button></div><button type="button" data-random>Rastgele</button></div><div class="character-fields"></div><details class="character-presets"><summary>Hazır görünümler</summary><div class="appearance-presets" role="group" aria-label="Karakter görünümleri"></div><div class="appearance-pages"><button type="button" aria-label="Önceki görünümler" data-appearance-page="-1">‹</button><span></span><button type="button" aria-label="Sonraki görünümler" data-appearance-page="1">›</button></div></details><div class="character-color-title">Üst kıyafet rengi</div><div class="appearance-swatches" role="group" aria-label="Kıyafet rengi"></div></div>';
-  const canvas=container.querySelector('canvas'),grid=container.querySelector('.appearance-presets'),swatches=container.querySelector('.appearance-swatches');
-  const fields=container.querySelector('.character-fields');
-  for(const [key,entry] of Object.entries(appearanceOptions)){
-    const label=document.createElement('label');label.className='field';
-    const input=document.createElement('select');input.dataset.characterPart=key;
-    input.add(new Option('Hazır görünüm',''));
-    entry.names.forEach((name,i)=>input.add(new Option(name,String(i))));
-    label.append(entry.label,input);fields.append(label);
-    input.addEventListener('change',()=>{
-      if(input.value==='')delete state.details[key];else state.details[key]=Number(input.value);
-      update();
+
+function xformBox(box,pivot,rx=0,ry=0,rz=0,dx=0,dy=0,dz=0){
+  const [px,py,pz]=pivot;
+  const [nx,ny,nz]=rotPoint(box.x-px,box.y-py,box.z-pz,rx,ry,rz);
+  return {
+    ...box,
+    x:px+nx+dx,y:py+ny+dy,z:pz+nz+dz,
+    rx:(box.rx||0)+rx,ry:(box.ry||0)+ry,rz:(box.rz||0)+rz
+  };
+}
+
+function buildPosedPortraitBoxes(data,{headRx=0,headRy=0,headRz=0,armLRx=0,armLRz=0,armRRx=0,armRRz=0,blink=false,laptop=false,codeFrame=0}={}){
+  const raw=avatarParts(data,false);
+  const hp=PIVOTS.head,lp=PIVOTS.left,rp=PIVOTS.right;
+  const out=[];
+  for(const b of raw.body||[])out.push(b);
+  const headList=[...(raw.head||[]),...(raw.eyes||[]),...(raw.brows||[]),...(raw.mouth||[])];
+  for(const b of headList)out.push(xformBox(b,hp,headRx,headRy,headRz));
+  for(const b of raw.eyelids||[]){
+    const lid=blink?{...b,h:b.h*4.2,y:b.y-0.045}:b;
+    out.push(xformBox(lid,hp,headRx,headRy,headRz));
+  }
+  for(const b of raw.left||[])out.push(xformBox(b,lp,armLRx,0,armLRz));
+  for(const b of raw.right||[])out.push(xformBox(b,rp,armRRx,0,armRRz));
+  if(laptop){
+    // Mini 3B çalışma bilgisayarı (klavye + neon kod ekranı)
+    out.push(part(0,0.92,0.42,0.72,0.06,0.36,'#1f2a23'));
+    out.push(part(0,0.955,0.40,0.58,0.025,0.22,'#36483b'));
+    out.push(part(0,1.16,0.58,0.72,0.44,0.05,'#19221d',-0.18));
+    out.push(part(0,1.16,0.55,0.62,0.34,0.025,'#112219',-0.18));
+    const c1=codeFrame%2===0?'#d2f87c':'#7fd6a4';
+    const c2=codeFrame%2===0?'#7fd6a4':'#99b8fa';
+    out.push(part(-0.10,1.23,0.535,0.28,0.04,0.02,c1,-0.18));
+    out.push(part(0.04,1.16,0.535,0.36,0.04,0.02,c2,-0.18));
+    out.push(part(-0.06,1.09,0.535,0.22,0.04,0.02,'#d2f87c',-0.18));
+  }
+  return out;
+}
+
+function renderPortraitFrame(boxes,angle,scaleMul=1.34,cy=1.48){
+  const canvas=document.createElement('canvas');
+  canvas.width=canvas.height=72;
+  const ctx=canvas.getContext('2d');
+  if(!ctx)return '';
+  const w=canvas.width,h=canvas.height;
+  const scale=h/scaleMul;
+  const c=Math.cos(angle),s=Math.sin(angle),pitch=0.14,cp=Math.cos(pitch),sp=Math.sin(pitch);
+  const frame=ctx.createImageData(w,h),rgba=new Uint32Array(frame.data.buffer),depth=new Float32Array(w*h);
+  depth.fill(-Infinity);
+  function tri(a,b,d,col){
+    const x1=b[0]-a[0],y1=b[1]-a[1],x2=d[0]-a[0],y2=d[1]-a[1],area=x1*y2-y1*x2;
+    if(area>-0.001)return;
+    const minX=Math.max(0,Math.floor(Math.min(a[0],b[0],d[0]))),maxX=Math.min(w-1,Math.ceil(Math.max(a[0],b[0],d[0])));
+    const minY=Math.max(0,Math.floor(Math.min(a[1],b[1],d[1]))),maxY=Math.min(h-1,Math.ceil(Math.max(a[1],b[1],d[1])));
+    for(let y=minY;y<=maxY;y++)for(let x=minX;x<=maxX;x++){
+      const px=x+0.5-a[0],py=y+0.5-a[1],u=(px*y2-py*x2)/area,v=(x1*py-y1*px)/area;
+      if(u<0||v<0||u+v>1)continue;
+      const z=a[2]+u*(b[2]-a[2])+v*(d[2]-a[2]),i=y*w+x;
+      if(z>=depth[i]){depth[i]=z;rgba[i]=col}
+    }
+  }
+  for(const p of boxes){
+    if(p.y+p.h/2<0.76)continue;
+    const verts=CORNERS.map(([dx,dy,dz])=>{
+      let x=dx*p.w/2,y=dy*p.h/2,z=dz*p.d/2;
+      if(p.rx||p.ry||p.rz)[x,y,z]=rotPoint(x,y,z,p.rx||0,p.ry||0,p.rz||0);
+      x+=p.x;y+=p.y-cy;z+=p.z;
+      const vx=x*c-z*s,vz=x*s+z*c;
+      return [w/2+vx*scale,h/2-(y*cp-vz*sp)*scale,y*sp+vz*cp];
     });
-  }
-  let geometry;
-  function paint(){renderCharacter(canvas,geometry,angle)}
-  function update(){
-    geometry=Object.values(avatarParts(state)).flat();paint();
-    for(const input of fields.querySelectorAll('select'))input.value=state.details[input.dataset.characterPart]??'';
-    for(const b of container.querySelectorAll('[data-gender]'))b.setAttribute('aria-pressed',String(b.dataset.gender===state.gender));
-    grid.innerHTML='';
-    for(let j=0;j<8;j++){
-      const look=page*8+j,b=document.createElement('button');b.type='button';b.dataset.look=look;
-      b.setAttribute('aria-pressed',String(look===state.look));b.title=b.ariaLabel=clothNames[page]+' · '+styleNames[j];
-      b.innerHTML=avatar({look,gender:state.gender,color:look===state.look?state.color:appearanceColors[j]});grid.append(b);
+    const base=parseInt(p.color.slice(1),16);
+    for(const f of FACES){
+      const ch=n=>Math.min(255,Math.round(n*f.light));
+      const col=(255<<24)|(ch(base&255)<<16)|(ch((base>>>8)&255)<<8)|ch(base>>>16);
+      const [a,b,d,e]=f.idx.map(k=>verts[k]);
+      tri(a,b,d,col);tri(a,d,e,col);
     }
-    container.querySelector('.appearance-pages span').textContent=clothNames[page]+' · '+(page+1)+' / 8';
-    swatches.innerHTML='';
-    appearanceColors.forEach((color,i)=>{const b=document.createElement('button');b.type='button';b.title=b.ariaLabel=styleNames[i]+' kıyafet';b.setAttribute('aria-pressed',String(color===state.color));b.dataset.color=color;b.style.setProperty('--swatch',color);swatches.append(b)});
   }
-  container.addEventListener('click',e=>{
-    const btn=e.target.closest('button');if(!btn||!container.contains(btn))return;
-    if(btn.dataset.orbit){angle+=Number(btn.dataset.orbit)*Math.PI/6;paint();return}
-    if(btn.dataset.gender)state.gender=btn.dataset.gender;
-    if(btn.dataset.look!==undefined){state.look=Number(btn.dataset.look);state.color=appearanceColors[state.look%8];state.details={}}
-    if(btn.dataset.appearancePage)page=(page+Number(btn.dataset.appearancePage)+8)%8;
-    if(btn.dataset.color)state.color=btn.dataset.color;
-    if(btn.hasAttribute('data-random')){
-      const n=crypto.getRandomValues(new Uint32Array(1))[0];state.look=(state.look+1+(n%63))%64;
-      state.gender=(n>>>8)%2?'male':'female';state.color=appearanceColors[(n>>>9)%appearanceColors.length];page=Math.floor(state.look/8);
-      state.details=Object.fromEntries(Object.entries(appearanceOptions).map(([key,entry])=>[key,crypto.getRandomValues(new Uint32Array(1))[0]%entry.names.length]));
+  ctx.putImageData(frame,0,0);
+  return canvas.toDataURL();
+}
+
+const livingPortraits=new Map();
+// Canlı sohbet avatarı: 'work' (bilgisayar başında kod yazma + göz kırpma), 'wave' (raporda göz kırpma + periyodik el sallama).
+export function livingAvatar(agent={},mode='wave'){
+  if(typeof document==='undefined')return '<span class="living-avatar is-'+mode+'" aria-hidden="true"></span>';
+  const data=appearanceOf(agent),key=mode+':'+JSON.stringify(data);
+  if(!livingPortraits.has(key)){
+    let frames;
+    if(mode==='work'){
+      frames=[
+        renderPortraitFrame(buildPosedPortraitBoxes(data,{headRx:0.12,headRy:-0.05,armLRx:-1.08,armLRz:0.12,armRRx:-0.82,armRRz:-0.12,laptop:true,codeFrame:0}),0.24,1.52,1.38),
+        renderPortraitFrame(buildPosedPortraitBoxes(data,{headRx:0.14,headRy:0.05,armLRx:-0.82,armLRz:0.12,armRRx:-1.08,armRRz:-0.12,laptop:true,codeFrame:1}),0.24,1.52,1.38),
+        renderPortraitFrame(buildPosedPortraitBoxes(data,{headRx:0.13,armLRx:-0.96,armLRz:0.12,armRRx:-0.96,armRRz:-0.12,blink:true,laptop:true,codeFrame:0}),0.24,1.52,1.38)
+      ];
+    }else{
+      frames=[
+        renderPortraitFrame(buildPosedPortraitBoxes(data,{headRz:0.02,armLRz:0.08,armRRz:-0.08}),0.22,1.46,1.46),
+        renderPortraitFrame(buildPosedPortraitBoxes(data,{headRz:0.02,armLRz:0.08,armRRz:-0.08,blink:true}),0.22,1.46,1.46),
+        renderPortraitFrame(buildPosedPortraitBoxes(data,{headRz:-0.07,armLRz:0.12,armRRx:-0.35,armRRz:2.42}),0.16,1.52,1.48),
+        renderPortraitFrame(buildPosedPortraitBoxes(data,{headRz:-0.11,armLRz:0.12,armRRx:-0.35,armRRz:2.82}),0.16,1.52,1.48)
+      ];
     }
-    update();
-  });
-  let drag;
-  canvas.addEventListener('pointerdown',e=>{if(e.button!==0)return;drag={x:e.clientX,angle};canvas.setPointerCapture(e.pointerId)});
-  canvas.addEventListener('pointermove',e=>{if(drag){angle=drag.angle+(e.clientX-drag.x)*.025;paint()}});
-  canvas.addEventListener('pointerup',()=>{drag=null});canvas.addEventListener('pointercancel',()=>{drag=null});
-  update();return ()=>({...state,details:{...state.details}});
+    if(livingPortraits.size>=240)livingPortraits.delete(livingPortraits.keys().next().value);
+    livingPortraits.set(key,frames);
+  }
+  const f=livingPortraits.get(key);
+  if(mode==='work'){
+    return `<span class="avatar living-avatar is-work" aria-hidden="true"><img class="la-f la-w1" src="${f[0]}" alt=""><img class="la-f la-w2" src="${f[1]}" alt=""><img class="la-f la-wb" src="${f[2]}" alt=""></span>`;
+  }
+  return `<span class="avatar living-avatar is-wave" aria-hidden="true"><img class="la-f la-i" src="${f[0]}" alt=""><img class="la-f la-b" src="${f[1]}" alt=""><img class="la-f la-v1" src="${f[2]}" alt=""><img class="la-f la-v2" src="${f[3]}" alt=""></span>`;
+}
+
+// ============================================================================
+// GERÇEK THREE.JS WEBGL CANLI STÜDYO ÖNİZLEME (DONANIM Z-BUFFER, SIFIR GÖZ KAYBI)
+// ============================================================================
+export function createLivePreview(canvas,getConfig){
+  let targetAngle=-0.34,curAngle=-0.34,dragging=false,lastX=0,raf=0,disposed=false;
+  let cachedSig='',previewMode='preview',forceGesture='',gestureUntil=0;
+  const startMs=performance.now();
+
+  let renderer=null,scene=null,camera=null,rig=null,ringMesh=null,shadowMesh=null,mat=null;
+  try{
+    renderer=new THREE.WebGLRenderer({canvas,alpha:true,antialias:true,powerPreference:'low-power'});
+    renderer.setClearColor(0x000000,0);
+    renderer.outputColorSpace=THREE.SRGBColorSpace;
+    renderer.toneMapping=THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure=1.08;
+
+    scene=new THREE.Scene();
+    camera=new THREE.PerspectiveCamera(28,1,0.1,30);
+    camera.position.set(0,1.45,5.35);
+    camera.lookAt(0,1.02,0);
+
+    const hemi=new THREE.HemisphereLight('#fff5e6','#8ca393',2.15);
+    const key=new THREE.DirectionalLight('#fff2db',2.35);key.position.set(3.2,5.5,4.2);
+    const rim=new THREE.DirectionalLight('#b5e2d8',0.85);rim.position.set(-3.5,3.0,-3.5);
+    scene.add(hemi,key,rim);
+
+    mat=new THREE.MeshStandardMaterial({roughness:0.86,metalness:0.04});
+
+    // Zemin gölgesi ve holografik halka
+    const shGeo=new THREE.CircleGeometry(0.72,32);
+    const shMat=new THREE.MeshBasicMaterial({color:0x000000,transparent:true,opacity:0.38,depthWrite:false});
+    shadowMesh=new THREE.Mesh(shGeo,shMat);shadowMesh.rotation.x=-Math.PI/2;shadowMesh.position.y=0.005;
+    const ringGeo=new THREE.RingGeometry(0.64,0.68,48);
+    const ringMat=new THREE.MeshBasicMaterial({color:0xd2f87c,transparent:true,opacity:0.35,side:THREE.DoubleSide,depthWrite:false});
+    ringMesh=new THREE.Mesh(ringGeo,ringMat);ringMesh.rotation.x=-Math.PI/2;ringMesh.position.y=0.01;
+    scene.add(shadowMesh,ringMesh);
+  }catch{
+    renderer=null;
+  }
+
+  function resize(){
+    const rect=canvas.parentElement?.getBoundingClientRect();
+    const w=Math.max(220,Math.floor(rect?.width||270));
+    const h=Math.max(245,Math.floor(rect?.height||275));
+    if(renderer){
+      const dpr=Math.min(window.devicePixelRatio||1,2);
+      renderer.setPixelRatio(dpr);
+      renderer.setSize(w,h,false);
+      canvas.style.width=w+'px';canvas.style.height=h+'px';
+      camera.aspect=w/h;camera.updateProjectionMatrix();
+    }else if(canvas.width!==w||canvas.height!==h){
+      canvas.width=w;canvas.height=h;
+    }
+  }
+
+  function rebuildRig(state){
+    if(rig){
+      scene.remove(rig.group);
+      rig.group.traverse(o=>{if(o.isInstancedMesh)o.dispose()});
+    }
+    rig=buildCharacterRig(state,mat);
+    scene.add(rig.group);
+  }
+
+  function frame(now){
+    if(disposed)return;
+    resize();
+    const cfg=getConfig();
+    const sig=JSON.stringify(cfg.state);
+    curAngle+=(targetAngle-curAngle)*0.14;
+    const tSec=(now-startMs)/1000;
+    const gest=forceGesture&&now<gestureUntil?forceGesture:'';
+    if(forceGesture&&now>=gestureUntil)forceGesture='';
+
+    const seatedModes=new Set(['seated','typing','mouse','drinkCoffee','drinkWater','phone','stretch','thinkChin']);
+    const isSeated=seatedModes.has(previewMode);
+    const poseMode=previewMode==='walking'?'walking':isSeated?'seated':'preview';
+    const deskAct=isSeated&&previewMode!=='seated'?previewMode:'';
+    const pose=characterPose(tSec,{seed:cfg.state.look||0,mode:poseMode,deskAction:deskAct,forceGesture:gest});
+
+    if(renderer){
+      if(sig!==cachedSig){cachedSig=sig;rebuildRig(cfg.state)}
+      if(rig){
+        rig.group.rotation.y=curAngle;
+        rig.group.position.y=(isSeated?0.05:0)+(previewMode==='walking'?pose.rootY:0);
+        applyRigPose(rig,pose,isSeated);
+      }
+      if(ringMesh){
+        ringMesh.material.color.set(cfg.accent||'#d2f87c');
+        ringMesh.material.opacity=0.28+Math.sin(tSec*2.4)*0.09;
+      }
+      renderer.render(scene,camera);
+    }else{
+      renderCharacterCanvas(canvas,avatarParts(cfg.state,isSeated),curAngle);
+    }
+    raf=requestAnimationFrame(frame);
+  }
+
+  const onDown=e=>{if(e.button!==0)return;dragging=true;lastX=e.clientX;canvas.setPointerCapture(e.pointerId)};
+  const onMove=e=>{if(!dragging)return;const dx=e.clientX-lastX;lastX=e.clientX;targetAngle+=dx*0.015};
+  const onUp=()=>{dragging=false};
+  canvas.addEventListener('pointerdown',onDown);
+  canvas.addEventListener('pointermove',onMove);
+  canvas.addEventListener('pointerup',onUp);
+  canvas.addEventListener('pointercancel',onUp);
+  resize();
+  raf=requestAnimationFrame(frame);
+
+  return {
+    rotateBy(delta){targetAngle+=delta},
+    resetAngle(){targetAngle=-0.34},
+    setMode(m){
+      if(m==='hair'){previewMode='preview';forceGesture='hair';gestureUntil=performance.now()+3400;return}
+      forceGesture='';previewMode=m||'preview';
+    },
+    dispose(){
+      disposed=true;cancelAnimationFrame(raf);
+      canvas.removeEventListener('pointerdown',onDown);
+      canvas.removeEventListener('pointermove',onMove);
+      canvas.removeEventListener('pointerup',onUp);
+      canvas.removeEventListener('pointercancel',onUp);
+      if(rig){rig.group.traverse(o=>{if(o.isInstancedMesh)o.dispose()})}
+      shadowMesh?.geometry.dispose();shadowMesh?.material.dispose();
+      ringMesh?.geometry.dispose();ringMesh?.material.dispose();
+      mat?.dispose();renderer?.dispose();
+    }
+  };
+}
+
+export function appearanceEditor(container,agent={}){
+  const state=appearanceOf(agent);
+  const canvas=document.createElement('canvas');
+  container.innerHTML='';container.append(canvas);
+  const preview=createLivePreview(canvas,()=>({state,accent:'#d2f87c'}));
+  return ()=>{preview.dispose();return {...state,details:{...state.details}}};
 }
