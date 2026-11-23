@@ -1175,6 +1175,7 @@ export function renderCharacterCanvas(canvas,partsObj,angle,{headOnly=false}={})
 
 const portraits=new Map();
 export function avatar(agent={}){
+  if(typeof document==='undefined'||typeof document.createElement!=='function')return '<span class="avatar voxel-portrait"></span>';
   const data=appearanceOf(agent),key=JSON.stringify(data);
   if(!portraits.has(key)){
     const canvas=document.createElement('canvas');

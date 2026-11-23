@@ -27,11 +27,15 @@ import { reportFiles, findRepoFile } from './file-link.js';
 import { todoPanel, todoProgress } from './todos.js';
 import { busyRun, queueList, sendButton } from './queue.js';
 import { tickQuota } from './resume.js';
+import { contextInspectorHtml, computeContextSnapshot } from './context-inspector.js';
+import { bindTurnRail } from './turn-rail.js';
+import { quotaDockHtml, quotaDockEngines, toggleQuotaDockEngine, toggleQuotaDockCollapsed } from './quota-dock.js';
 // Adım kartlarının ve mesaj rapor/iz akordiyonlarının açık/kapalı durumunu yeniden çizimde korur.
 const stepsOpen = () => ({
   older: $('#chatSteps .step-older, #normalSteps .step-older')?.open,
   done: $('#chatSteps details.step-cards, #normalSteps details.step-cards')?.open,
   todo: $('#chatSteps details.todo-panel, #normalSteps details.todo-panel')?.open,
+  taskSteps: [...document.querySelectorAll('#chatLog .task-steps-pill[data-task-steps]')].map(el => [el.dataset.taskSteps, el.open]),
   traces: [...document.querySelectorAll('#chatLog .msg-trace-card[data-trace-id]')].map(el => [el.dataset.traceId, el.open]),
   reports: [...document.querySelectorAll('#chatLog .report-accordion[data-report-id]')].map(el => [el.dataset.reportId, el.open])
 });
@@ -41,6 +45,7 @@ const restoreSteps = o => {
   if (b && o.done) b.open = true;
   const t = $('#chatSteps details.todo-panel, #normalSteps details.todo-panel');
   if (t && o.todo) t.open = true;
+  for (const [id, isOpen] of o.taskSteps || []) { const el = document.querySelector(`#chatLog .task-steps-pill[data-task-steps="${id}"]`); if (el) el.open = isOpen }
   for (const [id, isOpen] of o.traces || []) { const el = document.querySelector(`#chatLog .msg-trace-card[data-trace-id="${id}"]`); if (el) el.open = isOpen }
   for (const [id, isOpen] of o.reports || []) { const el = document.querySelector(`#chatLog .report-accordion[data-report-id="${id}"]`); if (el) el.open = isOpen }
 };
@@ -99,6 +104,7 @@ function apply(state) {
 function nav() {
   $('#navigation').innerHTML = menus.map(([group, items]) => `<div class="navgroup">${group}</div>${items.map(([k, n, i]) => `<button data-page="${k}" class="${k === page ? 'active' : ''}">${icon(i)}${n}</button>`).join('')}`).join('');
   $('.nav-bottom [data-page]').classList.toggle('active', page === 'motors'); $('#workspaceName').textContent = s.projects?.find(p => p.folder === s.project)?.name || s.project.split(/[\\/]/).pop(); $('#crumb').textContent = names[page];
+  if (s.appVersion) { const vb = $('#appVersionBadge'); if (vb) vb.textContent = 'v' + s.appVersion; document.title = 'Katman v' + s.appVersion + ' · Ajan Ofisi'; }
   $('#bellCount').classList.toggle('on', s.feed.some(f => f.time > Number(localStorage.getItem('notices:' + s.project) || 0) && ['done', 'question', 'error'].includes(f.type)) || engineUpdates().some(([k, e]) => localStorage.getItem('update:' + k) !== e.availableUpdate)); $('#motorDot').className = 'dot ' + (Object.values(s.engines).some(e => e.installed) ? '' : 'off');
 }
 function render(force) {
@@ -333,16 +339,35 @@ function agents() {
 }
 function command(k, kind, title, cls = 'mini') { return btn('engineCmd', title, kind === 'login' ? 'key-round' : 'download', cls, `data-engine="${k}" data-kind="${kind}"`) }
 let lastQuotaRefresh = 0;
+function updateQuotaDockInPlace() {
+  const host = $('#dirQuotaDock');
+  if (host && s) host.innerHTML = quotaDockHtml(s, { settingsOpen: !!sessionUi.quotaSettingsOpen, refreshing: !!sessionUi.quotaRefreshing });
+}
+function pollLiveQuotas(force = false) {
+  if (!s) return;
+  if (!force && Date.now() - lastQuotaRefresh < 45000) return;
+  lastQuotaRefresh = Date.now();
+  if (force) { sessionUi.quotaRefreshing = true; updateQuotaDockInPlace() }
+  api('refreshQuotas', { force }).then(next => {
+    sessionUi.quotaRefreshing = false;
+    if (next) {
+      s = next;
+      if (page === 'motors' && toolsTab() === 'engines') motors();
+      else if (page === 'chat') updateQuotaDockInPlace();
+    } else updateQuotaDockInPlace();
+  }).catch(() => { sessionUi.quotaRefreshing = false; updateQuotaDockInPlace() });
+}
+setInterval(() => {
+  if (page === 'chat' || (page === 'motors' && toolsTab() === 'engines')) pollLiveQuotas(false);
+}, 60000);
 function motors() {
   const tokens = {};
   if (toolsTab() !== 'engines') { $('#main').innerHTML = `<div class="page-bar"><div class="page-bar-left">${toolTabs()}</div><div class="page-bar-right">${toolsHeadButton()}</div></div>` + toolsBody(s); return }
-  if (Date.now() - lastQuotaRefresh > 20000) {
-    lastQuotaRefresh = Date.now();
-    api('refreshQuotas', { force: false }).then(next => { if (next) { s = next; if (page === 'motors' && toolsTab() === 'engines') motors() } }).catch(() => { });
-  }
+  pollLiveQuotas(false);
+  const pinnedDock = new Set(quotaDockEngines());
   for (const task of s.tasks) for (const metric of task.metrics || []) if (metric.engine && metric.known) tokens[metric.engine] = (tokens[metric.engine] || 0) + metric.tokens;
   const installedCount = Object.values(s.engines).filter(e => e?.installed).length;
-  $('#main').innerHTML = `<div class="page-bar"><div class="page-bar-left">${toolTabs()}<span class="page-pill">${installedCount} / ${Object.keys(registry).length} motor kurulu</span></div><div class="page-bar-right">${btn('scan', s.scanning ? 'Taranıyor…' : 'Yeniden tara', 'refresh-cw', '', s.scanning ? 'disabled' : '')}</div></div><div class="grid-cards">${Object.entries(registry).map(([k, r]) => { const e = s.engines[k], q = e?.quota || {}; const windows = k === 'claude' || k === 'codex' ? [q.primary || { windowDurationMins: 300 }, q.secondary || { windowDurationMins: 10080 }] : [q.primary, q.secondary].filter(Boolean); const quotaHtml = windows.length ? windows.map(v => `<small>${v.windowDurationMins === 10080 ? 'Haftalık' : v.windowDurationMins ? Math.round(v.windowDurationMins / 60) + ' saat' : 'Dönem'} · ${Number.isFinite(v.usedPercent) ? '%' + Math.round(v.usedPercent) + ' kullanıldı' : 'Veri bekleniyor'}</small>${Number.isFinite(v.usedPercent) ? '<div class="progress"><i style="width:' + Math.min(100, Math.max(0, v.usedPercent)) + '%"></i></div>' : ''}${v.resetsAt ? '<small>Sıfırlama ' + stamp(v.resetsAt * 1000) + '</small>' : ''}`).join('') : (e?.installed && e?.auth === 'Bağlı' ? (k === 'gemini' ? '<small>Antigravity CLI kota yüzdesi yayınlamıyor · Oturum aktif</small>' : '<small>Sağlayıcı aktif · Kota penceresi bildirilmiyor</small>') : '<small>Bu motor için sağlayıcı kota yüzdesi gelmedi.</small>'); return `<article class="panel card engine-card"><div class="engineHeader">${mark(k)}<div><h2>${r.name}</h2><small>${r.vendor}</small></div></div><div class="row"><span class="badge ${e?.installed ? 'tint' : ''}">${e?.installed ? 'Kurulu' : e ? 'Kurulu değil' : 'Taranıyor'}</span>${e?.auth ? '<span class="badge">' + esc(e.auth) + (e.accountKind ? ' · ' + esc(e.accountKind) : '') + '</span>' : ''}</div>${e?.notice ? '<small class="engine-notice" style="color:#f0a197">' + esc(e.notice) + '</small>' : ''}<div class="tagline">SÜRÜM</div><small class="mono">${esc(e?.version || '—')}</small><div class="tagline">MODELLER VE YETENEKLER</div><small>${e?.models?.length || 0} model · ${e?.skills?.length || 0} yetenek · ${e?.mcp?.length || 0} MCP</small><div class="tagline">KULLANIM LİMİTİ</div>${quotaHtml}<small>Bu projede kaydedilen kullanım · ${tokens[k] === undefined ? '—' : tokens[k].toLocaleString('tr-TR') + ' token'}</small><div class="cardfoot"><div class="row">${e?.installed ? command(k, 'login', e.auth === 'Bağlı' ? 'Hesap değiştir' : 'Bağlan') + command(k, 'update', 'Güncelle') : command(k, 'install', 'Kur', 'primary mini')}</div>${btn('docs', '', 'book-open', 'icon-btn', idAttr(k) + ' aria-label="Resmî belgeler"')}</div></article>` }).join('')}</div>`;
+  $('#main').innerHTML = `<div class="page-bar"><div class="page-bar-left">${toolTabs()}<span class="page-pill">${installedCount} / ${Object.keys(registry).length} motor kurulu</span></div><div class="page-bar-right">${btn('scan', s.scanning ? 'Taranıyor…' : 'Yeniden tara', 'refresh-cw', '', s.scanning ? 'disabled' : '')}</div></div><div class="grid-cards">${Object.entries(registry).map(([k, r]) => { const e = s.engines[k], q = e?.quota || {}; const shownInChat = pinnedDock.has(k); const windows = k === 'claude' || k === 'codex' ? [q.primary || { windowDurationMins: 300 }, q.secondary || { windowDurationMins: 10080 }] : [q.primary, q.secondary].filter(Boolean); const quotaHtml = windows.length ? windows.map(v => `<small>${v.windowDurationMins === 10080 ? 'Haftalık' : v.windowDurationMins ? Math.round(v.windowDurationMins / 60) + ' saat' : 'Dönem'} · ${Number.isFinite(v.usedPercent) ? '%' + Math.round(v.usedPercent) + ' kullanıldı' : 'Veri bekleniyor'}</small>${Number.isFinite(v.usedPercent) ? '<div class="progress"><i style="width:' + Math.min(100, Math.max(0, v.usedPercent)) + '%"></i></div>' : ''}${v.resetsAt ? '<small>Sıfırlama ' + stamp(v.resetsAt * 1000) + '</small>' : ''}`).join('') : (e?.installed && e?.auth === 'Bağlı' ? (k === 'gemini' ? '<small>Antigravity CLI kota yüzdesi yayınlamıyor · Oturum aktif</small>' : '<small>Sağlayıcı aktif · Kota penceresi bildirilmiyor</small>') : '<small>Bu motor için sağlayıcı kota yüzdesi gelmedi.</small>'); return `<article class="panel card engine-card"><div class="engineHeader">${mark(k)}<div><h2>${r.name}</h2><small>${r.vendor}</small></div><button type="button" class="mini engine-dock-toggle${shownInChat ? ' is-on' : ''}" data-action="quotaDockPick" data-engine="${esc(k)}" title="Sohbet sol alt limit panelinde göster/gizle" aria-pressed="${shownInChat}">${icon(shownInChat ? 'eye' : 'eye-off')}<span>${shownInChat ? 'Sohbette' : 'Gizli'}</span></button></div><div class="row"><span class="badge ${e?.installed ? 'tint' : ''}">${e?.installed ? 'Kurulu' : e ? 'Kurulu değil' : 'Taranıyor'}</span>${e?.auth ? '<span class="badge">' + esc(e.auth) + (e.accountKind ? ' · ' + esc(e.accountKind) : '') + '</span>' : ''}</div>${e?.notice ? '<small class="engine-notice" style="color:#f0a197">' + esc(e.notice) + '</small>' : ''}<div class="tagline">SÜRÜM</div><small class="mono">${esc(e?.version || '—')}</small><div class="tagline">MODELLER VE YETENEKLER</div><small>${e?.models?.length || 0} model · ${e?.skills?.length || 0} yetenek · ${e?.mcp?.length || 0} MCP</small><div class="tagline">KULLANIM LİMİTİ</div>${quotaHtml}<small>Bu projede kaydedilen kullanım · ${tokens[k] === undefined ? '—' : tokens[k].toLocaleString('tr-TR') + ' token'}</small><div class="cardfoot"><div class="row">${e?.installed ? command(k, 'login', e.auth === 'Bağlı' ? 'Hesap değiştir' : 'Bağlan') + command(k, 'update', 'Güncelle') : command(k, 'install', 'Kur', 'primary mini')}</div>${btn('docs', '', 'book-open', 'icon-btn', idAttr(k) + ' aria-label="Resmî belgeler"')}</div></article>` }).join('')}</div>`;
 }
 const LANE_META = {
   'Yapılacak': { ico: 'circle-dashed', empty: 'Henüz görev yok', hint: 'Yeni kart ekle veya buraya sürükle' },
@@ -490,6 +515,7 @@ function records() {
   }
 }
 let stopImageObserver;
+let stopTurnRail;
 const selectedSessions = new Map();
 const RESPONDER_KEY = 'katman-responders';
 const responders = (() => { try { return new Map(JSON.parse(localStorage.getItem(RESPONDER_KEY) || '[]')) } catch { return new Map() } })();
@@ -651,6 +677,10 @@ function recordsModal(view, decisions, reports, tab) {
   bindRecordTabs($('#modalBody'), key => { recordsTab = key });
 }
 let changesDockOpen = true;
+const openChangeDocks = new Set();
+let queueDockOpen = true;
+let inspectorTab = 'status';
+const inspectorMembers = new Map();
 function openFileDiffPreviewModal(rel) {
   api('chatChangesReview', { file: rel }).then(res => {
     const linesHtml = String(res?.diffText || '').split('\n').map(line => {
@@ -677,15 +707,22 @@ function bindCommonChatSpace(onViewChange) {
     }
     const cdToggle = e.target.closest('[data-cd-toggle]');
     if (cdToggle) {
-      changesDockOpen = !changesDockOpen;
       const dock = cdToggle.closest('.changes-dock');
       const listEl = dock?.querySelector('.changes-dock-list');
       if (dock && listEl) {
-        dock.classList.toggle('is-open', changesDockOpen);
-        listEl.hidden = !changesDockOpen;
-        cdToggle.setAttribute('aria-expanded', String(changesDockOpen));
-        const ch = cdToggle.querySelector('.cd-chev');
-        if (ch) ch.innerHTML = icon(changesDockOpen ? 'chevron-down' : 'chevron-up');
+        const dockId = dock.dataset.cdId || 'live';
+        const nextOpen = !dock.classList.contains('is-open');
+        if (dockId === 'live') changesDockOpen = nextOpen;
+        else if (nextOpen) openChangeDocks.add(dockId);
+        else openChangeDocks.delete(dockId);
+        dock.classList.toggle('is-open', nextOpen);
+        listEl.hidden = !nextOpen;
+        const barToggle = dock.querySelector('.cd-bar-toggle');
+        if (barToggle) {
+          barToggle.setAttribute('aria-expanded', String(nextOpen));
+          const ch = barToggle.querySelector('.cd-chev');
+          if (ch) ch.innerHTML = icon(nextOpen ? 'chevron-down' : 'chevron-right');
+        }
       }
       return;
     }
@@ -712,7 +749,7 @@ function renderNormalChat(force) {
   const running = !!nc && (s.normalChatRunning || []).includes(nc.id);
   const doneMsgs = nc ? (nc.messages || []).filter(m => !m.running) : [];
   const liveMsg = nc ? (nc.messages || []).findLast(m => m.role === 'assistant' && m.running) : null;
-  const structKey = JSON.stringify([nc?.id || '', nc?.title, nc?.engine, nc?.model, nc?.effort, nc?.fast, nc?.webMode, nc?.cliMode, nc?.instruction, nc?.worktree, running, doneMsgs.length, doneMsgs.at(-1)?.id, doneMsgs.at(-1)?.text?.length, doneMsgs.at(-1)?.error, (nc?.queue || []).map(q => q.id), list.length, Object.entries(s.engines || {}).map(([k, v]) => [k, v?.installed, v?.models?.length])]);
+  const structKey = JSON.stringify([nc?.id || '', nc?.title, nc?.engine, nc?.model, nc?.effort, nc?.fast, nc?.webMode, nc?.cliMode, nc?.instruction, nc?.worktree, running, nc?.quotaWait?.until || 0, !!nc?.quotaWait?.checking, nc?.quotaWait?.tries || 0, doneMsgs.length, doneMsgs.at(-1)?.id, doneMsgs.at(-1)?.text?.length, doneMsgs.at(-1)?.error, (nc?.queue || []).map(q => q.id), list.length, Object.entries(s.engines || {}).map(([k, v]) => [k, v?.installed, v?.models?.length])]);
   const liveKey = JSON.stringify([structKey, liveMsg?.steps?.length, liveMsg?.liveStatus?.text, liveMsg?.liveFocus?.text, (liveMsg?.todos?.items || []).map(t => [t.text, t.status]), (nc?.messages || []).map(m => [m.edited?.length, m.sessionChanges]), s.liveDiff?.time]);
   if (!force && lastNormalStruct === structKey && $('#normalComposer') && $('#normalComposer').dataset.normalId === (nc?.id || '')) {
     if (lastChat !== liveKey) {
@@ -722,7 +759,10 @@ function renderNormalChat(force) {
       if ($('#normalSummaryLive')) $('#normalSummaryLive').innerHTML = normalSummaryLiveHtml(s, nc);
       restoreSteps(so);
       if ($('#normalInspector')) $('#normalInspector').innerHTML = normalInspectorHtml(s, nc);
-      if ($('#chatChangesDock')) $('#chatChangesDock').innerHTML = changesDockHtml(s, { running, items: collectSessionChanges(nc?.messages || [], s.project), open: changesDockOpen });
+      if (inspectorTab === 'context' && $('#ctxContextPanel')) $('#ctxContextPanel').innerHTML = contextInspectorHtml(s, { mode: 'normal', chat: nc });
+      const pctEl = $('#chatInspector .insp-tab-pct');
+      if (pctEl && nc) pctEl.textContent = computeContextSnapshot(s, { mode: 'normal', chat: nc }).usedPct + '%';
+      if ($('#chatChangesDock')) $('#chatChangesDock').innerHTML = changesDockHtml(s, { running, items: liveMsg ? collectSessionChanges([liveMsg], s.project) : [], open: changesDockOpen, scopeLabel: 'Aktif görev', id: 'live', compact: true });
       const logEl = $('#chatLog');
       if (logEl && logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 120) logEl.scrollTop = logEl.scrollHeight;
     }
@@ -733,11 +773,13 @@ function renderNormalChat(force) {
   const oldLog = $('#chatLog'), wasBottom = !oldLog || oldLog.scrollHeight - oldLog.scrollTop - oldLog.clientHeight < 45, oldY = oldLog?.scrollTop || 0, focused = old && document.activeElement === old;
   lastNormalStruct = structKey; lastChat = liveKey;
   const so = stepsOpen();
-  $('#main').innerHTML = normalChatView(s, nc, draft.get(key), { ...ctx, changesOpen: changesDockOpen }, directoryHtml());
+  $('#main').innerHTML = normalChatView(s, nc, draft.get(key), { ...ctx, changesOpen: changesDockOpen, openChangeDocks, queueOpen: queueDockOpen, inspectorTab }, directoryHtml());
   if ($('#chatInput')) $('#chatInput').dataset.key = key;
   restoreSteps(so);
   bindDirectory();
   applyPanels();
+  document.body.classList.remove('dir-closed');
+  document.body.classList.remove('dir-closed');
   if (($('.conversation-space')?.clientWidth || 0) > NARROW_CHAT) $('[data-action="chatPanel"]')?.setAttribute('aria-expanded', String(panelOpen('insp')));
   bindCommonChatSpace(() => chat(true));
   if (nc) {
@@ -745,6 +787,9 @@ function renderNormalChat(force) {
     const chatLogEl = $('#chatLog'), scrollBtn = $('#btnScrollBottom');
     if (chatLogEl) {
       chatLogEl.scrollTop = !(nc.messages || []).length ? 0 : wasBottom ? chatLogEl.scrollHeight : oldY;
+      stopImageObserver?.(); stopImageObserver = hydrateMessageImages($('#main'));
+      stopTurnRail?.(); stopTurnRail = bindTurnRail(chatLogEl, $('#turnRail'));
+      tickQuota($('#main'));
       if (scrollBtn) {
         const syncScrollBtn = () => { scrollBtn.hidden = chatLogEl.scrollHeight - chatLogEl.scrollTop - chatLogEl.clientHeight < 120 };
         chatLogEl.addEventListener('scroll', syncScrollBtn, { passive: true });
@@ -784,9 +829,9 @@ function renderNormalChat(force) {
     }
     form.onsubmit = async e => {
       e.preventDefault();
-      const text = $('#chatInput').value.trim(); if (!text) return;
+      const text = $('#chatInput').value.trim(); if (!text && !ctx.files.length) return;
       try {
-        await api('normalChatSend', { id: nc.id, text, files: ctx.files, folders: ctx.folders });
+        await api('normalChatSend', { id: nc.id, text, files: ctx.files, folders: ctx.folders, plan: !!ctx.plan });
         Object.assign(ctx, contextFor()); draft.delete(key);
         if ($('#chatInput')) $('#chatInput').value = '';
         s = await api('state'); chat(true);
@@ -796,6 +841,7 @@ function renderNormalChat(force) {
   }
 }
 function chat(force) {
+  pollLiveQuotas(false);
   if (chatId === NORMAL_TARGET) return renderNormalChat(force);
   const session = sessionId(), key = chatKey(), view = scope(s, chatId, session), ctx = chatContext(s.project, key);
   const expanded = new Set([...document.querySelectorAll('#ctxRoster [data-activity][open]')].map(el => el.dataset.activity));
@@ -803,23 +849,27 @@ function chat(force) {
   const team = s.teams.find(t => t.id === chatId), individual = getAgent(chatId);
   const lockedSolo = team ? soloMembers.get(key) || '' : '';
   const consultOn = team ? Boolean(soloConsultMap.get(key)) : false;
-  const k = JSON.stringify([chatId, session, lockedSolo, consultOn, s.sessions, view.feed.at(-1)?.id, view.reports.some(r => r.memoryPending), msgs.length, s.running, s.busy, s.decisions.map(d => d.status), s.reports.length, s.tasks.filter(t => t.quotaWait || t.queued).map(t => [t.id, t.quotaWait?.until, t.queued, t.status]), s.agents.map(a => [a.name, a.model, a.engine, a.effort, a.enabled, a.look, a.color, a.gender, a.details]), s.teams]);
-  const sessionTasks = view.tasks.filter(t => t.target === chatId && (t.session || '') === (session || ''));
-  const sessionItems = collectSessionChanges(sessionTasks, view.project);
+  const k = JSON.stringify([chatId, session, lockedSolo, consultOn, s.sessions, view.feed.at(-1)?.id, view.reports.some(r => r.memoryPending), msgs.length, s.running, s.busy, s.decisions.map(d => d.status), s.reports.length, s.tasks.filter(t => t.quotaWait || t.queued).map(t => [t.id, t.quotaWait?.until, !!t.quotaWait?.checking, t.quotaWait?.tries, t.queued, t.status]), s.agents.map(a => [a.name, a.model, a.engine, a.effort, a.enabled, a.look, a.color, a.gender, a.details]), s.teams]);
+  const activeTask = view.tasks.find(t => (view.running || []).includes(t.id) && t.target === chatId && (t.session || '') === (session || '')) || null;
+  const activeTaskItems = activeTask ? collectSessionChanges([activeTask], view.project) : [];
   const isChatRunning = Boolean(busyRun(view, chatId) || Object.keys(view.busy || {}).length);
-  if (!force && lastChat === k && $('#chatInput')) { const opened = $('#ctxTrace details')?.open; $('#ctxTrace').innerHTML = trace(view, chatId); if (opened === false && $('#ctxTrace details')) $('#ctxTrace details').open = false; $('#ctxRoster').innerHTML = roster(view, chatId, expanded); if ($('#ctxDiff')) $('#ctxDiff').innerHTML = liveDiff(view, Object.keys(view.busy || {}).length); if ($('#chatChangesDock')) $('#chatChangesDock').innerHTML = changesDockHtml(view, { running: isChatRunning, items: sessionItems, open: changesDockOpen }); if ($('#chatSummaryLive')) $('#chatSummaryLive').innerHTML = summaryLiveHtml(view, chatId, session); if ($('#chatSteps')) { const so = stepsOpen(); $('#chatSteps').innerHTML = stepCards(view, chatId, session) + todoPanel(view, chatId, session); restoreSteps(so) } if ($('#chatQueue')) $('#chatQueue').innerHTML = queueList(view, chatId, session); const send = $('.conversation-send'); if (send) send.outerHTML = sendButton(!!busyRun(view, chatId), chatId); refreshDirectory(); return; }
+  const inspMember = team ? inspectorMembers.get(key) || '' : '';
+  if (!force && lastChat === k && $('#chatInput')) { const opened = $('#ctxTrace details')?.open; $('#ctxTrace').innerHTML = trace(view, chatId); if (opened === false && $('#ctxTrace details')) $('#ctxTrace details').open = false; $('#ctxRoster').innerHTML = roster(view, chatId, expanded); if ($('#ctxDiff')) $('#ctxDiff').innerHTML = liveDiff(view, Object.keys(view.busy || {}).length); if (inspectorTab === 'context' && $('#ctxContextPanel')) $('#ctxContextPanel').innerHTML = contextInspectorHtml(view, { mode: team ? 'team' : 'individual', target: chatId, session, selectedMember: inspMember }); const pctEl = $('#chatInspector .insp-tab-pct'); if (pctEl) pctEl.textContent = computeContextSnapshot(view, { mode: team ? 'team' : 'individual', target: chatId, session, selectedMember: inspMember }).usedPct + '%'; if ($('#chatChangesDock')) $('#chatChangesDock').innerHTML = changesDockHtml(view, { running: isChatRunning, items: activeTaskItems, open: changesDockOpen, scopeLabel: 'Aktif görev', id: 'live', compact: true }); if ($('#chatSummaryLive')) $('#chatSummaryLive').innerHTML = summaryLiveHtml(view, chatId, session); if ($('#chatSteps')) { const so = stepsOpen(); $('#chatSteps').innerHTML = stepCards(view, chatId, session) + todoPanel(view, chatId, session, { runningOnly: true }); restoreSteps(so) } if ($('#chatQueue')) { $('#chatQueue').innerHTML = queueList(view, chatId, session, { open: queueDockOpen }); hydrateMessageImages($('#chatQueue')) } const send = $('.conversation-send'); if (send) send.outerHTML = sendButton(!!busyRun(view, chatId), chatId); refreshDirectory(); return; }
   const old = $('#chatInput'); if (old && old.dataset.key === key) draft.set(key, old.value);
   const oldLog = $('#chatLog'), wasBottom = !oldLog || oldLog.scrollHeight - oldLog.scrollTop - oldLog.clientHeight < 45, oldY = oldLog?.scrollTop || 0, focused = old && document.activeElement === old;
   lastChat = k; lastNormalStruct = ''; const so = stepsOpen();
-  $('#main').innerHTML = chatView(view, chatId, draft.get(key), msgs, session, { ...ctx, changesOpen: changesDockOpen, responder: individual ? responders.get(key) : '', memberFilter: team ? memberFilters.get(key) || '' : '', soloMember: lockedSolo, soloConsult: consultOn }, directoryHtml()); $('#chatInput').dataset.key = key; restoreSteps(so); bindDirectory();
+  $('#main').innerHTML = chatView(view, chatId, draft.get(key), msgs, session, { ...ctx, changesOpen: changesDockOpen, openChangeDocks, queueOpen: queueDockOpen, inspectorTab, inspectorMember: inspMember, responder: individual ? responders.get(key) : '', memberFilter: team ? memberFilters.get(key) || '' : '', soloMember: lockedSolo, soloConsult: consultOn }, directoryHtml()); $('#chatInput').dataset.key = key; restoreSteps(so); bindDirectory();
   $('#ctxRoster').innerHTML = roster(view, chatId, expanded); applyPanels();
+  document.body.classList.remove('dir-closed'); document.body.classList.remove('dir-closed');
   if (($('.conversation-space')?.clientWidth || 0) > NARROW_CHAT) $('[data-action="chatPanel"]')?.setAttribute('aria-expanded', String(panelOpen('insp')));
   bindCommonChatSpace(() => chat(true));
   applyMemberFilter($('#chatLog'), team ? $('.member-filter-chip.active')?.dataset.memberFilter || '' : '');
   $('.member-filter')?.addEventListener('click', e => { const b = e.target.closest('[data-member-filter]'); if (!b) return; const id = b.dataset.memberFilter; if (id) memberFilters.set(key, id); else memberFilters.delete(key); document.querySelectorAll('.member-filter-chip').forEach(c => { const on = c === b; c.classList.toggle('active', on); c.setAttribute('aria-pressed', String(on)) }); applyMemberFilter($('#chatLog'), id) });
-  stopImageObserver?.(); stopImageObserver = hydrateMessageImages($('#chatLog')); tickQuota($('#main'));
   bindContext($('#chatContext'), ctx, e => toast(errorMsg(e)), $('#composer'), { pasteTarget: $('#composer') });
   $('#chatLog').scrollTop = !msgs.length ? 0 : wasBottom ? $('#chatLog').scrollHeight : oldY; if (focused) $('#chatInput').focus();
+  stopImageObserver?.(); stopImageObserver = hydrateMessageImages($('#main'));
+  stopTurnRail?.(); stopTurnRail = bindTurnRail($('#chatLog'), $('#turnRail'));
+  tickQuota($('#main'));
   const chatLogEl = $('#chatLog'), scrollBtn = $('#btnScrollBottom');
   if (chatLogEl && scrollBtn) {
     const syncScrollBtn = () => { scrollBtn.hidden = chatLogEl.scrollHeight - chatLogEl.scrollTop - chatLogEl.clientHeight < 120 };
@@ -1723,7 +1773,93 @@ async function dispatch(action, d) {
   if (action === 'teamPause') { apply(await api('teamPause', { id, agent: d.agent })); return }
   if (action === 'toggle') { apply(await api('toggle', { id })); return }
   if (action === 'stop') { await api('stop', { id }); $('#modal').close(); return }
+  if (action === 'quotaDockToggle') {
+    toggleQuotaDockCollapsed();
+    sessionUi.quotaSettingsOpen = false;
+    updateQuotaDockInPlace();
+    return;
+  }
+  if (action === 'quotaDockConfig') {
+    sessionUi.quotaSettingsOpen = !sessionUi.quotaSettingsOpen;
+    updateQuotaDockInPlace();
+    return;
+  }
+  if (action === 'quotaDockPick') {
+    if (d.engine) toggleQuotaDockEngine(d.engine);
+    if (page === 'motors' && toolsTab() === 'engines') motors();
+    else updateQuotaDockInPlace();
+    return;
+  }
+  if (action === 'quotaDockRefresh') {
+    pollLiveQuotas(true);
+    return;
+  }
+  if (action === 'inspectorTab') {
+    inspectorTab = d.tab === 'context' ? 'context' : 'status';
+    const insp = $('#chatInspector');
+    if (insp) {
+      for (const b of insp.querySelectorAll('.insp-tab')) {
+        const on = b.dataset.tab === inspectorTab;
+        b.classList.toggle('is-active', on);
+        b.setAttribute('aria-selected', String(on));
+      }
+      const stPane = insp.querySelector('[data-insp-pane="status"]');
+      const ctxPane = insp.querySelector('[data-insp-pane="context"]');
+      if (stPane) stPane.hidden = inspectorTab === 'context';
+      if (ctxPane) {
+        ctxPane.hidden = inspectorTab !== 'context';
+        if (inspectorTab === 'context') {
+          if (chatId === NORMAL_TARGET) {
+            const nc = (s.normalChats || []).find(c => c.id === selectedNormalId) || s.normalChats?.[0] || null;
+            ctxPane.innerHTML = contextInspectorHtml(s, { mode: 'normal', chat: nc });
+          } else {
+            const session = sessionId(), view = scope(s, chatId, session), team = s.teams.find(t => t.id === chatId);
+            ctxPane.innerHTML = contextInspectorHtml(view, { mode: team ? 'team' : 'individual', target: chatId, session, selectedMember: team ? inspectorMembers.get(chatKey()) || '' : '' });
+          }
+        }
+      }
+    }
+    return;
+  }
+  if (action === 'inspectorMember') {
+    const key = chatKey();
+    if (d.member) inspectorMembers.set(key, d.member); else inspectorMembers.delete(key);
+    const ctxPane = $('#ctxContextPanel');
+    if (ctxPane && chatId !== NORMAL_TARGET) {
+      const session = sessionId(), view = scope(s, chatId, session), team = s.teams.find(t => t.id === chatId);
+      ctxPane.innerHTML = contextInspectorHtml(view, { mode: team ? 'team' : 'individual', target: chatId, session, selectedMember: inspectorMembers.get(key) || '' });
+      const pctEl = $('#chatInspector .insp-tab-pct');
+      if (pctEl) pctEl.textContent = computeContextSnapshot(view, { mode: team ? 'team' : 'individual', target: chatId, session, selectedMember: inspectorMembers.get(key) || '' }).usedPct + '%';
+    }
+    return;
+  }
+  if (action === 'queueToggle') {
+    queueDockOpen = !queueDockOpen;
+    lastChat = ''; lastNormalStruct = '';
+    chat(true);
+    return;
+  }
   if (action === 'unqueue') { await api('unqueue', { id }); return }
+  if (action === 'queueMove') { await api('queueMove', { id, dir: d.dir || 'up' }); return }
+  if (action === 'queueSendNow') { await api('queueSendNow', { id }); toast('Sıradaki mesaj şimdi gönderiliyor.'); return }
+  if (action === 'queueEdit') {
+    const t = s.tasks.find(x => x.id === id);
+    if (!t?.queued) return;
+    await api('unqueue', { id: t.id });
+    const key = chatKey(), ctx = chatContext(s.project, key);
+    const nextText = t.description || t.title || '';
+    draft.set(key, nextText);
+    ctx.files = Array.isArray(t.files) ? t.files.map(f => ({ ...f })) : [];
+    ctx.folders = Array.isArray(t.folders) ? [...t.folders] : [];
+    ctx.plan = !!t.plan;
+    ctx.goal = t.goal || '';
+    s = await api('state');
+    chat(true);
+    const inp = $('#chatInput');
+    if (inp) { inp.value = nextText; inp.focus(); inp.setSelectionRange(nextText.length, nextText.length); }
+    toast('Mesaj düzenlemek için giriş kutusuna alındı.');
+    return;
+  }
   if (action === 'resume') { await api('resume', { id }); return }
   if (action === 'quotaCancel') { await api('quotaCancel', { id }); return }
   if (action === 'docs') { await api('docs', { id }); return }
@@ -1760,9 +1896,50 @@ async function dispatch(action, d) {
       return;
     } catch (err) { return toast(errorMsg(err)) }
   }
+  if (action === 'previewSentImage') {
+    if (!d.path) return;
+    try {
+      const p = await api('previewAttachment', { path: d.path });
+      if (!p?.image) return toast('Görsel önizlemesi yüklenemedi.');
+      const panel = document.createElement('dialog');
+      panel.className = 'ctx-preview ctx-image-lightbox';
+      panel.innerHTML = `<header class="dialog-head"><h3>${icon('image')}<span>${esc(d.name || 'Görsel')}</span></h3><div class="ctx-preview-actions"><button type="button" class="mini" data-copy-lightbox>${icon('copy')}Kopyala</button><button type="button" class="iconbtn" data-close-lightbox aria-label="Kapat">×</button></div></header><div class="dialog-body"><img class="preview-img" src="${esc(p.image)}" alt="${esc(d.name || 'Görsel')}" data-copy-image-path="${esc(d.path)}" data-copy-image-name="${esc(d.name || 'Görsel')}"></div>`;
+      document.body.append(panel);
+      panel.querySelector('[data-close-lightbox]').onclick = () => panel.close();
+      panel.querySelector('[data-copy-lightbox]').onclick = async () => {
+        try { await api('copyImageToClipboard', { path: d.path }); toast('Resim panoya kopyalandı.') }
+        catch (err) { toast(errorMsg(err)) }
+      };
+      panel.addEventListener('click', ev => { if (ev.target === panel) panel.close() });
+      panel.onclose = () => panel.remove();
+      panel.showModal();
+    } catch (err) { toast(errorMsg(err)) }
+    return;
+  }
   if (action === 'normalChatStop') { await api('normalChatStop', { id }); return }
-  if (action === 'normalChatUnqueue') { await api('normalChatUnqueue', { id, queueId: d.queue }); return }
+  if (action === 'normalChatUnqueue') { apply(await api('normalChatUnqueue', { id, queueId: d.queue })); return }
+  if (action === 'normalChatQueueMove') { apply(await api('normalChatQueueMove', { id, queueId: d.queue, dir: d.dir || 'up' })); return }
+  if (action === 'normalChatQueueSendNow') { apply(await api('normalChatQueueSendNow', { id, queueId: d.queue })); toast('Sıradaki mesaj şimdi gönderiliyor.'); return }
+  if (action === 'normalChatQueueEdit') {
+    const nc = (s.normalChats || []).find(c => c.id === id);
+    const q = nc?.queue?.find(x => x.id === d.queue);
+    if (!nc || !q) return;
+    s = await api('normalChatUnqueue', { id: nc.id, queueId: q.id });
+    const key = chatKey(), ctx = chatContext(s.project, key);
+    const nextText = q.text || '';
+    draft.set(key, nextText);
+    ctx.files = Array.isArray(q.files) ? q.files.map(f => ({ ...f })) : [];
+    ctx.folders = Array.isArray(q.folders) ? [...q.folders] : [];
+    ctx.plan = !!q.plan;
+    lastNormalStruct = '';
+    chat(true);
+    const inp = $('#chatInput');
+    if (inp) { inp.value = nextText; inp.focus(); inp.setSelectionRange(nextText.length, nextText.length); }
+    toast('Mesaj düzenlemek için giriş kutusuna alındı.');
+    return;
+  }
   if (action === 'normalChatResume') { await api('normalChatResume', { id }); return }
+  if (action === 'normalChatQuotaCancel') { apply(await api('normalChatQuotaCancel', { id })); return }
   if (action === 'normalChatFork') {
     try { const res = await api('normalChatFork', { id, messageId: d.message }); s = await api('state'); const nextId = typeof res === 'string' ? res : (res?.chat?.id || res?.id || ''); toast('Normal sohbet çatallandı.'); if (nextId) return openSession(NORMAL_TARGET, nextId) } catch (err) { return toast(errorMsg(err)) }
   }
@@ -1985,6 +2162,7 @@ document.addEventListener('drop', async e => {
   try { apply(await api('move', { id, status: lane.dataset.lane })) } catch (x) { justDroppedId = ''; toast(errorMsg(x)) }
 });
 applyPanels();
+document.body.classList.remove('dir-closed');
 for (const node of document.querySelectorAll('[data-ico]')) node.style.setProperty('--icon', `url('../node_modules/lucide/icons/${node.dataset.ico}.svg')`);
 initTools({ api, toast, rerender: () => { if (page === 'motors') render(true) } });
 initGlobalImageCopy({ api, toast });

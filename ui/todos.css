@@ -41,3 +41,21 @@
 @keyframes todo-dot-pulse{0%,100%{opacity:.28;transform:scale(.76)}45%{opacity:1;transform:scale(1.06)}}
 @keyframes todo-pop{0%{transform:scale(.6)}70%{transform:scale(1.12)}100%{transform:scale(1)}}
 @media (prefers-reduced-motion:reduce){.todo-panel,.todo-ico-work i,.todo-completed .todo-ico{animation:none!important}.todo-bar>i{transition:none}}
+
+/* Görev bazlı açılır-kapanır adım özeti ("4 dk çalıştı › · 2/3 adım") */
+.task-steps-pill{margin:0 0 8px}
+.task-steps-pill>summary{list-style:none;display:inline-flex;align-items:center;gap:10px;padding:4px 0;cursor:pointer;user-select:none;font-size:12px;color:#8f9e90;transition:color .14s ease}
+.task-steps-pill>summary::-webkit-details-marker{display:none}
+.task-steps-pill>summary:hover{color:#dce8d8}
+.task-steps-worked{display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:999px;background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.07);font-weight:520;transition:background .14s ease,border-color .14s ease}
+.task-steps-pill>summary:hover .task-steps-worked{background:rgba(255,255,255,.065);border-color:rgba(210,244,122,.22)}
+.task-steps-worked .ico{width:12px;height:12px;opacity:.72;transition:transform .16s ease}
+.task-steps-pill[open] .task-steps-worked .ico{transform:rotate(90deg)}
+.task-steps-ratio{display:inline-flex;align-items:center;gap:5px;font-variant-numeric:tabular-nums;color:#8f9e90}
+.task-steps-ratio .ico{width:13px;height:13px;opacity:.72}
+.task-steps-ratio.is-done{color:#9fd89a}
+.task-steps-ratio.is-done .ico{color:#7ee081;opacity:1}
+.todo-panel.is-task-drawer{margin:8px 0 4px;padding:10px 14px;border-radius:12px;border:1px solid rgba(255,255,255,.08);background:rgba(16,21,17,.82);box-shadow:none}
+.todo-panel.is-task-drawer .todo-list{padding:0;gap:7px}
+.todo-panel.is-task-drawer .todo-item{padding:2px 0;font-size:12.5px}
+.todo-panel.is-task-drawer .todo-item.todo-completed .todo-text{color:rgba(167,183,167,.6);text-decoration:none}

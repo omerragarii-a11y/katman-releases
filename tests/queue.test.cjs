@@ -1,6 +1,7 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {Office,fresh}=require('../office.cjs');
+const {NormalChatManager}=require('../normal-chat.cjs');
 
 const load=()=>import('../ui/queue.js');
 const state=tasks=>({tasks});
@@ -23,17 +24,98 @@ test('queueList boş kuyrukta hiçbir şey çizmez',async()=>{
   assert.equal(queueList(state([]),'a1',''),'');
 });
 
-test('queueList sırayı, kaçışlı metni ve çıkarma düğmesini çizer',async()=>{
+test('queueList açılır/kapanır şeridi, kaçışlı metni, sıralama, düzenle, şimdi gönder ve çıkarma düğmelerini çizer',async()=>{
   const {queueList}=await load();
-  const html=queueList(state([
-    {id:'x1',target:'a1',queued:2,description:'<b>sonra</b>'},
+  const tasks=[
+    {id:'x1',target:'a1',queued:2,description:'<b>sonra</b>',files:[{path:'C:\\ek\\a.png',name:'a.png'}]},
     {id:'x0',target:'a1',queued:1,description:'önce'}
-  ]),'a1','');
-  assert.match(html,/Sırada 2 mesaj/);
+  ];
+  const html=queueList(state(tasks),'a1','',{open:true});
+  assert.match(html,/Sıradaki Mesajlar/);
+  assert.match(html,/<span class="queue-dock-count">2<\/span>/);
   assert.ok(html.indexOf('önce')<html.indexOf('sonra'));
   assert.match(html,/&lt;b&gt;sonra/);
   assert.doesNotMatch(html,/<b>sonra/);
+  assert.match(html,/data-action="queueToggle"/);
+  assert.match(html,/data-action="queueMove"[^>]*data-id="x0"[^>]*data-dir="down"/);
+  assert.match(html,/data-action="queueSendNow"[^>]*data-id="x0"/);
+  assert.match(html,/data-action="queueEdit"[^>]*data-id="x0"/);
   assert.match(html,/data-action="unqueue"[^>]*data-id="x0"/);
+  assert.match(html,/data-image="C:\\ek\\a\.png"/);
+
+  const collapsed=queueList(state(tasks),'a1','',{open:false});
+  assert.match(collapsed,/is-collapsed/);
+  assert.doesNotMatch(collapsed,/queue-dock-list/);
+});
+
+test('normalQueueList normal CLI kuyruğu için tüm düğmeleri çizer',async()=>{
+  const {normalQueueList}=await load();
+  const html=normalQueueList({id:'nc1',queue:[{id:'q1',text:'ilk görev'},{id:'q2',text:'ikinci görev'}]},{open:true});
+  assert.match(html,/data-action="normalChatQueueMove"[^>]*data-queue="q1"/);
+  assert.match(html,/data-action="normalChatQueueSendNow"[^>]*data-queue="q1"/);
+  assert.match(html,/data-action="normalChatQueueEdit"[^>]*data-queue="q1"/);
+  assert.match(html,/data-action="normalChatUnqueue"[^>]*data-queue="q1"/);
+});
+
+test('NormalChatManager kuyruktaki görevleri sırayla otomatik başlatır, sırayı değiştirir ve şimdi gönder ile öne alır',async()=>{
+  const s={project:process.cwd(),normalChats:[]};
+  const executed=[];
+  let releaseFirst;
+  const runner=async(spec,prompt,workdir,signal)=>{
+    executed.push(prompt);
+    if(executed.length===1){
+      await new Promise((resolve,reject)=>{
+        releaseFirst=resolve;
+        signal.addEventListener('abort',()=>reject(Error('aborted')),{once:true});
+      });
+    }
+    return {text:'ok:'+executed.length,sessionId:'s1',usage:{input_tokens:1,output_tokens:1}};
+  };
+  const mgr=new NormalChatManager(()=>s,()=>{},runner);
+  const chat=mgr.create({engine:'gemini',title:'Kuyruk testi'});
+  mgr.send({id:chat.id,text:'birinci'});
+  mgr.send({id:chat.id,text:'ikinci'});
+  mgr.send({id:chat.id,text:'üçüncü'});
+  assert.equal(chat.queue.length,2);
+  // Sıra değiştir: üçüncü yukarı alınsın
+  mgr.moveQueue(chat.id,chat.queue[1].id,'up');
+  assert.equal(chat.queue[0].text,'üçüncü');
+  assert.equal(chat.queue[1].text,'ikinci');
+  // İlk iş bitince sıradakiler otomatik sırayla çalışmalı
+  releaseFirst();
+  const deadline=Date.now()+3000;
+  while((mgr.isRunning(chat.id)||chat.queue.length>0)&&Date.now()<deadline){
+    await new Promise(r=>setTimeout(r,20));
+  }
+  assert.equal(chat.queue.length,0,'kuyruktaki tüm mesajlar otomatik bitmeli');
+  assert.equal(executed.length,3,'üç mesaj da çalıştırılmalı');
+  assert.match(executed[1],/üçüncü/);
+  assert.match(executed[2],/ikinci/);
+});
+
+test('NormalChatManager sendQueuedNow çalışan turu kesip seçili mesajı hemen başlatır',async()=>{
+  const s={project:process.cwd(),normalChats:[]};
+  const executed=[];
+  const runner=async(spec,prompt,workdir,signal)=>{
+    executed.push(prompt);
+    if(executed.length===1){
+      await new Promise((resolve,reject)=>{
+        signal.addEventListener('abort',()=>reject(Error('aborted')),{once:true});
+      });
+    }
+    return {text:'bitti',sessionId:'s2',usage:{input_tokens:1,output_tokens:1}};
+  };
+  const mgr=new NormalChatManager(()=>s,()=>{},runner);
+  const chat=mgr.create({engine:'codex',title:'Öne alma testi'});
+  mgr.send({id:chat.id,text:'yavaş iş'});
+  mgr.send({id:chat.id,text:'acil iş'});
+  mgr.sendQueuedNow(chat.id,chat.queue[0].id);
+  const deadline=Date.now()+3000;
+  while((mgr.isRunning(chat.id)||chat.queue.length>0)&&Date.now()<deadline){
+    await new Promise(r=>setTimeout(r,20));
+  }
+  assert.equal(executed.length,2);
+  assert.match(executed[1],/acil iş/);
 });
 
 test('queueList uzun mesajı kısaltır',async()=>{

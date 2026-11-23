@@ -16,7 +16,7 @@ const memory = require('./memory.cjs'), memoryTools = require('./memory-tools.cj
 memoryTools.configure({ dir: () => path.join(app.getPath('userData'), 'araclar') });
 const GARDEN_TIMEOUT = 10 * 60 * 1000; let gardenRun = null;
 const root = () => office.s.project;
-const snapshot = () => ({ ...office.s, normalChats: office.s.normalChats || [], normalChatRunning: normalChat ? [...normalChat.runs.keys()] : [], normalChatDefaults: preferences.normalChatDefaults || null, fallbackModels: FALLBACK_MODELS, projects: preferences.projects, busy: Object.fromEntries(office.busy), running: [...office.runs.keys()], engines: Object.fromEntries(Object.entries(engineData).map(([id, e]) => [id, { ...e, quota: { ...e.quota, ...observedQuota(id) } }])), scanning: !!scan, terminals: [...terminals.values()].map(({ id, label, cwd, closed, startedAt, exitCode, engine, model, effort, profile, working, workSince, activity }) => ({ id, label, cwd, closed, startedAt, exitCode, engine, model, effort, profile, working: !!working, workSince: workSince || 0, activity: activity || '' })) });
+const snapshot = () => ({ ...office.s, appVersion: app.getVersion(), normalChats: office.s.normalChats || [], normalChatRunning: normalChat ? [...normalChat.runs.keys()] : [], normalChatDefaults: preferences.normalChatDefaults || null, fallbackModels: FALLBACK_MODELS, projects: preferences.projects, busy: Object.fromEntries(office.busy), running: [...office.runs.keys()], engines: Object.fromEntries(Object.entries(engineData).map(([id, e]) => [id, { ...e, quota: { ...e.quota, ...observedQuota(id) } }])), scanning: !!scan, terminals: [...terminals.values()].map(({ id, label, cwd, closed, startedAt, exitCode, engine, model, effort, profile, working, workSince, activity }) => ({ id, label, cwd, closed, startedAt, exitCode, engine, model, effort, profile, working: !!working, workSince: workSince || 0, activity: activity || '' })) });
 const emit = (channel, data) => { if (win && !win.isDestroyed()) win.webContents.send(channel, data) };
 function savePreferences() {
   const file = path.join(app.getPath('userData'), 'preferences.json'), tmp = file + '.' + randomUUID();
@@ -111,22 +111,27 @@ function setProject(folder) {
   if (fs.existsSync(f)) { s = JSON.parse(fs.readFileSync(f, 'utf8')); for (const task of s.tasks) if (['Yapılıyor', 'Kontrol'].includes(task.status) && task.active) { task.status = 'Beklemede'; task.active = false; task.interrupted = true; task.error = 'Yarım kaldı: uygulama kapandı.' } for (const task of s.tasks) if (task.queued) { delete task.queued; task.status = 'Beklemede'; task.error = 'Sıradayken uygulama kapandı.' } for (const task of s.tasks) if (task.quotaWait) { delete task.quotaWait; delete task.quotaTries } for (const d of s.decisions) if (['Yanıt bekleniyor', 'Onay bekliyor'].includes(d.status)) d.status = 'Oturum kapandı' } else {
     s = fresh(folder, { empty: true }); s.setup = !!preferences.setup;
   }
-  if (office) save(); s.normalChats = normalizeNormalChats(s.normalChats); mergeShared(s); documentFile = f; office = new Office(s, changed); const diffHooks = watchLiveDiff(office);
+  if (office) save(); normalChat?.abortAll(); s.normalChats = normalizeNormalChats(s.normalChats); mergeShared(s); documentFile = f; office = new Office(s, changed); const diffHooks = watchLiveDiff(office);
   normalChat = new NormalChatManager(() => office.s, changed, execute, {
-    getEngineData: () => engineData,
+    getEngineData: () => Object.fromEntries(Object.entries(engineData).map(([id, e]) => [id, { ...e, quota: { ...e.quota, ...observedQuota(id) } }])),
     onDefaults: d => { preferences.normalChatDefaults = d; savePreferences() },
     onWrite: () => office?.onWrite?.(),
     ...diffHooks,
+    onQuotaWait: (chat, reply, wait) => {
+      if (!office || !chat || !wait) return;
+      office.event('quota', 'Limit doldu · 1 dakika sonra kontrol edilecek (Kontrol #' + (wait.tries || 1) + ')', null, reply?.id || chat.id, String(wait.error || '').slice(0, 240), { normalChat: chat.id, engine: chat.engine, sessionTitle: chat.title || 'Yeni sohbet' });
+    },
     onTurnEnd: async (reply, chat) => {
       await diffHooks.onTurnEnd?.(reply);
       if (office && reply && chat) {
         const engine = reply.engine || chat.engine;
+        backgroundRefreshQuota(engine);
         const snippet = reply.error
           ? String(reply.error).slice(0, 240)
           : String(reply.text || '').replace(/\s+/g, ' ').trim().slice(0, 240);
         office.event(
           reply.error ? 'error' : 'done',
-          reply.error ? 'CLI oturumu durdu' : 'CLI yanıtı tamamlandı',
+          reply.error ? (chat.quotaWait ? 'Limit doldu · otomatik kontrol bekleniyor' : 'CLI oturumu durdu') : 'CLI yanıtı tamamlandı',
           null,
           reply.id,
           snippet,
@@ -457,7 +462,12 @@ function preview(file) {
   if (stat.size > 1024 * 1024) return { text: 'Önizleme sınırı 1 MB. Dosya boyutu ' + Math.ceil(stat.size / 1024) + ' KB.' };
   const b = fs.readFileSync(file); return { text: b.includes(0) ? 'İkili dosya · ' + b.length + ' bayt' : b.toString('utf8') };
 }
-const MAX_QUEUED = 5;
+const MAX_QUEUED = 20;
+function nextQueueStamp(tasks) {
+  let max = 0;
+  for (const t of tasks || []) if (t.queued && t.queued > max) max = t.queued;
+  return Math.max(Date.now(), max + 1);
+}
 // Starts queued messages oldest-first once their agents are free.
 function drainQueue() {
   for (const t of office.s.tasks.filter(t => t.queued).sort((a, b) => a.queued - b.queued)) {
@@ -465,6 +475,10 @@ function drainQueue() {
     try { if (office.isBusy(t, t.target) || quotaHeld(t)) continue; delete t.queued; runTask(t, t.target) }
     catch (e) { delete t.queued; t.status = 'Beklemede'; t.error = e.message }
   }
+}
+function backgroundRefreshQuota(engine) {
+  if (engine === 'claude') void claudeQuota({ force: false }).then(q => { if (q && engineData.claude) { engineData.claude.quota = q; changed() } }).catch(() => { });
+  else if (engine === 'codex') void codexQuota({ force: false }).then(q => { if (q && engineData.codex) { engineData.codex.quota = q; changed() } }).catch(() => { });
 }
 // Kota beklemesi: kotası dolan motorun görevi sıfırlanma saatinde aynı oturumla yeniden denenir.
 const quotaTimers = new Map();
@@ -484,13 +498,27 @@ function scheduleQuota(old, task, target) {
   const engine = engineOf(task);
   const wait = nextWait(task.error, task.quotaTries || 0, Date.now(), { ...engineData[engine]?.quota, ...observedQuota(engine) });
   if (!wait) { delete task.quotaTries; return false }
-  task.quotaTries = wait.tries; task.quotaWait = { until: wait.until, engine, known: wait.known };
-  old.event('quota', 'Kota doldu · ' + new Date(wait.until).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' }) + ' sularında yeniden denenecek (' + wait.tries + '/3)', null, task.id, task.error.slice(0, 240));
-  quotaTimers.set(task.id, setTimeout(() => {
+  clearTimeout(quotaTimers.get(task.id));
+  task.quotaTries = wait.tries;
+  task.quotaWait = {
+    until: wait.until,
+    pollMs: wait.pollMs,
+    resetAt: wait.resetAt || null,
+    engine,
+    known: wait.known,
+    tries: wait.tries,
+    checking: false
+  };
+  old.event('quota', 'Limit doldu · ' + (wait.until - Date.now() >= 50000 ? '1 dakika sonra' : 'kısa süre sonra') + ' kontrol edilecek (Kontrol #' + wait.tries + ')', null, task.id, String(task.error || '').slice(0, 240));
+  const timer = setTimeout(() => {
     quotaTimers.delete(task.id);
     if (old !== office || !task.quotaWait || task.status !== 'Beklemede' || office.runs.has(task.id)) return;
-    try { runTask(task, target, { resume: true }) } catch (e) { clearQuota(task); task.error = e.message; changed() }
-  }, wait.until - Date.now()));
+    task.quotaWait = { ...task.quotaWait, checking: true };
+    changed();
+    try { runTask(task, target, { resume: true, fromQuota: true }) } catch (e) { clearQuota(task); task.error = e.message; changed() }
+  }, Math.max(100, wait.until - Date.now()));
+  timer.unref?.();
+  quotaTimers.set(task.id, timer);
   return true;
 }
 function runTask(task, target, options) {
@@ -498,11 +526,20 @@ function runTask(task, target, options) {
   const assigned = office.s.teams.find(t => t.id === target);
   if (assigned?.workspace && preferences.projects.find(x => x.id === assigned.workspace)?.folder !== root()) throw Error('Görevi başlatmak için önce takımın proje sohbetini aç.');
   const old = office;
-  const result = office.start(task, target, options); clearQuota(task, { keepTries: true }); task.active = true; changed();
+  const fromQuota = Boolean(options?.fromQuota || (options?.resume && task.quotaWait));
+  clearTimeout(quotaTimers.get(task.id)); quotaTimers.delete(task.id);
+  const result = office.start(task, target, options);
+  if (fromQuota) {
+    task.quotaWait = { ...(task.quotaWait || {}), engine: engineOf(task), checking: true, tries: task.quotaTries || 1 };
+  } else {
+    clearQuota(task);
+  }
+  task.active = true; changed();
   result.then(async () => {
     task.active = false;
     const quota = task.status === 'Beklemede' && old === office && scheduleQuota(old, task, target);
-    if (task.status !== 'Beklemede' || !quota) delete task.quotaTries;
+    if (task.status !== 'Beklemede' || !quota) clearQuota(task);
+    backgroundRefreshQuota(engineOf(task));
     if (old === office) drainQueue(); changed(); if (task.status !== 'Bitti') return;
     const report = old.s.reports.findLast(r => r.task === task.id);
     if (report) { const team = old.s.teams.find(t => t.id === target), author = old.s.agents.find(a => a.id === (team ? team.lead : target)); memory.suggest(old.s.project, task, report.text, old.s.decisions, { author: author && { engine: author.engine, agent: author.name, role: team ? 'Takım lideri' : old.s.roles.find(r => r.id === author.role)?.name }, confidence: team ? 80 : 60 }); report.memoryPending = memory.read(old.s.project).notes.some(n => n.task === task.id && n.status === 'pending'); changed(); for (const k of old.s.autoIndexes || []) void memoryTools.index(old.s.project, k).catch(() => { }); const diff = await deliveryDiff(old.s.project); if (diff && office === old) { report.diff = diff; changed() } }
@@ -843,7 +880,7 @@ async function action(op, p = {}) {
       upsert(s.teams, team); shareTeam(s, team); savePreferences(); save(); break
     }
     case 'attachments': return attachments();
-    case 'attachmentThumb': { const f = path.resolve(p.path); if (path.dirname(f) !== attachDir() || !/[.](png|webp|jpe?g|gif)$/i.test(f) || fs.statSync(f).size > 12 * 1024 * 1024) return ''; const image = require('electron').nativeImage.createFromPath(f); if (image.isEmpty()) return ''; return image.resize({ width: 240 }).toDataURL() }
+    case 'attachmentThumb': { const f = path.resolve(p.path); if (path.dirname(f) !== attachDir() || !/[.](png|webp|jpe?g|gif|bmp)$/i.test(f) || !fs.existsSync(f) || fs.statSync(f).size > 12 * 1024 * 1024) return ''; const image = require('electron').nativeImage.createFromPath(f); if (image.isEmpty()) return ''; return image.resize({ width: 240 }).toDataURL() }
     case 'dropAttachments': return copyAttachments(p.paths);
     case 'pasteClipboard': {
       const dir = attachDir();
@@ -1107,7 +1144,7 @@ async function action(op, p = {}) {
       if (p.run) {
         if (office.isBusy(task, task.target) || quotaHeld(task)) {
           if (!old?.queued && s.tasks.filter(t => t.queued && t.target === task.target).length >= MAX_QUEUED) throw Error('Sırada en fazla ' + MAX_QUEUED + ' mesaj bekleyebilir.');
-          task.queued = old?.queued || Date.now();
+          task.queued = old?.queued || nextQueueStamp(s.tasks);
         } else runTask(task, task.target);
       }
       upsert(s.tasks, task);
@@ -1148,7 +1185,10 @@ async function action(op, p = {}) {
     }
     case 'normalChatStop': { normalChat.stop(required(p.id, 80)); return snapshot() }
     case 'normalChatUnqueue': { normalChat.unqueue(required(p.id, 80), required(p.queueId, 80)); save(); return snapshot() }
+    case 'normalChatQueueMove': { normalChat.moveQueue(required(p.id, 80), required(p.queueId, 80), p.dir === 'up' ? 'up' : 'down'); save(); return snapshot() }
+    case 'normalChatQueueSendNow': { normalChat.sendQueuedNow(required(p.id, 80), required(p.queueId, 80)); save(); return snapshot() }
     case 'normalChatResume': { normalChat.resume(required(p.id, 80)); save(); return snapshot() }
+    case 'normalChatQuotaCancel': { normalChat.cancelQuota(required(p.id, 80)); save(); return snapshot() }
     case 'normalChatFork': { const copy = normalChat.fork(required(p.id, 80), str(p.messageId, 80)); save(); return copy.id }
     case 'normalChatDelete': { normalChat.delete(required(p.id, 80), { force: Boolean(p?.force) }); save(); return snapshot() }
     case 'deleteSessionsBulk': {
@@ -1195,6 +1235,35 @@ async function action(op, p = {}) {
     case 'quotaCancel': { const t = s.tasks.find(t => t.id === required(p.id, 80)); if (!t?.quotaWait) throw Error('Kota bekleyen görev bulunamadı.'); clearQuota(t); t.error = 'Kota beklemesi iptal edildi. ' + t.error.slice(0, 300); drainQueue(); break }
     case 'stop': office.runs.get(p.id)?.ctl.abort(); break;
     case 'unqueue': { const t = s.tasks.find(t => t.id === p.id); if (!t?.queued || office.runs.has(t.id)) throw Error('Sırada bekleyen mesaj bulunamadı.'); s.tasks = s.tasks.filter(k => k.id !== t.id); break }
+    case 'queueMove': {
+      const t = s.tasks.find(t => t.id === required(p.id, 80));
+      if (!t?.queued || office.runs.has(t.id)) throw Error('Sırada bekleyen mesaj bulunamadı.');
+      const group = s.tasks.filter(k => k.queued && k.target === t.target && (k.session || '') === (t.session || '')).sort((a, b) => a.queued - b.queued);
+      const idx = group.findIndex(k => k.id === t.id);
+      const nextIdx = p.dir === 'up' ? idx - 1 : idx + 1;
+      if (idx >= 0 && nextIdx >= 0 && nextIdx < group.length) {
+        const tmp = group[idx].queued;
+        group[idx].queued = group[nextIdx].queued;
+        group[nextIdx].queued = tmp;
+        if (group[idx].queued === group[nextIdx].queued) group[nextIdx].queued += 1;
+      }
+      break;
+    }
+    case 'queueSendNow': {
+      const t = s.tasks.find(t => t.id === required(p.id, 80));
+      if (!t?.queued || office.runs.has(t.id)) throw Error('Sırada bekleyen mesaj bulunamadı.');
+      const minQ = s.tasks.filter(k => k.queued).reduce((m, k) => Math.min(m, k.queued), Date.now());
+      t.queued = minQ - 1;
+      const { ids } = office.participants(t, t.target);
+      const blocking = [...office.runs.entries()].filter(([, r]) => ids.some(k => r.ids.includes(k)));
+      for (const qTask of s.tasks.filter(k => k.quotaWait && engineOf(k) === engineOf(t))) clearQuota(qTask);
+      if (blocking.length) {
+        for (const [, r] of blocking) r.ctl.abort();
+      } else {
+        drainQueue();
+      }
+      break;
+    }
     case 'answer': office.answer(p.id, required(p.text, 10000)); break;
     case 'planReview': {
       const d = s.decisions.find(d => d.id === p.decision && d.kind === 'plan'); if (!d || d.task !== p.task) throw Error('Onay bekleyen plan bulunamadı.');

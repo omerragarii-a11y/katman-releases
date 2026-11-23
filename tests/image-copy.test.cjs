@@ -98,3 +98,49 @@ test('hasActiveTextSelection seçili metin varken Ctrl+C akışını engellemez'
   assert.equal(hasActiveTextSelection({ activeElement: { tagName: 'TEXTAREA', selectionStart: 4, selectionEnd: 4 } }, { getSelection: () => ({ isCollapsed: true, toString: () => '' }) }), false);
   assert.equal(hasActiveTextSelection({ activeElement: null }, { getSelection: () => ({ isCollapsed: false, toString: () => 'seçili yazı' }) }), true);
 });
+
+test('sohbet mesajında resimler balonun üstünde görünür ve dosya adı rozeti tekrarlanmaz', async () => {
+  globalThis.localStorage ??= { getItem: () => null, setItem: () => {} };
+  const { messageImages, messageContext } = await import(pathToFileURL(path.resolve(__dirname, '../ui/composer.js')).href);
+  const { normalChatView } = await import(pathToFileURL(path.resolve(__dirname, '../ui/normal-chat-view.js')).href);
+
+  const msg = {
+    id: 'm1',
+    role: 'user',
+    text: 'Bu iki ekran görüntüsünü düzeltelim',
+    time: Date.now(),
+    files: [
+      { path: 'C:\\ek\\1_clipboard_a.png', name: 'clipboard_a.png' },
+      { path: 'C:\\ek\\2_clipboard_b.png', name: 'clipboard_b.png' },
+      { path: 'C:\\ek\\3_rapor.md', name: 'rapor.md' }
+    ],
+    folders: ['ui']
+  };
+
+  const topHtml = messageImages(msg);
+  assert.match(topHtml, /ctx-sent-top/);
+  assert.match(topHtml, /data-action="previewSentImage"/);
+  assert.match(topHtml, /data-image="C:\\ek\\1_clipboard_a\.png"/);
+  assert.match(topHtml, /data-image="C:\\ek\\2_clipboard_b\.png"/);
+  assert.doesNotMatch(topHtml, /rapor\.md/);
+
+  const ctxHtml = messageContext(msg);
+  assert.doesNotMatch(ctxHtml, /clipboard_a\.png/);
+  assert.doesNotMatch(ctxHtml, /clipboard_b\.png/);
+  assert.match(ctxHtml, /rapor\.md/);
+  assert.match(ctxHtml, /ui/);
+
+  const state = {
+    project: 'C:\\proj',
+    agents: [],
+    teams: [],
+    engines: { antigravity: { installed: true, models: [] } },
+    normalChatRunning: [],
+    normalChats: [{ id: 'nc1', title: 'Test', engine: 'antigravity', model: '', effort: 'high', messages: [msg], queue: [] }]
+  };
+  const viewHtml = normalChatView(state, state.normalChats[0], '', {}, '');
+  const imgIdx = viewHtml.indexOf('ctx-sent-top');
+  const bubbleIdx = viewHtml.indexOf('<div class="message-text">');
+  assert.ok(imgIdx > 0 && bubbleIdx > 0 && imgIdx < bubbleIdx, 'resimler kullanıcı balonunun üstünde olmalı');
+  assert.doesNotMatch(viewHtml, /<span class="badge">[^<]*clipboard_a\.png/);
+});

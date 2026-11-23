@@ -1,6 +1,7 @@
 // Sol panel: Ferah birleşik oturum listesi (Normal CLI + Bireysel + Ekip), Yeni (+) oturum türü seçici, arama-filtre ve satır içi yönetim.
 import {esc,icon,btn,stamp,avatar,mark,registry,teamOf,memberDisplay} from './shared.js';
 import {visibleRows,unreadOf,NORMAL_TARGET} from './session-list.js';
+import {quotaDockHtml} from './quota-dock.js';
 
 const FILTER_LABELS={all:'Tümü',active:'Aktif',done:'Biten'};
 const STATUS_LABELS={running:'Çalışıyor',question:'Soru',approval:'Onay bekliyor',done:'Bitti',error:'Hata',idle:''};
@@ -98,5 +99,6 @@ export function sessionDirectory(s,{mode,rows,current,seen,ui}){
       ${bulkBar}
     </header>
     <div class="session-list" role="list">${shown.map(row=>rowHtml(s,row,current,seen,ui)).join('')||`<p class="session-empty">${empty}</p>`}</div>
+    <div id="dirQuotaDock" class="dir-quota-dock-host">${quotaDockHtml(s,{settingsOpen:!!ui.quotaSettingsOpen,refreshing:!!ui.quotaRefreshing})}</div>
   </aside>`;
 }

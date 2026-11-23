@@ -4,96 +4,98 @@ import {identity} from './chat-settings.js';
 import {filterBar} from './member-filter.js';
 import {stepCards,summaryLiveHtml,collectSteps,STEP_META} from './step-cards.js';
 import {statusHtml} from './live-status.js';
-import {todoPanel} from './todos.js';
+import {todoPanel,renderTaskStepsPill} from './todos.js';
 import {queueList,sendButton} from './queue.js';
 import {issueBox} from './resume.js';
-import {activityView,messageContext,roster,trace,viewToggle} from './composer.js';
+import {activityView,messageContext,messageImages,roster,trace,viewToggle} from './composer.js';
+import {computeContextSnapshot,contextInspectorHtml,inspectorTabBar} from './context-inspector.js';
+import {agentChatTurns,turnRailHtml} from './turn-rail.js';
 import {fileLink,projectRel} from './file-link.js';
 import {overBudget,totals} from './sessions.js';
 import {mentionTarget} from './mention.js';
 import {verifyBadge} from './verify.js';
 
-const LIVE_DIFF_FILES=8;
-export function liveDiff(s,active){
-  const d=s.liveDiff;
-  if(!active||!d?.files?.length)return '';
-  const counts=(a,r)=>`<span class="diff-add">+${a}</span> <span class="diff-del">−${r}</span>`;
-  const rows=d.files.slice(0,LIVE_DIFF_FILES).map(f=>`<li><code>${esc(f.name)}</code> <small>${f.binary?'ikili':counts(f.add,f.del)}</small></li>`).join('');
-  const more=d.count>LIVE_DIFF_FILES?`<small>+${d.count-LIVE_DIFF_FILES} dosya daha</small>`:'';
-  return `<details class="live-diff" open><summary>Canlı değişiklikler · ${d.count} dosya <small>${counts(d.add,d.del)} · ${stamp(d.time)}</small></summary><ul>${rows}</ul>${more}</details>`;
+const LIVE_DIFF_FILES = 8;
+export function liveDiff(s, active) {
+  const d = s.liveDiff;
+  if (!active || !d?.files?.length) return '';
+  const counts = (a, r) => `<span class="diff-add">+${a}</span> <span class="diff-del">−${r}</span>`;
+  const rows = d.files.slice(0, LIVE_DIFF_FILES).map(f => `<li><code>${esc(f.name)}</code> <small>${f.binary ? 'ikili' : counts(f.add, f.del)}</small></li>`).join('');
+  const more = d.count > LIVE_DIFF_FILES ? `<small>+${d.count - LIVE_DIFF_FILES} dosya daha</small>` : '';
+  return `<details class="live-diff" open><summary>Canlı değişiklikler · ${d.count} dosya <small>${counts(d.add, d.del)} · ${stamp(d.time)}</small></summary><ul>${rows}</ul>${more}</details>`;
 }
 
-function shortMiddlePath(fullPath,maxLen=58){
-  const p=String(fullPath||'');
-  if(p.length<=maxLen)return p;
-  return '…'+p.slice(-(maxLen-1));
+function shortMiddlePath(fullPath, maxLen = 58) {
+  const p = String(fullPath || '');
+  if (p.length <= maxLen) return p;
+  return '…' + p.slice(-(maxLen - 1));
 }
 
-export function collectSessionChanges(turns=[],projectDir=''){
-  const projRoot=String(projectDir||'').replace(/[\\/]+$/,'');
-  const byName=new Map();
-  for(const turn of turns||[]){
-    for(const ch of turn?.sessionChanges||[]){
-      const rel=String(ch?.name||'').replace(/\\/g,'/');
-      if(!rel)continue;
-      const prev=byName.get(rel);
-      if(!prev){
-        byName.set(rel,{
-          name:rel,
-          fullPath:ch.fullPath||(projRoot?`${projRoot}\\${rel.replace(/\//g,'\\')}`:rel),
-          status:ch.status||'modified',
-          add:Number(ch.add)||0,
-          del:Number(ch.del)||0,
-          binary:Boolean(ch.binary),
-          noGit:Boolean(ch.noGit)
+export function collectSessionChanges(turns = [], projectDir = '') {
+  const projRoot = String(projectDir || '').replace(/[\\/]+$/, '');
+  const byName = new Map();
+  for (const turn of turns || []) {
+    for (const ch of turn?.sessionChanges || []) {
+      const rel = String(ch?.name || '').replace(/\\/g, '/');
+      if (!rel) continue;
+      const prev = byName.get(rel);
+      if (!prev) {
+        byName.set(rel, {
+          name: rel,
+          fullPath: ch.fullPath || (projRoot ? `${projRoot}\\${rel.replace(/\//g, '\\')}` : rel),
+          status: ch.status || 'modified',
+          add: Number(ch.add) || 0,
+          del: Number(ch.del) || 0,
+          binary: Boolean(ch.binary),
+          noGit: Boolean(ch.noGit)
         });
-      }else{
-        prev.add+=Number(ch.add)||0;
-        prev.del+=Number(ch.del)||0;
-        prev.binary=prev.binary||Boolean(ch.binary);
-        prev.noGit=prev.noGit&&Boolean(ch.noGit);
-        if(ch.status&&prev.status!=='added')prev.status=ch.status;
+      } else {
+        prev.add += Number(ch.add) || 0;
+        prev.del += Number(ch.del) || 0;
+        prev.binary = prev.binary || Boolean(ch.binary);
+        prev.noGit = prev.noGit && Boolean(ch.noGit);
+        if (ch.status && prev.status !== 'added') prev.status = ch.status;
       }
     }
-    for(const rawRel of turn?.edited||[]){
-      const rel=String(rawRel||'').replace(/\\/g,'/');
-      if(!rel||byName.has(rel))continue;
-      byName.set(rel,{
-        name:rel,
-        fullPath:projRoot?`${projRoot}\\${rel.replace(/\//g,'\\')}`:rel,
-        status:'modified',
-        add:0,
-        del:0,
-        binary:false,
-        noGit:true
+    for (const rawRel of turn?.edited || []) {
+      const rel = String(rawRel || '').replace(/\\/g, '/');
+      if (!rel || byName.has(rel)) continue;
+      byName.set(rel, {
+        name: rel,
+        fullPath: projRoot ? `${projRoot}\\${rel.replace(/\//g, '\\')}` : rel,
+        status: 'modified',
+        add: 0,
+        del: 0,
+        binary: false,
+        noGit: true
       });
     }
   }
   return [...byName.values()];
 }
 
-export function changesDockHtml(s,{running=false,items=[],open=true}={}){
-  if(!Array.isArray(items)||!items.length)return '';
-  const projRoot=String(s.project||'').replace(/[\\/]+$/,'');
-  let totalAdd=0,totalDel=0,hasCounts=false;
-  for(const f of items){
-    if(!f.noGit&&!f.binary){
-      totalAdd+=Number(f.add)||0;
-      totalDel+=Number(f.del)||0;
-      hasCounts=true;
+export function changesDockHtml(s, { running = false, items = [], open = true, scopeLabel = '', id = 'live', compact = false } = {}) {
+  if (!Array.isArray(items) || !items.length) return '';
+  const projRoot = String(s.project || '').replace(/[\\/]+$/, '');
+  let totalAdd = 0, totalDel = 0, hasCounts = false;
+  for (const f of items) {
+    if (!f.noGit && !f.binary) {
+      totalAdd += Number(f.add) || 0;
+      totalDel += Number(f.del) || 0;
+      hasCounts = true;
     }
   }
-  const rowsHtml=items.map(f=>{
-    const rel=String(f.name||'').replace(/\\/g,'/');
-    const base=rel.split('/').at(-1)||rel;
-    const full=f.fullPath||(projRoot?`${projRoot}\\${rel.replace(/\//g,'\\')}`:rel);
-    const st=f.status||'modified';
-    const statClass=st==='added'?'is-added':st==='deleted'?'is-deleted':'is-modified';
-    const countsHtml=f.noGit
-      ?`<span class="cd-stat cd-muted">düzenlendi</span>`
-      :f.binary
-        ?`<span class="cd-stat cd-muted">ikili</span>`
-        :`<span class="cd-stat"><span class="cd-add">+${f.add||0}</span><span class="cd-del">-${f.del||0}</span></span>`;
+  const rowsHtml = items.map(f => {
+    const rel = String(f.name || '').replace(/\\/g, '/');
+    const base = rel.split('/').at(-1) || rel;
+    const full = f.fullPath || (projRoot ? `${projRoot}\\${rel.replace(/\//g, '\\')}` : rel);
+    const st = f.status || 'modified';
+    const statClass = st === 'added' ? 'is-added' : st === 'deleted' ? 'is-deleted' : 'is-modified';
+    const countsHtml = f.noGit
+      ? `<span class="cd-stat cd-muted">düzenlendi</span>`
+      : f.binary
+        ? `<span class="cd-stat cd-muted">ikili</span>`
+        : `<span class="cd-stat"><span class="cd-add">+${f.add || 0}</span><span class="cd-del">-${f.del || 0}</span></span>`;
     return `<div class="changes-dock-row ${statClass}" data-cd-file="${esc(rel)}">
       <button type="button" class="cd-row-main" data-cd-open="${esc(rel)}" title="Değişikliği incele: ${esc(full)}">
         <span class="cd-dot ${statClass}" aria-hidden="true"><i></i></span>
@@ -107,143 +109,145 @@ export function changesDockHtml(s,{running=false,items=[],open=true}={}){
     </div>`;
   }).join('');
 
-  const totalCountsHtml=hasCounts
-    ?`<span class="cd-bar-counts"><span class="cd-add">+${totalAdd}</span><span class="cd-del">-${totalDel}</span></span>`
-    :'';
+  const totalCountsHtml = hasCounts
+    ? `<span class="cd-bar-counts"><span class="cd-add">+${totalAdd}</span><span class="cd-del">-${totalDel}</span></span>`
+    : '';
+  const label = scopeLabel || (running ? 'Aktif görev' : 'Bu görev');
 
-  return `<section class="changes-dock is-in-thread${open?' is-open':''}${running?' is-live':''}" aria-label="Bu oturumda değişen dosyalar">
-    <div class="changes-dock-list" ${open?'':'hidden'}>${rowsHtml}</div>
+  return `<section class="changes-dock is-in-thread${compact ? ' is-per-task' : ''}${open ? ' is-open' : ''}${running ? ' is-live' : ''}" data-cd-id="${esc(id)}" aria-label="${esc(label)} değişen dosyalar">
     <div class="changes-dock-bar">
       <button type="button" class="cd-bar-toggle" data-cd-toggle aria-expanded="${open}">
         ${icon('file-diff')}
-        <strong>${items.length} Değişen Dosya</strong>
+        <strong>${items.length} dosya değişti</strong>
         ${totalCountsHtml}
-        ${running?'<span class="cd-live-pill"><i></i>Canlı</span>':'<span class="cd-scope-hint">Bu oturum</span>'}
-        <span class="cd-chev">${icon(open?'chevron-down':'chevron-up')}</span>
+        ${running ? '<span class="cd-live-pill"><i></i>Canlı</span>' : ''}
+        <span class="cd-chev">${icon(open ? 'chevron-down' : 'chevron-right')}</span>
       </button>
+      <button type="button" class="cd-review-btn" data-cd-toggle title="Değişiklikleri incele">${icon('files')}<span>İncele</span></button>
     </div>
+    <div class="changes-dock-list" ${open ? '' : 'hidden'}>${rowsHtml}</div>
   </section>`;
 }
 
-const starters={
-  team:[
-    ['list-checks','Plan çıkar','Görevleri ekibe dağıt ve her adım için kabul ölçütü oluştur','Bu iş için bir plan çıkar. Görevleri ekibe dağıt ve her adımın kabul ölçütünü yaz: '],
-    ['git-pull-request','Değişiklikleri incele','Son değişiklikleri ekipçe tara ve bulguları önem sırasıyla özetle','Projedeki son değişiklikleri ekipçe inceleyin. Bulguları önem sırasıyla özetleyin.'],
-    ['clipboard-check','Teslimi doğrula','Kontrolleri çalıştırıp sonucu net bir rapor olarak sun','Mevcut işi doğrulayın. Yapabildiğiniz kontrolleri çalıştırın ve sonuçları raporlayın.']
+const starters = {
+  team: [
+    ['list-checks', 'Plan çıkar', 'Görevleri ekibe dağıt ve her adım için kabul ölçütü oluştur', 'Bu iş için bir plan çıkar. Görevleri ekibe dağıt ve her adımın kabul ölçütünü yaz: '],
+    ['git-pull-request', 'Değişiklikleri incele', 'Son değişiklikleri ekipçe tara ve bulguları önem sırasıyla özetle', 'Projedeki son değişiklikleri ekipçe inceleyin. Bulguları önem sırasıyla özetleyin.'],
+    ['clipboard-check', 'Teslimi doğrula', 'Kontrolleri çalıştırıp sonucu net bir rapor olarak sun', 'Mevcut işi doğrulayın. Yapabildiğiniz kontrolleri çalıştırın ve sonuçları raporlayın.']
   ],
-  agent:[
-    ['compass','Projeyi tanı','Klasör yapısını ve temel bileşenleri hızlıca özetle','Projenin yapısını ve başlıca bileşenlerini özetle.'],
-    ['search','Bir konuyu araştır','Kod tabanını inceleyip bulguları dayanaklarıyla raporla','Şu konuyu incele ve bulgularını dayanaklarıyla özetle: '],
-    ['lightbulb','Yaklaşım öner','Uygulanabilir bir çözüm planı ve risk analizini çıkar','Şu iş için uygulanabilir bir yaklaşım öner ve riskleri belirt: ']
+  agent: [
+    ['compass', 'Projeyi tanı', 'Klasör yapısını ve temel bileşenleri hızlıca özetle', 'Projenin yapısını ve başlıca bileşenlerini özetle.'],
+    ['search', 'Bir konuyu araştır', 'Kod tabanını inceleyip bulguları dayanaklarıyla raporla', 'Şu konuyu incele ve bulgularını dayanaklarıyla özetle: '],
+    ['lightbulb', 'Yaklaşım öner', 'Uygulanabilir bir çözüm planı ve risk analizini çıkar', 'Şu iş için uygulanabilir bir yaklaşım öner ve riskleri belirt: ']
   ]
 };
 
-const stampClock=t=>new Date(t).toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+const stampClock = t => new Date(t).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
 // Leading "@Member" in team messages is shown as a chip; the rest stays escaped text.
-const tagged=(text,members)=>{const id=mentionTarget(text,members),a=id&&members.find(m=>m.id===id);if(!a)return esc(text);const lead=text.length-text.trimStart().length,end=lead+1+a.name.length;return esc(text.slice(0,lead))+'<span class="mention-chip">@'+esc(a.name)+'</span>'+esc(text.slice(end))};
+const tagged = (text, members) => { const id = mentionTarget(text, members), a = id && members.find(m => m.id === id); if (!a) return esc(text); const lead = text.length - text.trimStart().length, end = lead + 1 + a.name.length; return esc(text.slice(0, lead)) + '<span class="mention-chip">@' + esc(a.name) + '</span>' + esc(text.slice(end)) };
 
-const inlineFmt=str=>esc(str)
-  .replace(/`([^`\n]+)`/g,'<code class="msg-inline-code">$1</code>')
-  .replace(/\*\*([^*\n]+)\*\*/g,'<strong>$1</strong>');
+const inlineFmt = str => esc(str)
+  .replace(/`([^`\n]+)`/g, '<code class="msg-inline-code">$1</code>')
+  .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
 
-function formatRichProse(block){
-  const lines=String(block||'').split('\n');
-  let out='';
-  for(const line of lines){
-    const trimmed=line.trim();
-    if(!trimmed){out+='<div class="rpt-gap"></div>';continue}
-    const sub=/^\s{2,}[-•*]\s+(.+)$/.exec(line);
-    if(sub){out+=`<div class="rpt-subbullet"><i class="rpt-ring"></i><div>${inlineFmt(sub[1])}</div></div>`;continue}
-    const bul=/^[-•*]\s+(.+)$/.exec(trimmed);
-    if(bul){out+=`<div class="rpt-bullet"><i class="rpt-dot"></i><div>${inlineFmt(bul[1])}</div></div>`;continue}
-    const num=/^(\d+\.)\s+(.+)$/.exec(trimmed);
-    if(num){out+=`<div class="rpt-num"><span class="rpt-no">${esc(num[1])}</span><div>${inlineFmt(num[2])}</div></div>`;continue}
-    const h=/^#{1,3}\s+(.+)$/.exec(trimmed);
-    if(h){out+=`<h4 class="rpt-h">${inlineFmt(h[1])}</h4>`;continue}
-    out+=`<p class="rpt-p">${inlineFmt(trimmed)}</p>`;
+function formatRichProse(block) {
+  const lines = String(block || '').split('\n');
+  let out = '';
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) { out += '<div class="rpt-gap"></div>'; continue }
+    const sub = /^\s{2,}[-•*]\s+(.+)$/.exec(line);
+    if (sub) { out += `<div class="rpt-subbullet"><i class="rpt-ring"></i><div>${inlineFmt(sub[1])}</div></div>`; continue }
+    const bul = /^[-•*]\s+(.+)$/.exec(trimmed);
+    if (bul) { out += `<div class="rpt-bullet"><i class="rpt-dot"></i><div>${inlineFmt(bul[1])}</div></div>`; continue }
+    const num = /^(\d+\.)\s+(.+)$/.exec(trimmed);
+    if (num) { out += `<div class="rpt-num"><span class="rpt-no">${esc(num[1])}</span><div>${inlineFmt(num[2])}</div></div>`; continue }
+    const h = /^#{1,3}\s+(.+)$/.exec(trimmed);
+    if (h) { out += `<h4 class="rpt-h">${inlineFmt(h[1])}</h4>`; continue }
+    out += `<p class="rpt-p">${inlineFmt(trimmed)}</p>`;
   }
   return out;
 }
 
-export function formatRichReport(text){
-  const src=String(text||'');
-  if(!src.includes('```'))return formatRichProse(src);
-  const parts=src.split(/```([^\n`]*)\n?([\s\S]*?)```/g);
-  let out='';
-  for(let i=0;i<parts.length;i++){
-    if(i%3===0){if(parts[i])out+=formatRichProse(parts[i])}
-    else if(i%3===1){
-      const rawTag=(parts[i]||'').trim();
-      const [first='',second='']=rawTag.split(/\s+/);
-      const isFile=/[./]/.test(first);
-      const title=isFile?first:(second||first||'kod');
-      const lang=isFile?(first.split('.').pop()||'kod'):(first||'kod');
-      const code=String(parts[i+1]||'').replace(/\n$/,'');
-      out+=`<div class="code-card"><div class="code-card-head"><span class="code-card-title"><i class="dot"></i><b>${esc(title)}</b><small>${esc(lang)}</small></span><button type="button" class="code-copy-btn" data-copy-code>${icon('copy')}<span>Kopyala</span></button></div><pre><code>${esc(code)}</code></pre></div>`;
+export function formatRichReport(text) {
+  const src = String(text || '');
+  if (!src.includes('```')) return formatRichProse(src);
+  const parts = src.split(/```([^\n`]*)\n?([\s\S]*?)```/g);
+  let out = '';
+  for (let i = 0; i < parts.length; i++) {
+    if (i % 3 === 0) { if (parts[i]) out += formatRichProse(parts[i]) }
+    else if (i % 3 === 1) {
+      const rawTag = (parts[i] || '').trim();
+      const [first = '', second = ''] = rawTag.split(/\s+/);
+      const isFile = /[./]/.test(first);
+      const title = isFile ? first : (second || first || 'kod');
+      const lang = isFile ? (first.split('.').pop() || 'kod') : (first || 'kod');
+      const code = String(parts[i + 1] || '').replace(/\n$/, '');
+      out += `<div class="code-card"><div class="code-card-head"><span class="code-card-title"><i class="dot"></i><b>${esc(title)}</b><small>${esc(lang)}</small></span><button type="button" class="code-copy-btn" data-copy-code>${icon('copy')}<span>Kopyala</span></button></div><pre><code>${esc(code)}</code></pre></div>`;
       i++;
     }
   }
   return out;
 }
 
-export function extractSummary(raw){
-  const clean=String(raw||'').replace(/```[\s\S]*?```/g,'').trim();
-  const lines=clean.split('\n').map(l=>l.trim()).filter(Boolean);
-  if(!lines.length)return {headline:'',collapsible:false};
-  const first=lines[0].replace(/^#{1,3}\s+/,'').replace(/^[-•*]\s+/,'').replace(/\*\*/g,'').replace(/`/g,'');
-  const second=lines[1]&&!/^[-•*#\d]/.test(lines[1])?lines[1].replace(/\*\*/g,'').replace(/`/g,''):'';
-  const isLong=lines.length>=4||clean.length>220||/```/.test(raw)||/^[-•*]\s+/m.test(raw);
-  let headline=first;
-  if(first.length<95&&second&&!/^LEAD KARARI:/i.test(second))headline=first+' '+second;
-  if(headline.length>210)headline=headline.slice(0,207)+'…';
-  return {headline,collapsible:isLong};
+export function extractSummary(raw) {
+  const clean = String(raw || '').replace(/```[\s\S]*?```/g, '').trim();
+  const lines = clean.split('\n').map(l => l.trim()).filter(Boolean);
+  if (!lines.length) return { headline: '', collapsible: false };
+  const first = lines[0].replace(/^#{1,3}\s+/, '').replace(/^[-•*]\s+/, '').replace(/\*\*/g, '').replace(/`/g, '');
+  const second = lines[1] && !/^[-•*#\d]/.test(lines[1]) ? lines[1].replace(/\*\*/g, '').replace(/`/g, '') : '';
+  const isLong = lines.length >= 4 || clean.length > 220 || /```/.test(raw) || /^[-•*]\s+/m.test(raw);
+  let headline = first;
+  if (first.length < 95 && second && !/^LEAD KARARI:/i.test(second)) headline = first + ' ' + second;
+  if (headline.length > 210) headline = headline.slice(0, 207) + '…';
+  return { headline, collapsible: isLong };
 }
 
-function renderMessageTrace(s,m,a,isLead,isDetailed){
-  if(!m.task)return '';
-  const allEvents=s.feed.filter(e=>e.task===m.task);
-  const ownEvents=a?allEvents.filter(e=>!e.agent||e.agent===a.id):allEvents;
-  const events=ownEvents.length?ownEvents:allEvents;
-  if(!events.length)return '';
-  const steps=collectSteps(events,m.task);
-  if(!steps.length)return '';
-  const counts={okuma:0,arama:0,düzenleme:0,düşünme:0,test:0,komut:0};
-  for(const st of steps)if(st.kind in counts)counts[st.kind]++;
-  const statPills=[
-    counts.okuma&&`${counts.okuma} okuma`,
-    counts.arama&&`${counts.arama} tarama`,
-    counts.düzenleme&&`${counts.düzenleme} düzenleme`,
-    counts.düşünme&&`${counts.düşünme} düşünme`,
-    counts.test&&`${counts.test} test`,
-    counts.komut&&`${counts.komut} komut`
+function renderMessageTrace(s, m, a, isLead, isDetailed) {
+  if (!m.task) return '';
+  const allEvents = s.feed.filter(e => e.task === m.task);
+  const ownEvents = a ? allEvents.filter(e => !e.agent || e.agent === a.id) : allEvents;
+  const events = ownEvents.length ? ownEvents : allEvents;
+  if (!events.length) return '';
+  const steps = collectSteps(events, m.task);
+  if (!steps.length) return '';
+  const counts = { okuma: 0, arama: 0, düzenleme: 0, düşünme: 0, test: 0, komut: 0 };
+  for (const st of steps) if (st.kind in counts) counts[st.kind]++;
+  const statPills = [
+    counts.okuma && `${counts.okuma} okuma`,
+    counts.arama && `${counts.arama} tarama`,
+    counts.düzenleme && `${counts.düzenleme} düzenleme`,
+    counts.düşünme && `${counts.düşünme} düşünme`,
+    counts.test && `${counts.test} test`,
+    counts.komut && `${counts.komut} komut`
   ].filter(Boolean);
-  const lastStep=steps.at(-1);
-  const warnStep=steps.findLast(st=>st.kind==='hata'||st.kind==='kaldı');
-  const previewStep=warnStep||lastStep;
-  const previewText=previewStep?(previewStep.target||previewStep.rest||previewStep.title||''):'';
-  const traceId=`tr-${m.id||m.task}`;
-  const lastTime=events.at(-1)?.time||m.time;
-  const agentName=isLead?'Lead':(a?.name||'Ajan');
-  const rows=steps.map(st=>{
-    const [ico]=STEP_META[st.kind]||STEP_META.diğer;
-    const what=st.type==='tool'?st.target:(st.title||st.rest||'');
-    const rel=st.kind==='düzenleme'&&projectRel(st.target,s.project);
-    const targetHtml=rel?fileLink(rel,String(what).slice(0,140)):what?`<span class="trace-step-text">${esc(String(what).slice(0,180))}</span>`:'';
-    const detail=st.rest&&st.rest!==what?st.rest:'';
-    return `<li class="trace-step trace-${esc(st.kind)}"><span class="trace-step-ico">${icon(ico)}</span><div class="trace-step-body"><div class="trace-step-line"><span class="trace-step-lbl">${statusHtml(st)}</span>${targetHtml}${st.count>1?`<small class="trace-step-cnt">×${st.count}</small>`:''}<time>${stampClock(st.time)}</time></div>${detail?`<details class="trace-step-detail"><summary>${icon('chevron-right')}Ayrıntı</summary><pre>${esc(detail.slice(0,900))}</pre></details>`:''}</div></li>`;
+  const lastStep = steps.at(-1);
+  const warnStep = steps.findLast(st => st.kind === 'hata' || st.kind === 'kaldı');
+  const previewStep = warnStep || lastStep;
+  const previewText = previewStep ? (previewStep.target || previewStep.rest || previewStep.title || '') : '';
+  const traceId = `tr-${m.id || m.task}`;
+  const lastTime = events.at(-1)?.time || m.time;
+  const agentName = isLead ? 'Lead' : (a?.name || 'Ajan');
+  const rows = steps.map(st => {
+    const [ico] = STEP_META[st.kind] || STEP_META.diğer;
+    const what = st.type === 'tool' ? st.target : (st.title || st.rest || '');
+    const rel = st.kind === 'düzenleme' && projectRel(st.target, s.project);
+    const targetHtml = rel ? fileLink(rel, String(what).slice(0, 140)) : what ? `<span class="trace-step-text">${esc(String(what).slice(0, 180))}</span>` : '';
+    const detail = st.rest && st.rest !== what ? st.rest : '';
+    return `<li class="trace-step trace-${esc(st.kind)}"><span class="trace-step-ico">${icon(ico)}</span><div class="trace-step-body"><div class="trace-step-line"><span class="trace-step-lbl">${statusHtml(st)}</span>${targetHtml}${st.count > 1 ? `<small class="trace-step-cnt">×${st.count}</small>` : ''}<time>${stampClock(st.time)}</time></div>${detail ? `<details class="trace-step-detail"><summary>${icon('chevron-right')}Ayrıntı</summary><pre>${esc(detail.slice(0, 900))}</pre></details>` : ''}</div></li>`;
   }).join('');
 
-  return `<details class="msg-trace-card${isDetailed?' is-detailed':''}${isLead?' is-lead':''}" data-trace-id="${esc(traceId)}"${isDetailed?' open':''}>
+  return `<details class="msg-trace-card${isDetailed ? ' is-detailed' : ''}${isLead ? ' is-lead' : ''}" data-trace-id="${esc(traceId)}"${isDetailed ? ' open' : ''}>
     <summary>
       <span class="trace-chev">${icon('chevron-right')}</span>
-      <span class="trace-badge-ico">${icon(isLead?'crown':'sparkles')}</span>
+      <span class="trace-badge-ico">${icon(isLead ? 'crown' : 'sparkles')}</span>
       <strong class="trace-agent">${esc(agentName)}</strong>
       <span class="trace-count">${steps.length} adım</span>
       ${isDetailed
-        ? `<span class="trace-stats">${statPills.map(p=>`<span class="trace-stat-pill">${esc(p)}</span>`).join('')}</span>`
-        : `<span class="trace-preview">${esc(previewText.slice(0,110))}</span>`
-      }
+      ? `<span class="trace-stats">${statPills.map(p => `<span class="trace-stat-pill">${esc(p)}</span>`).join('')}</span>`
+      : `<span class="trace-preview">${esc(previewText.slice(0, 110))}</span>`
+    }
       <time class="trace-time">${stampClock(lastTime)}</time>
     </summary>
     <div class="trace-body">
@@ -252,158 +256,179 @@ function renderMessageTrace(s,m,a,isLead,isDetailed){
   </details>`;
 }
 
-export function chatView(s,target,draft,messages,session='',settings={},directory=''){
-  const team=s.teams.find(t=>t.id===target);
-  const person=s.agents.find(a=>a.id===target);
-  const members=team?team.members.map(id=>s.agents.find(a=>a.id===id)).filter(Boolean):person?[person]:[];
-  const activeMembers=members.filter(a=>a.enabled&&!team?.paused?.includes(a.id));
-  const name=team?.name||(person?memberDisplay(s,person).independentLabel:'Sohbet seç');
-  const leader=members.find(a=>a.id===team?.lead);
-  const leaderDisp=leader&&team?memberDisplay(s,leader,team):null;
-  const active=members.filter(a=>s.busy[a.id]).length;
-  const running=s.tasks.find(t=>s.running.includes(t.id)&&t.target===target);
-  const question=s.decisions.find(d=>d.status==='Yanıt bekleniyor'&&s.tasks.some(t=>t.id===d.task&&t.target===target));
-  const pendingPlan=s.decisions.find(d=>d.kind==='plan'&&d.status==='Onay bekliyor'&&s.tasks.some(t=>t.id===d.task&&t.target===target));
-  const lastTask=s.tasks.filter(t=>t.target===target&&!t.queued&&(t.session||'')===(session||'')).at(-1),issue=lastTask?.error;
-  const isDetailed=activityView()==='detayli';
-  const faces=members.slice(0,4).map(avatar).join('');
-  const prompts=starters[team?'team':'agent'].map(([k,label,desc,value])=>`<button type="button" data-action="chatPrompt" class="chat-starter" data-prompt="${esc(value)}"><span class="chat-starter-top"><b>${esc(label)}</b><span class="chat-starter-ico">${icon(k)}</span></span><span class="chat-starter-desc">${esc(desc)}</span></button>`).join('');
-  const welcome=`<div class="chat-welcome"><div class="chat-emblem">${team?'<span class="chat-avatar-stack">'+faces+'</span>':person?avatar(person):icon('messages-square')}</div><h2>${esc(team?team.name+' ile çalış':person?memberDisplay(s,person).independentLabel:'Bir sohbet seç')}</h2><p>${team?'Görevi tüm ekibe ver ya da @ ile tek bir üyeyi seçip bağımsız çalıştır.':'Bağımsız ajanla doğrudan konuş, dosya bağla veya görev ver.'}</p>${target?'<div class="chat-starters">'+prompts+'</div>':''}</div>`;
-  const soloAvailable=s.agents.filter(a=>a.enabled&&!teamOf(s,a.id));
-  const modeCards='<div class="chat-mode-cards is-triple">'
-    +btn('newNormalChat','<b>Normal Sohbet</b><small>Ajansız doğrudan CLI</small>','terminal','')
-    +(soloAvailable.length
-      ?btn('channel','<b>Bireysel</b><small>Bağımsız ajanla çalış</small>','message-square',!team?'active':'',idAttr((person&&!teamOf(s,person.id)?person:soloAvailable[0]).id))
-      :btn('agent','<b>Bireysel</b><small>Bağımsız ajan oluştur</small>','user-plus',''))
-    +(s.teams.length
-      ?btn('channel','<b>Ekip</b><small>Lider veya @üye çalışır</small>','users',team?'active':'',idAttr(team?.id||s.teams[0].id))
-      :btn('roomAdd','<b>Ekip</b><small>Yeni takım kur</small>','users',''))+'</div>';
+export function chatView(s, target, draft, messages, session = '', settings = {}, directory = '') {
+  const team = s.teams.find(t => t.id === target);
+  const person = s.agents.find(a => a.id === target);
+  const members = team ? team.members.map(id => s.agents.find(a => a.id === id)).filter(Boolean) : person ? [person] : [];
+  const activeMembers = members.filter(a => a.enabled && !team?.paused?.includes(a.id));
+  const name = team?.name || (person ? memberDisplay(s, person).independentLabel : 'Sohbet seç');
+  const leader = members.find(a => a.id === team?.lead);
+  const leaderDisp = leader && team ? memberDisplay(s, leader, team) : null;
+  const active = members.filter(a => s.busy[a.id]).length;
+  const running = s.tasks.find(t => s.running.includes(t.id) && t.target === target);
+  const question = s.decisions.find(d => d.status === 'Yanıt bekleniyor' && s.tasks.some(t => t.id === d.task && t.target === target));
+  const pendingPlan = s.decisions.find(d => d.kind === 'plan' && d.status === 'Onay bekliyor' && s.tasks.some(t => t.id === d.task && t.target === target));
+  const lastTask = s.tasks.filter(t => t.target === target && !t.queued && (t.session || '') === (session || '')).at(-1), issue = lastTask?.error;
+  const isDetailed = activityView() === 'detayli';
+  const faces = members.slice(0, 4).map(avatar).join('');
+  const prompts = starters[team ? 'team' : 'agent'].map(([k, label, desc, value]) => `<button type="button" data-action="chatPrompt" class="chat-starter" data-prompt="${esc(value)}"><span class="chat-starter-top"><b>${esc(label)}</b><span class="chat-starter-ico">${icon(k)}</span></span><span class="chat-starter-desc">${esc(desc)}</span></button>`).join('');
+  const welcome = `<div class="chat-welcome"><div class="chat-emblem">${team ? '<span class="chat-avatar-stack">' + faces + '</span>' : person ? avatar(person) : icon('messages-square')}</div><h2>${esc(team ? team.name + ' ile çalış' : person ? memberDisplay(s, person).independentLabel : 'Bir sohbet seç')}</h2><p>${team ? 'Görevi tüm ekibe ver ya da @ ile tek bir üyeyi seçip bağımsız çalıştır.' : 'Bağımsız ajanla doğrudan konuş, dosya bağla veya görev ver.'}</p>${target ? '<div class="chat-starters">' + prompts + '</div>' : ''}</div>`;
+  const soloAvailable = s.agents.filter(a => a.enabled && !teamOf(s, a.id));
+  const modeCards = '<div class="chat-mode-cards is-triple">'
+    + btn('newNormalChat', '<b>Normal Sohbet</b><small>Ajansız doğrudan CLI</small>', 'terminal', '')
+    + (soloAvailable.length
+      ? btn('channel', '<b>Bireysel</b><small>Bağımsız ajanla çalış</small>', 'message-square', !team ? 'active' : '', idAttr((person && !teamOf(s, person.id) ? person : soloAvailable[0]).id))
+      : btn('agent', '<b>Bireysel</b><small>Bağımsız ajan oluştur</small>', 'user-plus', ''))
+    + (s.teams.length
+      ? btn('channel', '<b>Ekip</b><small>Lider veya @üye çalışır</small>', 'users', team ? 'active' : '', idAttr(team?.id || s.teams[0].id))
+      : btn('roomAdd', '<b>Ekip</b><small>Yeni takım kur</small>', 'users', '')) + '</div>';
 
-  const soloMember=team&&settings.soloMember?activeMembers.find(a=>a.id===settings.soloMember):null;
-  const soloMemberDisp=soloMember?memberDisplay(s,soloMember,team):null;
+  const soloMember = team && settings.soloMember ? activeMembers.find(a => a.id === settings.soloMember) : null;
+  const soloMemberDisp = soloMember ? memberDisplay(s, soloMember, team) : null;
 
-  const teamTargetPicker=team?`<details class="chat-recipient team-target-pick">
+  const teamTargetPicker = team ? `<details class="chat-recipient team-target-pick">
     <summary aria-label="Ekip içi görev hedefi" title="Tüm ekibe veya tek bir üyeye görev ver">
-      ${soloMember?avatar(soloMember)+`<span class="team-target-label"><small>Tek ajan</small><b>@${esc(soloMember.name)}</b></span>`:`${icon('users')}<span class="team-target-label"><small>Görev hedefi</small><b>Tüm ekip</b></span>`}
+      ${soloMember ? avatar(soloMember) + `<span class="team-target-label"><small>Tek ajan</small><b>@${esc(soloMember.name)}</b></span>` : `${icon('users')}<span class="team-target-label"><small>Görev hedefi</small><b>Tüm ekip</b></span>`}
       ${icon('chevrons-up-down')}
     </summary>
     <div class="chat-recipient-pop">
       <div class="pop-head"><span>Görev hedefi seç</span><em>Aynı oturumda</em></div>
       <div class="chat-recipient-list">
-        ${btn('pickTeamMember',`<span class="session-team-ico is-mini">${icon('users')}</span><span><b>Tüm ekip</b><small>Lider planlar ve işi ekibe dağıtır</small></span>`,'',!soloMember?'listbtn active':'listbtn','data-member=""')}
-        ${activeMembers.map(a=>{const md=memberDisplay(s,a,team);return btn('pickTeamMember',avatar(a)+`<span class="member-stack"><small class="member-role-top">${esc(md.roleTop)}</small><b>${esc(md.nameBottom)}</b></span>`,'',soloMember?.id===a.id?'listbtn active':'listbtn','data-member="'+esc(a.id)+'"')}).join('')}
+        ${btn('pickTeamMember', `<span class="session-team-ico is-mini">${icon('users')}</span><span><b>Tüm ekip</b><small>Lider planlar ve işi ekibe dağıtır</small></span>`, '', !soloMember ? 'listbtn active' : 'listbtn', 'data-member=""')}
+        ${activeMembers.map(a => { const md = memberDisplay(s, a, team); return btn('pickTeamMember', avatar(a) + `<span class="member-stack"><small class="member-role-top">${esc(md.roleTop)}</small><b>${esc(md.nameBottom)}</b></span>`, '', soloMember?.id === a.id ? 'listbtn active' : 'listbtn', 'data-member="' + esc(a.id) + '"') }).join('')}
       </div>
       <small class="chat-agent-hint">Tek üye seçildiğinde yalnızca o ajan bağımsız çalışır, testlerini yapar ve rapor sunar.</small>
     </div>
-  </details>${soloMember?btn('pickTeamMember','Tüm ekibe dön','x','mini subtle team-target-clear','data-member=""'):''}`:'';
+  </details>${soloMember ? btn('pickTeamMember', 'Tüm ekibe dön', 'x', 'mini subtle team-target-clear', 'data-member=""') : ''}` : '';
 
-  const recipients=[...s.teams.map(t=>({id:t.id,name:t.name,label:'Ekip · '+t.members.length+' üye'})),...s.agents.filter(a=>a.enabled&&!teamOf(s,a.id)).map(a=>({...a,label:memberDisplay(s,a).roleTitle+' · '+registry[a.engine].name}))];
-  const picker='<details class="chat-recipient"><summary aria-label="Alıcı seç">'+icon('at-sign')+' '+esc(name)+'</summary><div class="chat-recipient-pop"><input id="recipientSearch" placeholder="Alıcı ara" aria-label="Alıcı ara"><div class="chat-recipient-list">'+recipients.map(a=>btn('channel',(a.engine?avatar(a):icon('users'))+'<span><b>'+esc(a.name)+'</b><small>'+esc(a.label)+'</small></span>','','listbtn','data-recipient="'+esc(a.name)+'" '+idAttr(a.id))).join('')+'</div></div></details>';
+  const recipients = [...s.teams.map(t => ({ id: t.id, name: t.name, label: 'Ekip · ' + t.members.length + ' üye' })), ...s.agents.filter(a => a.enabled && !teamOf(s, a.id)).map(a => ({ ...a, label: memberDisplay(s, a).roleTitle + ' · ' + registry[a.engine].name }))];
+  const picker = '<details class="chat-recipient"><summary aria-label="Alıcı seç">' + icon('at-sign') + ' ' + esc(name) + '</summary><div class="chat-recipient-pop"><input id="recipientSearch" placeholder="Alıcı ara" aria-label="Alıcı ara"><div class="chat-recipient-list">' + recipients.map(a => btn('channel', (a.engine ? avatar(a) : icon('users')) + '<span><b>' + esc(a.name) + '</b><small>' + esc(a.label) + '</small></span>', '', 'listbtn', 'data-recipient="' + esc(a.name) + '" ' + idAttr(a.id))).join('') + '</div></div></details>';
 
-  const viewBar=messages.length?`<div class="chat-view-bar">
+  const viewBar = messages.length ? `<div class="chat-view-bar">
     <div class="chat-view-bar-left">
-      <i class="dot ${isDetailed?'is-det':'is-sum'}"></i>
-      <span>${isDetailed?'<strong>Detaylı mod</strong> · Ajan adımları, araç çağrıları, ayrıntılar ve kod blokları':'<strong>Özet modu</strong> · Canlı kısa ajan durumu ve temiz özet raporları'}</span>
+      <i class="dot ${isDetailed ? 'is-det' : 'is-sum'}"></i>
+      <span>${isDetailed ? '<strong>Detaylı mod</strong> · Ajan adımları, araç çağrıları, ayrıntılar ve kod blokları' : '<strong>Özet modu</strong> · Canlı kısa ajan durumu ve temiz özet raporları'}</span>
     </div>
     <div class="chat-view-bar-switch" role="group" aria-label="Sohbet görünüm modu">
-      <button type="button" data-activity-view="ozet" class="${!isDetailed?'active':''}" aria-pressed="${!isDetailed}">Özet</button>
-      <button type="button" data-activity-view="detayli" class="${isDetailed?'active':''}" aria-pressed="${isDetailed}">Detaylı</button>
+      <button type="button" data-activity-view="ozet" class="${!isDetailed ? 'active' : ''}" aria-pressed="${!isDetailed}">Özet</button>
+      <button type="button" data-activity-view="detayli" class="${isDetailed ? 'active' : ''}" aria-pressed="${isDetailed}">Detaylı</button>
     </div>
-  </div>`:'';
+  </div>`: '';
 
-  const history=messages.map(m=>{
-    const a=s.agents.find(a=>a.id===m.who),own=m.who==='user';
-    const taskObj=m.task?s.tasks.find(t=>t.id===m.task):null;
-    const raw=describe(own&&taskObj&&m.text===taskObj.title+'\n'+taskObj.description&&taskObj.description.startsWith(taskObj.title)?taskObj.description:m.text);
-    if(own){
-      const soloBanner=team&&taskObj?.mention?(()=>{const ma=members.find(x=>x.id===taskObj.mention);return ma?`<span class="solo-task-pill">${icon('user-check')}Tek ajan: ${esc(ma.name)}${taskObj.soloConsult?' · danışma açık':''}</span>`:''})():'';
-      return `<article class="conversation-message is-user" data-who="user"><div class="message-avatar">${icon('user-round')}</div><div class="message-content"><div class="message-meta"><strong>Sen</strong>${soloBanner}<time>${stamp(m.time)}</time></div><div class="message-text">${tagged(raw,team?members:[])}</div>${m.task?'<div class="reply-tools">'+btn('sessionFork','Buradan çatalla','git-branch','mini',idAttr(m.task))+'</div>':''}${messageContext(taskObj)}</div></article>`;
+  const lastAgentMsgByTask = new Map();
+  for (const m of messages) { if (m.who !== 'user' && m.task) lastAgentMsgByTask.set(m.task, m.id || m.time) }
+  const openDocks = settings.openChangeDocks instanceof Set ? settings.openChangeDocks : new Set();
+
+  const history = messages.map((m, msgIdx) => {
+    const a = s.agents.find(a => a.id === m.who), own = m.who === 'user';
+    const taskObj = m.task ? s.tasks.find(t => t.id === m.task) : null;
+    const raw = describe(own && taskObj && m.text === taskObj.title + '\n' + taskObj.description && taskObj.description.startsWith(taskObj.title) ? taskObj.description : m.text);
+    if (own) {
+      const soloBanner = team && taskObj?.mention ? (() => { const ma = members.find(x => x.id === taskObj.mention); return ma ? `<span class="solo-task-pill">${icon('user-check')}Tek ajan: ${esc(ma.name)}${taskObj.soloConsult ? ' · danışma açık' : ''}</span>` : '' })() : '';
+      const anchorId = 'turn-' + String(m.id || m.task || msgIdx);
+      return `<article class="conversation-message is-user" data-who="user" data-turn-anchor="${esc(anchorId)}"><div class="message-avatar">${icon('user-round')}</div><div class="message-content"><div class="message-meta"><strong>Sen</strong>${soloBanner}<time>${stamp(m.time)}</time></div>${messageImages(taskObj)}<div class="message-text">${tagged(raw, team ? members : [])}</div>${m.task ? '<div class="reply-tools">' + btn('sessionFork', 'Buradan çatalla', 'git-branch', 'mini', idAttr(m.task)) + '</div>' : ''}${messageContext(taskObj)}</div></article>`;
     }
-    const isLead=Boolean(team&&a&&a.id===team.lead);
-    const md=a?memberDisplay(s,a,team):null;
-    const traceHtml=renderMessageTrace(s,m,a,isLead,isDetailed);
-    const {headline,collapsible}=extractSummary(raw);
-    const isSoloMemberTurn=Boolean(team&&taskObj&&(taskObj.soloAgent||taskObj.mention)&&a&&a.id===(taskObj.soloAgent||taskObj.mention));
-    const badgeLabel=isSoloMemberTurn?'Tek ajan raporu':isLead?'Lead kararı':(team?'Üye raporu':'Özet rapor');
-    const reportId=`rp-${m.id||m.time}`;
-    const displayName=team&&md?`${md.roleTop} · ${md.nameBottom}`:(md?md.independentLabel:'Katman');
-    const guestTag=a&&person?`<span class="message-agent-tag${a.id!==person.id?' is-guest':''}" title="Yanıtlayan ajan">${esc(registry[a.engine]?.name||a.engine)}${a.id!==person.id?' · konuk':''}</span>`:'';
-    const richBody=formatRichReport(raw);
-    const cardBody=!isDetailed&&collapsible
-      ?`<p class="report-headline">${esc(headline)}</p><div class="report-divider"></div><details class="report-accordion" data-report-id="${esc(reportId)}"><summary>${icon('chevron-right')}<span>Raporun tamamı</span></summary><div class="report-full-body">${richBody}</div></details>`
-      :`<div class="report-full-body">${richBody}</div>`;
-    const canHandoff=Boolean(isSoloMemberTurn&&taskObj?.status==='Bitti'&&!s.running.includes(taskObj.id));
-    const soloFollowBar=canHandoff?`<div class="solo-handoff-bar" role="group" aria-label="Tek ajan sonrası karar">
+    const isLead = Boolean(team && a && a.id === team.lead);
+    const md = a ? memberDisplay(s, a, team) : null;
+    const traceHtml = renderMessageTrace(s, m, a, isLead, isDetailed);
+    const isFinalTaskMsg = Boolean(taskObj && (m.id || m.time) === lastAgentMsgByTask.get(taskObj.id) && !(s.running || []).includes(taskObj.id));
+    const taskDurationMs = isFinalTaskMsg ? ((s.feed || []).filter(e => e.task === taskObj.id && e.type === 'turn-end').reduce((sum, e) => sum + (Number(e.durationMs) || 0), 0) || Math.max(0, (m.time || 0) - (taskObj.created || 0))) : 0;
+    const taskStepsHtml = isFinalTaskMsg && taskObj?.todos?.items?.length
+      ? renderTaskStepsPill({ items: taskObj.todos.items, durationMs: taskDurationMs, id: 'ts-' + taskObj.id, title: taskObj.title })
+      : '';
+    const taskChangeItems = isFinalTaskMsg ? collectSessionChanges([taskObj], s.project) : [];
+    const taskDockId = taskObj ? 'cd-' + taskObj.id : '';
+    const taskChangesHtml = taskChangeItems.length
+      ? changesDockHtml(s, { running: false, items: taskChangeItems, open: openDocks.has(taskDockId), scopeLabel: 'Bu görev', id: taskDockId, compact: true })
+      : '';
+    const { headline, collapsible } = extractSummary(raw);
+    const isSoloMemberTurn = Boolean(team && taskObj && (taskObj.soloAgent || taskObj.mention) && a && a.id === (taskObj.soloAgent || taskObj.mention));
+    const badgeLabel = isSoloMemberTurn ? 'Tek ajan raporu' : isLead ? 'Lead kararı' : (team ? 'Üye raporu' : 'Özet rapor');
+    const reportId = `rp-${m.id || m.time}`;
+    const displayName = team && md ? `${md.roleTop} · ${md.nameBottom}` : (md ? md.independentLabel : 'Katman');
+    const guestTag = a && person ? `<span class="message-agent-tag${a.id !== person.id ? ' is-guest' : ''}" title="Yanıtlayan ajan">${esc(registry[a.engine]?.name || a.engine)}${a.id !== person.id ? ' · konuk' : ''}</span>` : '';
+    const richBody = formatRichReport(raw);
+    const cardBody = !isDetailed && collapsible
+      ? `<p class="report-headline">${esc(headline)}</p><div class="report-divider"></div><details class="report-accordion" data-report-id="${esc(reportId)}"><summary>${icon('chevron-right')}<span>Raporun tamamı</span></summary><div class="report-full-body">${richBody}</div></details>`
+      : `<div class="report-full-body">${richBody}</div>`;
+    const canHandoff = Boolean(isSoloMemberTurn && taskObj?.status === 'Bitti' && !s.running.includes(taskObj.id));
+    const soloFollowBar = canHandoff ? `<div class="solo-handoff-bar" role="group" aria-label="Tek ajan sonrası karar">
       <div class="solo-handoff-info">
         ${icon('user-check')}
         <span><strong>${esc(a.name)}</strong> çalışmayı tek başına tamamladı</span>
-        ${verifyBadge(taskObj,{compact:true})}
+        ${verifyBadge(taskObj, { compact: true })}
       </div>
       <div class="solo-handoff-actions">
-        ${btn('continueSoloAgent',esc(a.name)+' ile devam et','message-square','mini','data-member="'+esc(a.id)+'"')}
-        ${btn('openEscalateModal','Görevi takıma yönlendir','forward','mini primary','data-task="'+esc(taskObj.id)+'" data-team="'+esc(team.id)+'"')}
+        ${btn('continueSoloAgent', esc(a.name) + ' ile devam et', 'message-square', 'mini', 'data-member="' + esc(a.id) + '"')}
+        ${btn('openEscalateModal', 'Görevi takıma yönlendir', 'forward', 'mini primary', 'data-task="' + esc(taskObj.id) + '" data-team="' + esc(team.id) + '"')}
       </div>
-    </div>`:'';
-    return `<div class="agent-turn" data-who="${esc(m.who||'')}">
+    </div>`: '';
+    return `<div class="agent-turn" data-who="${esc(m.who || '')}">
       ${traceHtml}
-      <article class="conversation-message is-agent" data-who="${esc(m.who||'')}">
-        <div class="message-avatar is-living-frame${isLead?' is-lead':''}">${a?livingAvatar(a,'wave'):icon('message-circle')}</div>
+      ${taskStepsHtml}
+      <article class="conversation-message is-agent" data-who="${esc(m.who || '')}">
+        <div class="message-avatar is-living-frame${isLead ? ' is-lead' : ''}">${a ? livingAvatar(a, 'wave') : icon('message-circle')}</div>
         <div class="message-content">
-          <div class="message-text report-card${isDetailed?' is-detailed':''}${isLead?' is-lead':''}${isSoloMemberTurn?' is-solo-member':''}">
+          <div class="message-text report-card${isDetailed ? ' is-detailed' : ''}${isLead ? ' is-lead' : ''}${isSoloMemberTurn ? ' is-solo-member' : ''}">
             <div class="report-head">
               <div class="report-head-left">
                 <strong class="report-author">${esc(displayName)}</strong>
-                <span class="report-badge${isLead?' is-lead':''}">${icon('clipboard-check')}${esc(badgeLabel)}</span>
+                <span class="report-badge${isLead ? ' is-lead' : ''}">${icon('clipboard-check')}${esc(badgeLabel)}</span>
                 ${guestTag}
               </div>
               <time class="report-time">${stampClock(m.time)}</time>
             </div>
             ${cardBody}
           </div>
+          ${taskChangesHtml}
           ${soloFollowBar}
-          <div class="reply-tools">${btn('replyCopy','Kopyala','copy','mini',idAttr(m.id))}${btn('replyMemory','Havuza ekle','brain','mini',idAttr(m.id))}</div>
+          <div class="reply-tools">${btn('replyCopy', 'Kopyala', 'copy', 'mini', idAttr(m.id))}${btn('replyMemory', 'Havuza ekle', 'brain', 'mini', idAttr(m.id))}</div>
         </div>
       </article>
     </div>`;
   }).join('');
 
-  const planCard=d=>{
-    const author=s.agents.find(a=>a.id===d.agent),nameOf=id=>{const m=s.agents.find(a=>a.id===id);if(!m)return id;const md=memberDisplay(s,m,team);return md.roleTop+' · '+md.nameBottom};
-    const stepOf=ref=>{const i=d.jobs.findIndex(j=>j.id===ref);return i<0?ref:'#'+(i+1);};
-    const steps=d.jobs.map((j,i)=>`<li class="plan-step"><span class="plan-step-no">${i+1}</span><div><div class="plan-step-head"><b>${esc(nameOf(j.agent))}</b>${(j.after||[]).length?'<small>'+icon('corner-down-right')+' '+esc(j.after.map(stepOf).join(', '))+' sonrası</small>':''}</div><p>${esc(j.task)}</p></div></li>`).join('');
-    return `<article class="plan-card" role="group" aria-label="Plan onayı"><header>${icon('list-checks')}<div><strong>${esc(d.title)}</strong><small>${esc(author?.name||'Lider')} hazırladı · ${d.jobs.length} adım · onayın bekleniyor</small></div></header><ol class="plan-steps">${steps}</ol><footer>${btn('planReject','Reddet','x','',idAttr(d.id))}${btn('plan','Düzenle','pencil','',idAttr(d.id))}${btn('planApprove','Onayla ve başlat','check','primary',idAttr(d.id))}</footer></article>`;
+  const planCard = d => {
+    const author = s.agents.find(a => a.id === d.agent), nameOf = id => { const m = s.agents.find(a => a.id === id); if (!m) return id; const md = memberDisplay(s, m, team); return md.roleTop + ' · ' + md.nameBottom };
+    const stepOf = ref => { const i = d.jobs.findIndex(j => j.id === ref); return i < 0 ? ref : '#' + (i + 1); };
+    const steps = d.jobs.map((j, i) => `<li class="plan-step"><span class="plan-step-no">${i + 1}</span><div><div class="plan-step-head"><b>${esc(nameOf(j.agent))}</b>${(j.after || []).length ? '<small>' + icon('corner-down-right') + ' ' + esc(j.after.map(stepOf).join(', ')) + ' sonrası</small>' : ''}</div><p>${esc(j.task)}</p></div></li>`).join('');
+    return `<article class="plan-card" role="group" aria-label="Plan onayı"><header>${icon('list-checks')}<div><strong>${esc(d.title)}</strong><small>${esc(author?.name || 'Lider')} hazırladı · ${d.jobs.length} adım · onayın bekleniyor</small></div></header><ol class="plan-steps">${steps}</ol><footer>${btn('planReject', 'Reddet', 'x', '', idAttr(d.id))}${btn('plan', 'Düzenle', 'pencil', '', idAttr(d.id))}${btn('planApprove', 'Onayla ve başlat', 'check', 'primary', idAttr(d.id))}</footer></article>`;
   };
-  const teamLabel=team?`<span class="channel-team">${icon('users-round')}</span><div><h2>${esc(name)}</h2><small>${members.length} üye${leaderDisp?' · '+esc(leaderDisp.roleTop)+': '+esc(leaderDisp.nameBottom):''}</small></div>`:person?identity(s,person):esc(name);
-  const model=person?registry[person.engine].name+' · '+(person.model||'Varsayılan model'):'Ekip motorları';
-  const engineOf=a=>registry[a.engine].name+' · '+(a.model||'Varsayılan model')+(a.effort?' · '+a.effort:'');
-  const speaker=person&&s.agents.find(a=>a.id===settings.responder&&a.enabled)||person;
-  const speakerDisp=speaker?memberDisplay(s,speaker):null;
-  const pickableAgents=s.agents.filter(a=>(a.enabled||a.id===speaker?.id)&&(!teamOf(s,a.id)||a.id===person?.id||a.id===speaker?.id));
-  const agentPick=person&&!team?'<details class="chat-recipient chat-agent-pick"><summary aria-label="Yanıtlayacak ajanı seç" title="Yanıtlayacak ajan · oturum ve geçmiş korunur">'+avatar(speaker)+'<span class="chat-agent-name"><b>'+esc(speakerDisp.independentLabel)+'</b><small>'+esc(engineOf(speaker))+'</small></span>'+icon('chevrons-up-down')+'</summary><div class="chat-recipient-pop"><input id="recipientSearch" placeholder="Ajan ara" aria-label="Ajan ara"><div class="chat-recipient-list">'+pickableAgents.map(a=>{const md=memberDisplay(s,a);return btn('pickResponder',avatar(a)+'<span><b>'+esc(md.independentLabel)+(a.id===person.id?' <em>oturum sahibi</em>':'')+'</b><small>'+esc(engineOf(a))+'</small></span>','',a.id===speaker.id?'listbtn active':'listbtn','data-recipient="'+esc(md.independentLabel+' '+engineOf(a))+'" '+idAttr(a.id))}).join('')+'</div><small class="chat-agent-hint">Ajan değişse de oturum ve geçmiş bu sohbette kalır.</small>'+btn('agent','Ajan ayarları','settings','mini chat-agent-settings',idAttr(speaker.id))+'</div></details>':'';
-  const permissions=[['','Profil izinleri','Ajanların kayıtlı çalışma yetkilerini kullan'],['read','Salt okunur','Dosyaları incele, değişiklik yapma'],['write','Düzenlemelere izin ver','Motorun proje yazma modunu kullan'],['full','Oto onay · Tam erişim','Motor destekliyorsa izin istemlerini atla. Ajanın soruları yine sana gelir.']];
-  const approval='<details class="composer-permissions"><summary>'+icon('shield-check')+' '+esc(permissions.find(([v])=>v===(settings.approval||''))[1])+'</summary><div class="permission-pop"><b>Bu görevde çalışma izni</b>'+permissions.map(([key,title,detail])=>'<label><input type="radio" name="approval" value="'+key+'" '+((settings.approval||'')===key?'checked':'')+'><span><strong>'+title+'</strong><small>'+detail+'</small></span></label>').join('')+'</div></details>';
-  const handoff=team?(soloMember
-    ?'<label class="composer-handoff" title="Kapalı (varsayılan): Seçilen üye işi tek başına yürütür, test eder ve raporlar; takımla iletişime geçmez. Açık: Gerekirse izinli takım arkadaşlarına devir yapabilir."><input type="checkbox" name="soloConsult" '+(settings.soloConsult?'checked':'')+'>Takıma danışma</label>'
-    :'<label class="composer-handoff"><input type="checkbox" name="autoHandoff" '+(settings.autoHandoff!==false?'checked':'')+'>Oto devir</label><label class="composer-handoff" title="Kritik olmayan soruları lider yanıtlar; kritik olanlar sana gelir"><input type="checkbox" name="autoApprove" '+(settings.autoApprove?'checked':'')+'>Oto onay</label>'):'';
-  const curEntry=s.sessions.find(v=>v.id===session&&v.target===target);
-  const usageWarn=overBudget(s);
-  const placeholderText=team
-    ?(soloMember?`@${soloMember.name} (${soloMemberDisp.roleTop}) için bağımsız görev yaz… · Yalnız ${soloMember.name} çalışır`
-      :(settings.autoHandoff!==false?'Ekibe yaz · Lider yönlendirir · @ ile tek üye seç · / komutlar':'Takım liderine yaz · @ ile tek üye seç · / komutlar'))
-    :esc(name)+' için mesaj yaz… · / komutlar';
+  const teamLabel = team ? `<span class="channel-team">${icon('users-round')}</span><div><h2>${esc(name)}</h2><small>${members.length} üye${leaderDisp ? ' · ' + esc(leaderDisp.roleTop) + ': ' + esc(leaderDisp.nameBottom) : ''}</small></div>` : person ? identity(s, person) : esc(name);
+  const model = person ? registry[person.engine].name + ' · ' + (person.model || 'Varsayılan model') : 'Ekip motorları';
+  const engineOf = a => registry[a.engine].name + ' · ' + (a.model || 'Varsayılan model') + (a.effort ? ' · ' + a.effort : '');
+  const speaker = person && s.agents.find(a => a.id === settings.responder && a.enabled) || person;
+  const speakerDisp = speaker ? memberDisplay(s, speaker) : null;
+  const pickableAgents = s.agents.filter(a => (a.enabled || a.id === speaker?.id) && (!teamOf(s, a.id) || a.id === person?.id || a.id === speaker?.id));
+  const agentPick = person && !team ? '<details class="chat-recipient chat-agent-pick"><summary aria-label="Yanıtlayacak ajanı seç" title="Yanıtlayacak ajan · oturum ve geçmiş korunur">' + avatar(speaker) + '<span class="chat-agent-name"><b>' + esc(speakerDisp.independentLabel) + '</b><small>' + esc(engineOf(speaker)) + '</small></span>' + icon('chevrons-up-down') + '</summary><div class="chat-recipient-pop"><input id="recipientSearch" placeholder="Ajan ara" aria-label="Ajan ara"><div class="chat-recipient-list">' + pickableAgents.map(a => { const md = memberDisplay(s, a); return btn('pickResponder', avatar(a) + '<span><b>' + esc(md.independentLabel) + (a.id === person.id ? ' <em>oturum sahibi</em>' : '') + '</b><small>' + esc(engineOf(a)) + '</small></span>', '', a.id === speaker.id ? 'listbtn active' : 'listbtn', 'data-recipient="' + esc(md.independentLabel + ' ' + engineOf(a)) + '" ' + idAttr(a.id)) }).join('') + '</div><small class="chat-agent-hint">Ajan değişse de oturum ve geçmiş bu sohbette kalır.</small>' + btn('agent', 'Ajan ayarları', 'settings', 'mini chat-agent-settings', idAttr(speaker.id)) + '</div></details>' : '';
+  const permissions = [['', 'Profil izinleri', 'Ajanların kayıtlı çalışma yetkilerini kullan'], ['read', 'Salt okunur', 'Dosyaları incele, değişiklik yapma'], ['write', 'Düzenlemelere izin ver', 'Motorun proje yazma modunu kullan'], ['full', 'Oto onay · Tam erişim', 'Motor destekliyorsa izin istemlerini atla. Ajanın soruları yine sana gelir.']];
+  const approval = '<details class="composer-permissions"><summary>' + icon('shield-check') + ' ' + esc(permissions.find(([v]) => v === (settings.approval || ''))[1]) + '</summary><div class="permission-pop"><b>Bu görevde çalışma izni</b>' + permissions.map(([key, title, detail]) => '<label><input type="radio" name="approval" value="' + key + '" ' + ((settings.approval || '') === key ? 'checked' : '') + '><span><strong>' + title + '</strong><small>' + detail + '</small></span></label>').join('') + '</div></details>';
+  const handoff = team ? (soloMember
+    ? '<label class="composer-handoff" title="Kapalı (varsayılan): Seçilen üye işi tek başına yürütür, test eder ve raporlar; takımla iletişime geçmez. Açık: Gerekirse izinli takım arkadaşlarına devir yapabilir."><input type="checkbox" name="soloConsult" ' + (settings.soloConsult ? 'checked' : '') + '>Takıma danışma</label>'
+    : '<label class="composer-handoff"><input type="checkbox" name="autoHandoff" ' + (settings.autoHandoff !== false ? 'checked' : '') + '>Oto devir</label><label class="composer-handoff" title="Kritik olmayan soruları lider yanıtlar; kritik olanlar sana gelir"><input type="checkbox" name="autoApprove" ' + (settings.autoApprove ? 'checked' : '') + '>Oto onay</label>') : '';
+  const curEntry = s.sessions.find(v => v.id === session && v.target === target);
+  const usageWarn = overBudget(s);
+  const placeholderText = team
+    ? (soloMember ? `@${soloMember.name} (${soloMemberDisp.roleTop}) için bağımsız görev yaz… · Yalnız ${soloMember.name} çalışır`
+      : (settings.autoHandoff !== false ? 'Ekibe yaz · Lider yönlendirir · @ ile tek üye seç · / komutlar' : 'Takım liderine yaz · @ ile tek üye seç · / komutlar'))
+    : esc(name) + ' için mesaj yaz… · / komutlar';
 
-  const sessionTasks=s.tasks.filter(t=>t.target===target&&(t.session||'')===(session||''));
-  const sessionItems=collectSessionChanges(sessionTasks,s.project);
+  const inspTab = settings.inspectorTab === 'context' ? 'context' : 'status';
+  const inspMember = settings.inspectorMember || '';
+  const ctxSnap = computeContextSnapshot(s, { mode: team ? 'team' : 'individual', target, session, selectedMember: inspMember });
+  const ctxHtml = inspTab === 'context' ? contextInspectorHtml(s, { mode: team ? 'team' : 'individual', target, session, selectedMember: inspMember }) : '';
+  const activeTaskItems = running ? collectSessionChanges([running], s.project) : [];
   return `<div class="conversation-space"><div class="chats conversation-grid">
     ${directory}
     <section class="panel chat-main" aria-label="Aktif sohbet">
-      <header class="chat-header"><div class="chat-header-identity row">${btn('panel','','panel-left','icon-btn panel-toggle','data-panel="dir" title="Oturum listesini aç/kapat" aria-label="Oturum listesi" aria-controls="chatDirectory" aria-expanded="true"')}${teamLabel}</div><div class="chat-header-actions"><div class="chat-toolbar-capsule">${btn('sessions',esc(curEntry?.name||'Genel sohbet'),'messages-square','mini')}${btn('sessionWorktree',curEntry?.worktree?'Yalıtılmış ⑂':'Yalıt','git-branch','mini'+(curEntry?.worktree?' is-active-wt':''),'title="Oturumu ayrı git çalışma ağacında çalıştır"')}${btn('sessionInstruction',curEntry?.instruction?'Talimat ✓':'Talimat','scroll-text','mini'+(curEntry?.instruction?' is-active-inst':''),'title="Bu oturumdaki her göreve eklenecek talimat"')}${messages.length?btn('sessionCompact','Özetle','fold-vertical','mini','title="Geçmişi kısa özetle yeni oturumda sürdür"'):''}${btn('sessionUsage',(usageWarn?'⚠ ':'')+totals(s).tokens+' token · '+(totals(s).price==='Bildirilmiyor'?'$ —':totals(s).price),'gauge','mini'+(usageWarn?' is-warn':''),'title="Maliyet ve kullanım"')}</div>${running?btn('stop','Durdur','square','mini danger',idAttr(running.id)):''}<div class="chat-toolbar-icons">${btn('deleteCurrentSession','','trash-2','icon-btn','title="'+(running?'Ajanı durdur ve oturumu sil':'Bu oturumu sil')+'" aria-label="'+(running?'Ajanı durdur ve oturumu sil':'Bu oturumu sil')+'"')}${btn('chatRecords','', 'notebook-text','icon-btn','title="Konuşma kayıtları: revizyonlar, raporlar, kararlar, yapılacaklar" aria-label="Konuşma kayıtları"')}${btn('chatPanel','','panel-right','icon-btn chat-panel-toggle','title="Çalışma ayrıntıları" aria-label="Çalışma ayrıntıları" aria-controls="chatInspector" aria-expanded="false"')}</div></div></header>${team?filterBar(members,settings.memberFilter):''}
-      <div class="chat-log-wrap"><div class="chat-log conversation-log" id="chatLog" aria-label="Mesaj geçmişi"><div class="conversation-thread ${isDetailed?'is-detailed-mode':'is-summary-mode'}">${viewBar}${history||modeCards+welcome}${s.reports.some(r=>r.memoryPending)?btn('memoryInbox','Hafızaya eklensin mi? Önerileri incele','brain','chat-question'):''}<div id="chatSummaryLive">${summaryLiveHtml(s,target,session)}</div><div id="chatSteps">${stepCards(s,target,session)}${todoPanel(s,target,session)}</div><div id="chatChangesDock">${changesDockHtml(s,{running:Boolean(running||active),items:sessionItems,open:settings.changesOpen!==false})}</div>${pendingPlan?planCard(pendingPlan):''}${question?btn('answer',esc(question.title),'reply','chat-question',idAttr(question.id)):''}${issue?issueBox(lastTask,issue):''}<div id="chatQueue">${queueList(s,target,session)}</div></div></div><button type="button" id="btnScrollBottom" class="chat-scroll-btn" title="En alta in" aria-label="En alta in" hidden>${icon('arrow-down')}</button></div>
+      <header class="chat-header"><div class="chat-header-identity row">${teamLabel}</div><div class="chat-header-actions"><div class="chat-toolbar-capsule">${btn('sessions',esc(curEntry?.name||'Genel sohbet'),'messages-square','mini')}${btn('sessionWorktree',curEntry?.worktree?'Yalıtılmış ⑂':'Yalıt','git-branch','mini'+(curEntry?.worktree?' is-active-wt':''),'title="Oturumu ayrı git çalışma ağacında çalıştır"')}${btn('sessionInstruction',curEntry?.instruction?'Talimat ✓':'Talimat','scroll-text','mini'+(curEntry?.instruction?' is-active-inst':''),'title="Bu oturumdaki her göreve eklenecek talimat"')}${messages.length?btn('sessionCompact','Özetle','fold-vertical','mini','title="Geçmişi kısa özetle yeni oturumda sürdür"'):''}${btn('sessionUsage',(usageWarn?'⚠ ':'')+totals(s).tokens+' token · '+(totals(s).price==='Bildirilmiyor'?'$ —':totals(s).price),'gauge','mini'+(usageWarn?' is-warn':''),'title="Maliyet ve kullanım"')}</div>${running?btn('stop','Durdur','square','mini danger',idAttr(running.id)):''}<div class="chat-toolbar-icons">${btn('deleteCurrentSession','','trash-2','icon-btn','title="'+(running?'Ajanı durdur ve oturumu sil':'Bu oturumu sil')+'" aria-label="'+(running?'Ajanı durdur ve oturumu sil':'Bu oturumu sil')+'"')}${btn('chatRecords','', 'notebook-text','icon-btn','title="Konuşma kayıtları: revizyonlar, raporlar, kararlar, yapılacaklar" aria-label="Konuşma kayıtları"')}${btn('chatPanel','','panel-right','icon-btn chat-panel-toggle','title="Çalışma ayrıntıları" aria-label="Çalışma ayrıntıları" aria-controls="chatInspector" aria-expanded="false"')}</div></div></header>${team?filterBar(members,settings.memberFilter):''}
+      <div class="chat-log-wrap">${turnRailHtml(agentChatTurns(messages,s.tasks))}<div class="chat-log conversation-log" id="chatLog" aria-label="Mesaj geçmişi"><div class="conversation-thread ${isDetailed?'is-detailed-mode':'is-summary-mode'}">${viewBar}${history||modeCards+welcome}${s.reports.some(r=>r.memoryPending)?btn('memoryInbox','Hafızaya eklensin mi? Önerileri incele','brain','chat-question'):''}<div id="chatSummaryLive">${summaryLiveHtml(s,target,session)}</div><div id="chatSteps">${stepCards(s,target,session)}${todoPanel(s,target,session,{runningOnly:true})}</div><div id="chatChangesDock">${changesDockHtml(s,{running:Boolean(running||active),items:activeTaskItems,open:settings.changesOpen!==false,scopeLabel:'Aktif görev',id:'live',compact:true})}</div>${pendingPlan?planCard(pendingPlan):''}${question?btn('answer',esc(question.title),'reply','chat-question',idAttr(question.id)):''}${(issue||lastTask?.quotaWait)?issueBox(lastTask,issue||''):''}</div></div><button type="button" id="btnScrollBottom" class="chat-scroll-btn" title="En alta in" aria-label="En alta in" hidden>${icon('arrow-down')}</button></div>
+      <div id="chatQueue" class="queue-dock-host">${queueList(s,target,session,{open:settings.queueOpen!==false})}</div>
       <form class="ctx-composer conversation-composer" id="composer"><div class="conversation-editor"><div class="composer-scope">${team?teamTargetPicker:(agentPick?'':picker)}<span title="${esc(s.project)}">${icon('folder-open')} ${esc(s.projects?.find(p=>p.folder===s.project)?.name||s.project.split(/[\\/]/).at(-1))}</span></div>
         ${team?'<div class="mention-pop" id="mentionPop" role="listbox" aria-label="Üye etiketle" hidden><div class="pop-head"><span>@ Tek Üye Seç</span><em>↑↓ · Enter</em></div>'+activeMembers.map(a=>{const md=memberDisplay(s,a,team);return '<button type="button" role="option" class="mention-option" data-mention="'+esc(a.id)+'" data-name="'+esc(a.name)+'">'+avatar(a)+'<span class="member-stack"><small class="member-role-top">'+esc(md.roleTop)+'</small><b>'+esc(md.nameBottom)+'</b></span></button>'}).join('')+'</div>':''}${commandPopHtml()}<textarea id="chatInput" data-target="${esc(target)}" placeholder="${placeholderText}" aria-label="Mesaj" required rows="2">${esc(draft||'')}</textarea>
         <div class="conversation-toolbar"><div id="chatContext" class="ctx-context"></div><div class="conversation-controls">${approval}${handoff}${btn('notebook','','notebook-pen','icon-btn','aria-label="Not defteri"')}${agentPick||btn('chatSettings',esc(model),'sliders-horizontal','chat-model','title="Ekip motoru: üyelerin motor, model ve araç ayarları"')}${sendButton(!!running,target)}</div></div>
       </div><small class="conversation-key"><span>Komutlar için <kbd>/</kbd> yaz${team?' · Tek üye için <kbd>@</kbd>':''}</span><span><kbd>Ctrl</kbd> + <kbd>Enter</kbd> ile gönder</span></small></form>
     </section>
-    <aside id="chatInspector" class="panel chat-inspector${isDetailed?' is-detailed':' is-summary'}" aria-label="Çalışma ayrıntıları"><header><h2>${team?'Ekip durumu':'Ajan durumu'}</h2><span class="chat-status"><i class="dot ${active?'warm':'off'}"></i>${active?active+' çalışıyor':'Çalışma yok'}</span></header>${viewToggle()}<div id="ctxRoster">${roster(s,target)}</div><div id="ctxTrace">${trace(s,target)}</div><div id="ctxDiff">${liveDiff(s,active)}</div></aside>
+    <aside id="chatInspector" class="panel chat-inspector${isDetailed ? ' is-detailed' : ' is-summary'}" aria-label="Çalışma ayrıntıları"><header><h2>${team ? 'Ekip durumu' : 'Ajan durumu'}</h2><span class="chat-status"><i class="dot ${active ? 'warm' : 'off'}"></i>${active ? active + ' çalışıyor' : 'Çalışma yok'}</span></header>${inspectorTabBar(inspTab, ctxSnap.usedPct)}<div class="insp-pane" data-insp-pane="status"${inspTab === 'context' ? ' hidden' : ''}>${viewToggle()}<div id="ctxRoster">${roster(s, target)}</div><div id="ctxTrace">${trace(s, target)}</div><div id="ctxDiff">${liveDiff(s, active)}</div></div><div id="ctxContextPanel" class="insp-pane" data-insp-pane="context"${inspTab !== 'context' ? ' hidden' : ''}>${ctxHtml}</div></aside>
   </div></div>`;
 }

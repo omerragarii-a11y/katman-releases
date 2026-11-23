@@ -54,11 +54,39 @@ export function renderTodoCard({ items = [], title = 'Yapılacaklar', running = 
     : '<details class="todo-panel"><summary>' + head + '</summary>' + body + '</details>';
 }
 
-export function todoPanel(s, target, session = '', { compact = false } = {}) {
+export function formatWorkedTime(ms) {
+  const sec = Math.max(0, Math.round((Number(ms) || 0) / 1000));
+  if (!sec) return '';
+  if (sec < 60) return sec + ' sn çalıştı';
+  const min = Math.floor(sec / 60);
+  if (min < 60) return min + ' dk çalıştı';
+  const hr = Math.floor(min / 60);
+  const rem = min % 60;
+  return rem ? hr + ' sa ' + rem + ' dk çalıştı' : hr + ' sa çalıştı';
+}
+
+// Tamamlanmış tek bir göreve/tura ait açılır-kapanır adım özeti ("4 dk çalıştı › · 2/3 adım")
+export function renderTaskStepsPill({ items = [], durationMs = 0, id = '', open = false, title = '' } = {}) {
+  if (!Array.isArray(items) || !items.length) return '';
+  const { done, total } = todoProgress(items);
+  const allDone = total > 0 && done >= total;
+  const worked = formatWorkedTime(durationMs);
+  const body = '<ol class="todo-list">' + items.map(todoRowHtml).join('') + '</ol>';
+  return '<details class="task-steps-pill' + (allDone ? ' is-all-done' : '') + '" data-task-steps="' + esc(id || 'steps') + '"' + (open ? ' open' : '') + '>'
+    + '<summary title="' + esc(title || 'Görev adımlarını aç/kapat') + '">'
+      + '<span class="task-steps-worked">' + esc(worked || 'Görev adımları') + icon('chevron-right') + '</span>'
+      + '<span class="task-steps-ratio' + (allDone ? ' is-done' : '') + '">' + icon(allDone ? 'circle-check' : 'circle') + '<span>' + done + '/' + total + ' adım</span></span>'
+    + '</summary>'
+    + '<div class="todo-panel is-task-drawer">' + body + '</div>'
+  + '</details>';
+}
+
+export function todoPanel(s, target, session = '', { compact = false, runningOnly = false } = {}) {
   const task = todoTask(s, target, session);
   if (!task) return '';
-  const items = task.todos.items;
   const running = (s.running || []).includes(task.id);
+  if (runningOnly && !running) return '';
+  const items = task.todos.items;
   const who = s.agents?.find(a => a.id === task.todos.agent)?.name || 'Ajan';
   const title = task.todos.owner === 'leader' ? 'Lider planı · ' + who : 'Yapılacaklar · ' + who;
   return renderTodoCard({ items, title, running, compact });

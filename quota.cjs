@@ -1,17 +1,18 @@
-// Kota beklemesi: CLI hata metninden kota dolumunu tanır, sıfırlanma saatini bulur, yeniden deneme zamanını hesaplar.
-const MAX_QUOTA_RETRIES=3;
-const QUOTA_MARGIN_MS=60*1000;          // sıfırlanmadan hemen sonra değil, bir dakika sonra dene
-const QUOTA_FALLBACK_MS=10*60*1000;     // saat bulunamazsa ilk bekleme
-const QUOTA_MAX_WAIT_MS=6*60*60*1000;   // en uzun bekleme
+// Kota beklemesi: CLI hata metninden kota/limit dolumunu tanır, her motor için 1 dakikada bir otomatik kontrol planlar.
+const MAX_QUOTA_RETRIES=720;            // 12 saate kadar dakikada bir otomatik kontrol
+const QUOTA_POLL_MS=60*1000;            // varsayılan kontrol aralığı: 1 dakika
+const QUOTA_MARGIN_MS=60*1000;          // uzun beklemeler için referans pay
+const QUOTA_FALLBACK_MS=QUOTA_POLL_MS;  // saat bulunamazsa kontrol aralığı: 1 dakika
+const QUOTA_MAX_WAIT_MS=6*60*60*1000;   // en uzun tek bekleme sınırı
 const MIN=60*1000,HOUR=60*MIN,DAY=24*HOUR;
 
-const QUOTA_RE=/usage limit|rate[ _-]?limit|quota|resource[ _]exhausted|too many requests|\b429\b|limit (?:reached|exceeded)|hit your (?:usage )?limit|out of credits|insufficient[_ ]quota/i;
+const QUOTA_RE=/usage limit|rate[ _-]?limit|quota|resource[ _]exhausted|too many requests|\b429\b|\b529\b|overloaded[_ ]error|limit (?:reached|exceeded)|hit your (?:usage )?limit|reached your [^\n]{0,40}limit|out of credits|insufficient[_ ]quota|credit balance is too low|capacity exhausted|tokens per minute|requests per minute/i;
 const quotaHit=message=>QUOTA_RE.test(String(message||''));
 
 const UNITS={s:1000,sec:1000,second:1000,m:MIN,min:MIN,minute:MIN,h:HOUR,hr:HOUR,hour:HOUR,d:DAY,day:DAY,sn:1000,saniye:1000,dk:MIN,dakika:MIN,sa:HOUR,saat:HOUR,'gün':DAY};
 const unitMs=word=>UNITS[word.toLowerCase().replace(/s$/,'')]??UNITS[word.toLowerCase()];
 
-// "in 2 hours 15 minutes", "retry in 23.4s", "retry after 60 seconds"
+// "in 2 hours 15 minutes", "Resets in 59m43s", "retry in 23.4s", "retry after 60 seconds"
 function relative(text,now){
   const m=text.match(/(?:in|after|within)\s+((?:\d+(?:\.\d+)?\s*[a-zğü]+[\s,and]*)+)/i);
   if(!m)return null;
@@ -50,16 +51,28 @@ function resetAt(message,now=Date.now(),windows){
   return epoch(text,now)??clock(text,now)??relative(text,now)??fromWindows(windows,now);
 }
 
-// Sonraki deneme: {until, tries, known} ya da deneme hakkı bittiyse null.
+// Sonraki kontrol: {until, pollMs, resetAt, tries, known} ya da kota hatası değilse null.
+// Sağlayıcı 1 dakikadan kısa açık bir süre bildirdiyse o kısa süreyi bekler; aksi halde her 1 dakikada bir kontrol eder.
 const MIN_MARGIN_MS=2000;
 
-function nextWait(message,tries=0,now=Date.now(),windows){
+function nextWait(message,tries=0,now=Date.now(),windows,opts={}){
   if(!quotaHit(message)||tries>=MAX_QUOTA_RETRIES)return null;
+  const pollMs=Math.max(100,Number(opts?.pollMs)||QUOTA_POLL_MS);
   const reset=resetAt(message,now,windows);
-  // Pay: kalan sürenin %10'u, 2 sn ile QUOTA_MARGIN_MS arası (saat kayması ve sağlayıcı gecikmesi için).
-  const margin=left=>Math.min(QUOTA_MARGIN_MS,Math.max(MIN_MARGIN_MS,Math.round(left/10)));
-  const wait=reset?reset-now+margin(reset-now):QUOTA_FALLBACK_MS*2**tries;
-  return {until:now+Math.min(Math.max(wait,MIN_MARGIN_MS),QUOTA_MAX_WAIT_MS),tries:tries+1,known:!!reset};
+  const left=reset?Math.max(0,reset-now):null;
+  let wait=pollMs;
+  if(left!==null&&left<pollMs){
+    const margin=Math.min(pollMs,Math.max(MIN_MARGIN_MS,Math.round(left/10)));
+    wait=Math.min(pollMs,left+margin);
+  }
+  const minFloor=Math.min(pollMs,MIN_MARGIN_MS);
+  return {
+    until:now+Math.min(Math.max(wait,minFloor),QUOTA_MAX_WAIT_MS),
+    pollMs,
+    resetAt:reset||null,
+    tries:tries+1,
+    known:!!reset
+  };
 }
 
-module.exports={quotaHit,resetAt,nextWait,MAX_QUOTA_RETRIES,QUOTA_MARGIN_MS,QUOTA_FALLBACK_MS,QUOTA_MAX_WAIT_MS};
+module.exports={quotaHit,resetAt,nextWait,MAX_QUOTA_RETRIES,QUOTA_POLL_MS,QUOTA_MARGIN_MS,QUOTA_FALLBACK_MS,QUOTA_MAX_WAIT_MS};

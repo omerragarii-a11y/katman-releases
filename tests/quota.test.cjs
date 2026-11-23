@@ -1,17 +1,29 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {quotaHit,resetAt,nextWait,MAX_QUOTA_RETRIES,QUOTA_MARGIN_MS,QUOTA_FALLBACK_MS,QUOTA_MAX_WAIT_MS}=require('../quota.cjs');
+const {quotaHit,resetAt,nextWait,MAX_QUOTA_RETRIES,QUOTA_POLL_MS,QUOTA_MARGIN_MS,QUOTA_FALLBACK_MS,QUOTA_MAX_WAIT_MS}=require('../quota.cjs');
+const {NormalChatManager}=require('../normal-chat.cjs');
 
 const NOW=new Date(2026,0,15,14,0,0).getTime();
 const MIN=60000,HOUR=60*MIN;
 
-test('quotaHit kota hatalarını tanır, sıradan hataları tanımaz',()=>{
-  for(const m of ['Claude AI usage limit reached|1736985600','You\'ve hit your usage limit. Try again in 2 hours.','429 Too Many Requests','RESOURCE_EXHAUSTED: quota exceeded','rate_limit_error','insufficient_quota'])assert.ok(quotaHit(m),m);
-  for(const m of ['','ENOENT: codex bulunamadı','Görev durduruldu','SyntaxError in a.js',null])assert.ok(!quotaHit(m),String(m));
+test('quotaHit tüm motorların kota hatalarını tanır, sıradan hataları tanımaz',()=>{
+  for(const m of [
+    'Claude AI usage limit reached|1736985600',
+    'You\'ve hit your usage limit. Try again in 2 hours.',
+    'Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 59m43s.',
+    '429 Too Many Requests',
+    '529 overloaded_error',
+    'RESOURCE_EXHAUSTED: quota exceeded',
+    'rate_limit_error',
+    'insufficient_quota',
+    'model capacity exhausted'
+  ])assert.ok(quotaHit(m),m);
+  for(const m of ['','ENOENT: codex bulunamadı','Görev durduruldu','Çalışma durduruldu.','SyntaxError in a.js',null])assert.ok(!quotaHit(m),String(m));
 });
 
-test('resetAt göreli süreyi okur',()=>{
+test('resetAt göreli süreyi okur (Resets in 59m43s dahil)',()=>{
   assert.equal(resetAt('Try again in 2 hours 15 minutes',NOW),NOW+2*HOUR+15*MIN);
+  assert.equal(resetAt('Individual quota reached. Resets in 59m43s.',NOW),NOW+59*MIN+43000);
   assert.equal(resetAt('retry after 90 seconds',NOW),NOW+90000);
   assert.equal(resetAt('please retry in 23.5s',NOW),NOW+23500);
 });
@@ -37,24 +49,81 @@ test('resetAt metinde saat yoksa dolu kota pencerelerine bakar',()=>{
   assert.equal(resetAt('rate limit',NOW,{}),null);
 });
 
-test('nextWait sıfırlanmadan bir dakika sonra dener',()=>{
-  const w=nextWait('Try again in 30 minutes. usage limit',0,NOW);
-  assert.deepEqual(w,{until:NOW+30*MIN+QUOTA_MARGIN_MS,tries:1,known:true});
+test('nextWait 1 dakikadan uzun sıfırlanmalarda 1 dakikada bir kontrol planlar ve tahmini sıfırlanmayı korur',()=>{
+  const w=nextWait('Individual quota reached. Resets in 59m43s.',0,NOW);
+  assert.equal(w.until,NOW+QUOTA_POLL_MS);
+  assert.equal(w.pollMs,QUOTA_POLL_MS);
+  assert.equal(w.resetAt,NOW+59*MIN+43000);
+  assert.equal(w.tries,1);
+  assert.equal(w.known,true);
 });
 
-test('nextWait kısa beklemelerde küçük pay bırakır',()=>{
-  assert.equal(nextWait('Try again in 3 seconds. usage limit',0,NOW).until,NOW+3000+2000);
-  assert.equal(nextWait('Try again in 5 minutes. usage limit',0,NOW).until,NOW+5*MIN+30000);
+test('nextWait 1 dakikadan kısa açık beklemelerde kısa süreyi bekler',()=>{
+  const w=nextWait('Try again in 3 seconds. usage limit',0,NOW);
+  assert.equal(w.until,NOW+3000+2000);
+  assert.equal(w.known,true);
+  const w2=nextWait('Try again in 5 minutes. usage limit',0,NOW);
+  assert.equal(w2.until,NOW+QUOTA_POLL_MS);
 });
 
-test('nextWait saat bilinmezse artan bekleme uygular',()=>{
-  assert.equal(nextWait('429 Too Many Requests',0,NOW).until,NOW+QUOTA_FALLBACK_MS);
-  assert.equal(nextWait('429 Too Many Requests',1,NOW).until,NOW+2*QUOTA_FALLBACK_MS);
+test('nextWait saat bilinmiyorsa da her denemede 1 dakikada bir kontrol planlar',()=>{
+  assert.equal(nextWait('429 Too Many Requests',0,NOW).until,NOW+QUOTA_POLL_MS);
+  assert.equal(nextWait('429 Too Many Requests',1,NOW).until,NOW+QUOTA_POLL_MS);
+  assert.equal(nextWait('429 Too Many Requests',5,NOW).until,NOW+QUOTA_POLL_MS);
   assert.equal(nextWait('429 Too Many Requests',1,NOW).known,false);
+  assert.equal(QUOTA_FALLBACK_MS,QUOTA_POLL_MS);
 });
 
-test('nextWait üst sınırı aşmaz, deneme hakkı bitince durur',()=>{
-  assert.equal(nextWait('usage limit, try again in 20 hours',0,NOW).until,NOW+QUOTA_MAX_WAIT_MS);
+test('nextWait deneme sınırı dolunca ya da sıradan hatada durur',()=>{
+  assert.equal(nextWait('usage limit, try again in 20 hours',0,NOW).until,NOW+QUOTA_POLL_MS);
   assert.equal(nextWait('rate limit',MAX_QUOTA_RETRIES,NOW),null);
   assert.equal(nextWait('dosya bulunamadı',0,NOW),null);
+});
+
+test('NormalChatManager limit dolduğunda otomatik kontrol döngüsü başlatır, yenilenmezse tekrar sayar, açılınca tamamlar',async()=>{
+  const state={project:process.cwd(),normalChats:[]};
+  let calls=0;
+  const seenStates=[];
+  const runner=async(spec)=>{
+    calls++;
+    if(calls===1)throw Error('Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 59m43s.');
+    if(calls===2)throw Error('Individual quota reached. Resets in 58m43s.');
+    return {text:'Limit açıldı ve görev tamamlandı.',sessionId:'antig-sess-1',usage:{input_tokens:5,output_tokens:5}};
+  };
+  const mgr=new NormalChatManager(()=>state,()=>{
+    const c=state.normalChats[0];
+    if(c?.quotaWait)seenStates.push({tries:c.quotaWait.tries,checking:!!c.quotaWait.checking});
+  },runner,{quotaPollMs:120});
+  const chat=mgr.create({engine:'gemini',title:'Kota testi'});
+  const {done}=mgr.send({id:chat.id,text:'Bunu yap'});
+  await done;
+  assert.ok(chat.quotaWait,'ilk kota hatasında otomatik kontrol başlamalı');
+  assert.equal(chat.quotaWait.tries,1);
+  assert.equal(chat.quotaWait.checking,false);
+  assert.equal(chat.quotaWait.engine,'gemini');
+
+  // Otomatik 2. deneme (yine kota) ve 3. deneme (başarı) için bekle
+  const deadline=Date.now()+4000;
+  while((chat.quotaWait||mgr.isRunning(chat.id))&&Date.now()<deadline){
+    await new Promise(r=>setTimeout(r,40));
+  }
+  mgr.abortAll();
+  assert.equal(calls,3,'limit açılana kadar otomatik tekrar denemeli');
+  assert.equal(chat.quotaWait,undefined,'limit açılınca bekleme temizlenmeli');
+  assert.equal(chat.messages.at(-1).text,'Limit açıldı ve görev tamamlandı.');
+  assert.ok(seenStates.some(x=>x.tries===2),'ikinci kontrol döngüsü kaydedilmeli');
+  assert.ok(seenStates.some(x=>x.checking===true),'kontrol sırasında checking durumu gösterilmeli');
+});
+
+test('NormalChatManager cancelQuota otomatik limit kontrolünü durdurur',async()=>{
+  const state={project:process.cwd(),normalChats:[]};
+  const runner=async()=>{throw Error('429 Too Many Requests')};
+  const mgr=new NormalChatManager(()=>state,()=>{},runner,{quotaPollMs:5000});
+  const chat=mgr.create({engine:'claude',title:'İptal testi'});
+  const {done}=mgr.send({id:chat.id,text:'Dene'});
+  await done;
+  assert.ok(chat.quotaWait);
+  mgr.cancelQuota(chat.id);
+  assert.equal(chat.quotaWait,undefined);
+  assert.equal(mgr.quotaTimers.size,0);
 });

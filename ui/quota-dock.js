@@ -1,0 +1,146 @@
+// Sohbet sol paneli altındaki kompakt canlı kullanım limiti (5 saat / haftalık) kutusu.
+import {esc,icon,mark,registry,stamp} from './shared.js';
+
+export const QUOTA_DOCK_ENGINES_KEY='katman.quotaDockEngines';
+export const QUOTA_DOCK_COLLAPSED_KEY='katman.quotaDockCollapsed';
+const ALL_ENGINES=['claude','codex','gemini','opencode'];
+const SHORT_NAME={claude:'Claude',codex:'Codex',gemini:'Antigravity',opencode:'OpenCode'};
+const DEFAULT_ENGINES=['claude','codex'];
+
+export function quotaDockEngines(){
+  try{
+    const raw=globalThis.localStorage?.getItem(QUOTA_DOCK_ENGINES_KEY);
+    if(raw){
+      const arr=JSON.parse(raw);
+      if(Array.isArray(arr))return arr.filter(k=>ALL_ENGINES.includes(k));
+    }
+  }catch{}
+  return [...DEFAULT_ENGINES];
+}
+
+export function setQuotaDockEngines(list){
+  const clean=[...new Set((list||[]).filter(k=>ALL_ENGINES.includes(k)))];
+  try{globalThis.localStorage?.setItem(QUOTA_DOCK_ENGINES_KEY,JSON.stringify(clean))}catch{}
+  return clean;
+}
+
+export function toggleQuotaDockEngine(engineId){
+  if(!ALL_ENGINES.includes(engineId))return quotaDockEngines();
+  const cur=quotaDockEngines();
+  const next=cur.includes(engineId)?cur.filter(k=>k!==engineId):[...cur,engineId];
+  return setQuotaDockEngines(next);
+}
+
+export function quotaDockCollapsed(){
+  try{return globalThis.localStorage?.getItem(QUOTA_DOCK_COLLAPSED_KEY)==='1'}catch{return false}
+}
+
+export function toggleQuotaDockCollapsed(){
+  const next=!quotaDockCollapsed();
+  try{globalThis.localStorage?.setItem(QUOTA_DOCK_COLLAPSED_KEY,next?'1':'0')}catch{}
+  return next;
+}
+
+function pctTone(pct){
+  if(pct>=90)return 'is-crit';
+  if(pct>=70)return 'is-warn';
+  return 'is-ok';
+}
+
+function shortReset(resetsAt){
+  if(!Number.isFinite(resetsAt))return '';
+  const left=resetsAt*1000-Date.now();
+  if(left<=0)return 'şimdi';
+  const mins=Math.ceil(left/60000);
+  if(mins<60)return mins+'dk';
+  const hrs=Math.floor(mins/60),rem=mins%60;
+  if(hrs<24)return rem?`${hrs}s ${rem}dk`:`${hrs}s`;
+  const days=Math.floor(hrs/24),rHrs=hrs%24;
+  return rHrs?`${days}g ${rHrs}s`:`${days}g`;
+}
+
+function miniBar(label,win,fullLabel){
+  const has=win&&Number.isFinite(win.usedPercent);
+  const pct=has?Math.min(100,Math.max(0,Math.round(win.usedPercent))):null;
+  const reset=has&&win.resetsAt?shortReset(win.resetsAt):'';
+  const tip=has
+    ?`${fullLabel}: %${pct} kullanıldı${win.resetsAt?' · Sıfırlama: '+stamp(win.resetsAt*1000):''}`
+    :`${fullLabel}: veri bekleniyor`;
+  return `<div class="dq-meter${has?' '+pctTone(pct):' is-empty'}" title="${esc(tip)}">
+    <div class="dq-meter-top">
+      <span class="dq-meter-lbl">${esc(label)}</span>
+      <span class="dq-meter-val mono">${has?'%'+pct:'—'}</span>
+      ${reset?`<span class="dq-meter-rst mono">${esc(reset)}</span>`:''}
+    </div>
+    <div class="dq-bar"><i style="width:${has?pct:0}%"></i></div>
+  </div>`;
+}
+
+function engineRowHtml(s,engineId){
+  const e=s?.engines?.[engineId];
+  const q=e?.quota||{};
+  const name=SHORT_NAME[engineId]||registry[engineId]?.name||engineId;
+  const hasWindows=engineId==='claude'||engineId==='codex'||Number.isFinite(q.primary?.usedPercent)||Number.isFinite(q.secondary?.usedPercent);
+
+  if(hasWindows){
+    return `<div class="dq-row" data-dq-engine="${esc(engineId)}">
+      <div class="dq-row-head">
+        <span class="dq-eng">${mark(engineId)}<b>${esc(name)}</b></span>
+        ${e?.installed===false?'<span class="dq-tag is-off">Kurulu değil</span>':''}
+      </div>
+      <div class="dq-meters">
+        ${miniBar('5s',q.primary,'5 saatlik limit')}
+        ${miniBar('7g',q.secondary,'Haftalık limit')}
+      </div>
+    </div>`;
+  }
+
+  const stateText=e?.installed===false?'Kurulu değil':(e?.auth==='Bağlı'?'Bağlı · % yok':'Hazır');
+  return `<div class="dq-row is-compact" data-dq-engine="${esc(engineId)}">
+    <div class="dq-row-head">
+      <span class="dq-eng">${mark(engineId)}<b>${esc(name)}</b></span>
+      <span class="dq-tag${e?.installed===false?' is-off':''}">${esc(stateText)}</span>
+    </div>
+  </div>`;
+}
+
+export function quotaDockHtml(s,{settingsOpen=false,refreshing=false}={}){
+  const selected=quotaDockEngines();
+  const collapsed=quotaDockCollapsed();
+
+  const pickerHtml=settingsOpen?`<div class="dq-picker" role="dialog" aria-label="Limit panelinde gösterilecek motorlar">
+    <div class="dq-picker-head"><span>Gösterilecek motorlar</span><button type="button" class="dq-icon-btn" data-action="quotaDockConfig" aria-label="Kapat">${icon('x')}</button></div>
+    <div class="dq-picker-list">${ALL_ENGINES.map(k=>{
+      const on=selected.includes(k);
+      const r=registry[k]||{name:k};
+      return `<button type="button" class="dq-pick-item${on?' is-on':''}" data-action="quotaDockPick" data-engine="${esc(k)}" aria-pressed="${on}">
+        <span class="dq-pick-check">${icon(on?'check':'plus')}</span>
+        ${mark(k)}
+        <span>${esc(r.name)}</span>
+      </button>`;
+    }).join('')}</div>
+  </div>`:'';
+
+  const bodyHtml=collapsed?'':`<div class="dq-body">
+    ${selected.length
+      ?selected.map(k=>engineRowHtml(s,k)).join('')
+      :`<div class="dq-empty">Motor seçilmedi · ⚙ ile seç</div>`}
+  </div>`;
+
+  return `<section class="dir-quota-dock${collapsed?' is-collapsed':''}" aria-label="Kullanım limitleri">
+    ${pickerHtml}
+    <header class="dq-head">
+      <button type="button" class="dq-head-title" data-action="quotaDockToggle" aria-expanded="${!collapsed}">
+        ${icon('gauge')}
+        <span>Limitler</span>
+        <i class="dq-live-dot" aria-hidden="true"></i>
+      </button>
+      <div class="dq-head-acts">
+        <button type="button" class="dq-icon-btn${refreshing?' is-spin':''}" data-action="quotaDockRefresh" title="Limitleri şimdi güncelle" aria-label="Limitleri şimdi güncelle">${icon('refresh-cw')}</button>
+        <button type="button" class="dq-icon-btn${settingsOpen?' is-active':''}" data-action="quotaDockConfig" title="Gösterilecek motorları seç" aria-label="Gösterilecek motorları seç">${icon('sliders-horizontal')}</button>
+        <button type="button" class="dq-icon-btn" data-action="quotaDockToggle" title="${collapsed?'Limitleri aç':'Limitleri daralt'}" aria-label="${collapsed?'Limitleri aç':'Limitleri daralt'}">${icon(collapsed?'chevron-up':'chevron-down')}</button>
+      </div>
+    </header>
+    ${bodyHtml}
+  </section>`;
+}

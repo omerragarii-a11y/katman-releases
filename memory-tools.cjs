@@ -1,19 +1,18 @@
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os'), crypto = require('node:crypto'), { execFile } = require('node:child_process'), { promisify } = require('node:util');
 const run = promisify(execFile), mem = require('./memory.cjs');
 
-const tools = ['rtk', 'graft', 'codegraph', 'codebase-memory-mcp', 'graphify', 'caveman', 'token-optimizer', 'claude-mem', 'claude-token-efficient'];
+const tools = ['rtk', 'graft', 'codegraph', 'codebase-memory-mcp', 'graphify', 'caveman', 'token-optimizer', 'claude-token-efficient'];
 const ENGINE_IDS = ['claude', 'codex', 'gemini', 'opencode'];
 const ENGINE_NAMES = { claude: 'Claude Code', codex: 'Codex', gemini: 'Antigravity', opencode: 'OpenCode' };
-const NON_INDEX_TOOLS = new Set(['rtk', 'caveman', 'token-optimizer', 'claude-mem', 'claude-token-efficient']);
-const pkg = { graft: '@nanonets/graft', codegraph: '@colbymchenry/codegraph', 'claude-mem': 'claude-mem' };
+const NON_INDEX_TOOLS = new Set(['rtk', 'caveman', 'token-optimizer', 'claude-token-efficient']);
+const pkg = { graft: '@nanonets/graft', codegraph: '@colbymchenry/codegraph' };
 const repos = {
   rtk: 'rtk-ai/rtk',
   'codebase-memory-mcp': 'octacity-org/codebase-memory-mcp',
   caveman: 'JuliusBrussee/caveman',
-  'claude-token-efficient': 'drona23/claude-token-efficient',
-  'claude-mem': 'thedotmack/claude-mem'
+  'claude-token-efficient': 'drona23/claude-token-efficient'
 };
-const mcpServe = { codegraph: ['serve', '--mcp'], graft: ['mcp'], 'codebase-memory-mcp': [], 'claude-mem': [] };
+const mcpServe = { codegraph: ['serve', '--mcp'], graft: ['mcp'], 'codebase-memory-mcp': [] };
 const DRONA_PROFILES = {
   default: { label: 'Genel (CLAUDE.md)', file: 'CLAUDE.md' },
   coding: { label: 'Kodlama (profiles/CLAUDE.coding.md)', file: 'profiles/CLAUDE.coding.md' },
@@ -181,15 +180,6 @@ function detectEngineDetail(k, eng, env = process.env) {
     if (textContains(rp, /katman:graphify|graphify-out/i)) return { ok: true, path: rp, detail: 'Graphify kuralı aktif' };
     return { ok: false, path: rp, detail: 'Bu motora henüz bağlanmadı' };
   }
-  if (k === 'claude-mem') {
-    const mcpPath = engineMcpHas(eng, 'claude-mem', env);
-    if (mcpPath) return { ok: true, path: mcpPath, detail: 'MCP yapılandırması aktif' };
-    if (eng === 'claude') {
-      const plug = dirHasMatch(path.join(h, '.claude', 'plugins'), /claude-mem/i, 3);
-      if (plug) return { ok: true, path: plug, detail: 'Claude-Mem eklentisi aktif' };
-    }
-    return { ok: false, path: engineMcpConfigPaths(eng, env)[0] || '', detail: 'MCP / eklenti kayıtlı değil' };
-  }
   if (mcpServe[k]) {
     const mcpPath = engineMcpHas(eng, k, env);
     if (mcpPath) return { ok: true, path: mcpPath, detail: 'MCP yapılandırması aktif' };
@@ -207,7 +197,6 @@ function localBinary(root, k) {
   if (k === 'caveman') return safe(base, 'SKILL.md');
   if (k === 'token-optimizer') return safe(base, 'RULES.md');
   if (k === 'claude-token-efficient') return safe(base, 'CLAUDE.md');
-  if (k === 'claude-mem') return safe(base, 'node_modules', 'claude-mem', 'package.json');
   return pkg[k] ? safe(base, 'node_modules', '.bin', k + '.cmd') : k === 'graphify' ? safe(base, 'python', 'Scripts', 'graphify.exe') : safe(base, 'bin', k + '.exe');
 }
 function locateGlobal(k, env = process.env) {
@@ -225,12 +214,6 @@ function locateGlobal(k, env = process.env) {
     const cached = path.join(h, '.katman', 'tools', 'claude-token-efficient', 'CLAUDE.md');
     for (const eng of ENGINE_IDS) { const d = detectEngineDetail(k, eng, env); if (d.ok) return { source: 'global', path: d.path } }
     if (fs.existsSync(cached)) return { source: 'global', path: cached };
-    return { source: null, path: '' };
-  }
-  if (k === 'claude-mem') {
-    const db = path.join(h, '.claude-mem', 'claude-mem.db');
-    if (fs.existsSync(db)) return { source: 'global', path: db };
-    for (const eng of ENGINE_IDS) { const d = detectEngineDetail(k, eng, env); if (d.ok) return { source: 'global', path: d.path } }
     return { source: null, path: '' };
   }
   const global = find(k, env); return global ? { source: 'global', path: global } : { source: null, path: '' };
@@ -257,20 +240,12 @@ function updateCommand(k, loc) {
   if (k === 'caveman') return 'npx @caveman-ai/cli@latest';
   if (k === 'token-optimizer') return 'Katman Kod araçları -> Global / Proje kur';
   if (k === 'claude-token-efficient') return 'git clone https://github.com/drona23/claude-token-efficient.git';
-  if (k === 'claude-mem') return 'npx claude-mem install';
   if (pkg[k]) return 'npm install -g ' + pkg[k] + '@latest';
   if (k === 'graphify') return 'pip install -U graphifyy';
   if (k === 'rtk' && /scoop/i.test(loc.path || '')) return 'scoop update rtk';
   return 'https://github.com/' + repos[k] + '/releases/latest';
 }
 function mcpCommands(k, loc) {
-  if (k === 'claude-mem') {
-    return [
-      { cli: 'Claude Code', command: 'claude plugin marketplace add thedotmack/claude-mem && claude plugin install claude-mem' },
-      { cli: 'Codex / Tümü', command: 'npx claude-mem install' },
-      { cli: 'OpenCode', command: 'npx claude-mem install --ide opencode' }
-    ];
-  }
   if (k === 'claude-token-efficient') {
     return [
       { cli: 'Git Clone', command: 'git clone https://github.com/drona23/claude-token-efficient.git' },
@@ -290,7 +265,6 @@ function guide(root) {
     if (t.id === 'caveman') return 'Caveman mode active (JuliusBrussee/caveman): respond concisely without filler or pleasantries while keeping all code, paths, commands and errors byte-for-byte exact. Full skill: ' + t.path;
     if (t.id === 'token-optimizer') return 'Token Optimizer active: prefer memory/code-graph search before broad reads, batch independent calls, avoid re-reading unchanged files, and keep responses concise and direct. Rules: ' + t.path;
     if (t.id === 'claude-token-efficient') return 'Claude Token Efficient active (drona23/claude-token-efficient): eliminate filler, sycophancy, and verbose prose; output concise, verified engineering results. Rules file: ' + t.path;
-    if (t.id === 'claude-mem') return 'claude-mem persistent memory active (thedotmack/claude-mem): leverage claude-mem MCP tools (search/timeline/get_observations) for cross-session project context when available.';
     return t.id + ': ' + t.dir + (t.last ? ' (indexed)' : ' (awaiting first index)');
   });
 }
@@ -365,12 +339,6 @@ async function version(root, k, overrideLoc = null) {
   }
   if (k === 'token-optimizer') return '1.0';
   if (k === 'claude-token-efficient') return 'drona23';
-  if (k === 'claude-mem') {
-    if (loc.path.endsWith('package.json')) try { return JSON.parse(fs.readFileSync(loc.path, 'utf8')).version || '' } catch { return '' }
-    const pkgNear = path.join(path.dirname(loc.path), 'package.json');
-    if (fs.existsSync(pkgNear)) try { return JSON.parse(fs.readFileSync(pkgNear, 'utf8')).version || '' } catch { }
-    return 'kurulu';
-  }
   if (k === 'graphify') {
     const py = loc.source === 'proje' ? safe(folder(root, k), 'python', 'Scripts', 'python.exe') : find('python'); if (!py) return '';
     const { stdout } = await invoke(py, ['-m', 'pip', 'show', 'graphifyy'], root, {}, { timeout: QUICK_TIMEOUT });
@@ -568,7 +536,7 @@ async function installLocal(root, dest, k, job, opts = {}) {
     job.stage = k + ' npm paketi projeye kuruluyor…';
     await invoke(find('npm') || 'npm.cmd', ['install', '--prefix', dest, '--no-audit', '--no-fund', pkg[k] + '@latest'], dest, {}, opt);
     if (mcpServe[k]) {
-      const localBin = k === 'claude-mem' ? [find('npx') || 'npx.cmd', '-y', 'claude-mem', 'mcp'] : [localBinary(root, k), ...mcpServe[k]];
+      const localBin = [localBinary(root, k), ...mcpServe[k]];
       upsertProjectMcp(root, k, localBin);
     }
     return;
@@ -618,37 +586,25 @@ async function installGlobal(root, k, selectedEngines, job, opts = {}) {
     }
     return;
   }
-  if (k === 'claude-mem') {
-    job.stage = 'claude-mem seçili motorlara global kuruluyor…';
-    const npx = find('npx') || 'npx.cmd';
-    if (targets.includes('claude')) {
-      const claudeCli = find('claude');
-      if (claudeCli) {
-        await invoke(claudeCli, ['plugin', 'marketplace', 'add', 'thedotmack/claude-mem'], h, {}, opt).catch(() => { });
-        await invoke(claudeCli, ['plugin', 'install', 'claude-mem'], h, {}, opt).catch(() => { });
+  // CLI tabanlı araçlar: önce global ikiliyi kur, MCP destekliyorsa seçili motorlara bağla
+  let bin = find(k);
+  if (!bin) {
+    if (pkg[k]) { job.stage = k + ' global npm ile kuruluyor'; await invoke(find('npm') || 'npm.cmd', ['install', '-g', pkg[k] + '@latest'], h, {}, opt) }
+    else if (k === 'graphify') {
+      const py = find('python'); if (!py) throw Error('Graphify global kurulumu için Python gerekli.');
+      job.stage = 'graphifyy pip ile kuruluyor'; await invoke(py, ['-m', 'pip', 'install', '-U', 'graphifyy'], h, {}, opt);
+    } else {
+      const globalDir = k === 'codebase-memory-mcp' ? path.join(h, 'cbm') : path.join(h, '.local');
+      fs.mkdirSync(globalDir, { recursive: true });
+      job.stage = k + ' GitHub sürümü indiriliyor';
+      await installFromGithub(globalDir, k, job.ctrl.signal);
+      if (k === 'codebase-memory-mcp') {
+        const srcBin = path.join(globalDir, 'bin', 'codebase-memory-mcp.exe');
+        const flatBin = path.join(globalDir, 'codebase-memory-mcp.exe');
+        if (fs.existsSync(srcBin) && !fs.existsSync(flatBin)) fs.renameSync(srcBin, flatBin);
       }
     }
-    // CLI tabanlı araçlar: önce global ikiliyi kur, MCP destekliyorsa seçili motorlara bağla
-    let bin = find(k);
-    if (!bin) {
-      if (pkg[k]) { job.stage = k + ' global npm ile kuruluyor'; await invoke(find('npm') || 'npm.cmd', ['install', '-g', pkg[k] + '@latest'], h, {}, opt) }
-      else if (k === 'graphify') {
-        const py = find('python'); if (!py) throw Error('Graphify global kurulumu için Python gerekli.');
-        job.stage = 'graphifyy pip ile kuruluyor'; await invoke(py, ['-m', 'pip', 'install', '-U', 'graphifyy'], h, {}, opt);
-      } else {
-        const globalDir = k === 'codebase-memory-mcp' ? path.join(h, 'cbm') : path.join(h, '.local');
-        fs.mkdirSync(globalDir, { recursive: true });
-        job.stage = k + ' GitHub sürümü indiriliyor';
-        await installFromGithub(globalDir, k, job.ctrl.signal);
-        if (k === 'codebase-memory-mcp') {
-          const srcBin = path.join(globalDir, 'bin', 'codebase-memory-mcp.exe');
-          const flatBin = path.join(globalDir, 'codebase-memory-mcp.exe');
-          if (fs.existsSync(srcBin) && !fs.existsSync(flatBin)) fs.renameSync(srcBin, flatBin);
-        }
-      }
-      bin = find(k);
-    }
-    return;
+    bin = find(k);
   }
   for (const eng of targets) {
     if (eng === 'opencode') {
@@ -726,9 +682,6 @@ async function verify(root, k, scope = 'both') {
           runOk = txt.trim().length > 20;
           runDetail = runOk ? `Kural/beceri dosyası okunabilir (${txt.length} karakter)` : 'Dosya boş';
         } catch (e) { runDetail = 'Okunamadı: ' + e.message }
-      } else if (k === 'claude-mem') {
-        runOk = fs.existsSync(activeLoc.path);
-        runDetail = runOk ? 'claude-mem paketi/veritabanı erişilebilir' : 'Dosya bulunamadı';
       } else {
         try {
           const v = await version(root, k, activeLoc);
@@ -755,9 +708,9 @@ async function verify(root, k, scope = 'both') {
     let ver = '', cliOk = false;
     checks.push({ label: 'Global konum', ok: Boolean(glob.path), path: glob.path, detail: glob.path || 'Global kurulum bulunamadı' });
     if (glob.path) {
-      if (['caveman', 'token-optimizer', 'claude-token-efficient', 'claude-mem'].includes(k)) {
+      if (['caveman', 'token-optimizer', 'claude-token-efficient'].includes(k)) {
         cliOk = fs.existsSync(glob.path);
-        ver = k === 'claude-token-efficient' ? 'drona23' : k === 'token-optimizer' ? '1.0' : k === 'caveman' ? 'skill' : 'kurulu';
+        ver = k === 'claude-token-efficient' ? 'drona23' : k === 'token-optimizer' ? '1.0' : 'skill';
         checks.push({ label: 'Global dosya / veri erişimi', ok: cliOk, path: glob.path, detail: cliOk ? 'Erişilebilir ve geçerli' : 'Erişilemedi' });
       } else {
         try {

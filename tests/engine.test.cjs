@@ -1,7 +1,7 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
-const {config,invocation,decode,activityKind,call,openModels,inspect}=require('../engine.cjs');
+const {config,invocation,decode,activityKind,call,openModels,inspect,execute}=require('../engine.cjs');
 test('activityKind çözülmüş araç satırlarını sınıflar',()=>{
   const cases={'':'düşünüyor','Yanıt hazırlanıyor':'düşünüyor','Read · a.js':'okuyor','Grep · foo':'okuyor','read_file · x':'okuyor','Glob':'okuyor',
     'Edit · a.js':'yazıyor','Write · b.md':'yazıyor','apply_patch':'yazıyor','Bash · git status':'komut','command_execution':'komut',
@@ -24,7 +24,7 @@ test('Sohbetteki web tercihi sağlayıcının yerleşik araç ayarına ulaşır'
 
 function fixture(t){
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'katman-engine-test-'));
-  t.after(()=>fs.rmSync(root,{force:true,recursive:true}));
+  t.after(()=>{try{fs.rmSync(root,{force:true,recursive:true,maxRetries:6,retryDelay:80})}catch{}});
   function write(rel,data){const file=path.join(root,rel);fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,data)}
   return {root,write};
 }
@@ -115,4 +115,48 @@ test('native attachment arguments preserve literal filenames and use supported m
   assert.equal(codex[codex.indexOf('-i')+1],image);assert(!codex.includes(doc));assert.equal(codex.at(-1),'-');
   const open=invocation({engine:'opencode'},'task',root,files).flags;
   assert.deepEqual(open.flatMap((v,i)=>v==='--file'?[open[i+1]]:[]),[image,doc]);
+});
+
+test('execute final yanıt sonrası kapanmayan alt süreci temizler ve takılan araç çağrısını zaman aşımıyla keser',async t=>{
+  const {root,write}=fixture(t);
+  const oldPath=process.env.PATH;
+  process.env.PATH=root+path.delimiter+(oldPath||'');
+  t.after(()=>{process.env.PATH=oldPath});
+
+  // 1) Final yanıt geldi ama süreç kapanmıyor (askıda alt süreç / açık stdout borusu)
+  write('codex.cmd','@echo off\r\n');
+  write('node_modules/@openai/codex/package.json',JSON.stringify({name:'@openai/codex',bin:{codex:'fake.js'}}));
+  write('node_modules/@openai/codex/fake.js',`
+    process.stdin.resume();
+    process.stdin.on('end',()=>{
+      console.log(JSON.stringify({type:'thread.started',thread_id:'thr-hang-1'}));
+      console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'Final cevap hazır'}}));
+      console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:5,output_tokens:5}}));
+      setInterval(()=>{},60000);
+    });
+  `);
+  const notes=[];
+  const res=await execute(
+    {engine:'codex',access:'full',_timeouts:{resultGraceMs:220,toolIdleMs:5000,thinkIdleMs:5000}},
+    'test',root,new AbortController().signal,d=>notes.push(d)
+  );
+  assert.equal(res.text,'Final cevap hazır');
+  assert.equal(res.sessionId,'thr-hang-1');
+
+  // 2) Araç çağrısı başladı ve tamamen sessiz kaldı -> watchdog zaman aşımıyla keser
+  write('node_modules/@openai/codex/fake.js',`
+    process.stdin.resume();
+    process.stdin.on('end',()=>{
+      console.log(JSON.stringify({type:'thread.started',thread_id:'thr-stall-2'}));
+      console.log(JSON.stringify({type:'item.started',item:{type:'command_execution',command:'node verify-ops-ui.cjs'}}));
+      setInterval(()=>{},60000);
+    });
+  `);
+  await assert.rejects(
+    ()=>execute(
+      {engine:'codex',access:'full',_timeouts:{toolIdleMs:320,warnIdleMs:120,thinkIdleMs:5000}},
+      'test',root,new AbortController().signal,()=>{}
+    ),
+    /Zaman aşımı.*verify-ops-ui\.cjs/
+  );
 });

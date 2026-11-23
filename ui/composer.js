@@ -334,21 +334,44 @@ export function roster(s,id,expanded=new Set(),mode=activityView()){
   }).join('');
 }
 const compactDuration=ms=>{const sec=Math.max(0,Math.floor((ms||0)/1000));return sec<60?sec+' sn':Math.floor(sec/60)+' dk '+String(sec%60).padStart(2,'0')+' sn'};
-if(typeof document!=='undefined')setInterval(()=>document.querySelectorAll('time[data-since]').forEach(el=>{const ms=Date.now()-Number(el.dataset.since)+Number(el.dataset.total||0);el.textContent=el.dataset.compactTime?compactDuration(ms):duration(ms)}),1000);
+if(typeof document!=='undefined'&&typeof document.querySelectorAll==='function'){const t=setInterval(()=>document.querySelectorAll('time[data-since]').forEach(el=>{const ms=Date.now()-Number(el.dataset.since)+Number(el.dataset.total||0);el.textContent=el.dataset.compactTime?compactDuration(ms):duration(ms)}),1000);t.unref?.()}
+const IMAGE_FILE_RE=/\.(png|jpe?g|webp|gif|bmp|ico|tiff?|avif)$/i;
 const thumbs=new Map();
 function thumbnail(path){
   if(!thumbs.has(path)){if(thumbs.size>=64)thumbs.delete(thumbs.keys().next().value);thumbs.set(path,api('attachmentThumb',{path}).catch(()=>''))}
   return thumbs.get(path);
 }
 export function hydrateMessageImages(root){
-  const observer=new IntersectionObserver(entries=>{for(const entry of entries){if(!entry.isIntersecting)continue;const img=entry.target.firstElementChild;observer.unobserve(entry.target);thumbnail(img.dataset.image).then(src=>{if(src&&img.isConnected){img.src=src;img.hidden=false}})}},{root});
-  for(const img of root.querySelectorAll('[data-image]'))observer.observe(img.parentElement);
+  if(!root)return ()=>{};
+  const imgs=[...root.querySelectorAll('[data-image]')];
+  if(!imgs.length)return ()=>{};
+  const load=img=>{
+    if(!img||!img.dataset.image||img.dataset.hydrated)return;
+    img.dataset.hydrated='1';
+    thumbnail(img.dataset.image).then(src=>{
+      if(!img.isConnected)return;
+      if(src){img.src=src;img.hidden=false;img.parentElement?.classList.add('is-loaded')}
+      else img.parentElement?.classList.add('is-missing');
+    });
+  };
+  if(typeof IntersectionObserver!=='function'){imgs.forEach(load);return ()=>{}}
+  const observer=new IntersectionObserver(entries=>{for(const entry of entries){if(!entry.isIntersecting)continue;const img=entry.target.querySelector('[data-image]');observer.unobserve(entry.target);load(img)}},{root,rootMargin:'220px 0px'});
+  for(const img of imgs)observer.observe(img.parentElement||img);
   return ()=>observer.disconnect();
 }
-export function messageContext(task){
+export function messageImages(task){
   if(!task)return '';
-  const entries=[...(task.files||[]).map(f=>['paperclip',f.name]),...(task.folders||[]).map(f=>['folder',f]),...(task.plan?[['list-checks','Plan modu']]:[]),...(task.goal?[['target',task.goal]]:[])];
-  const images=(task.files||[]).filter(f=>/\.(png|jpe?g|webp|gif)$/i.test(f.name)).map(f=>'<button class="ctx-imagebutton" type="button" data-action="task" data-id="'+esc(task.id)+'" title="'+esc(f.name)+'"><img class="ctx-sent-image" hidden data-image="'+esc(f.path)+'" alt="'+esc(f.name)+'"></button>').join('');
-  return entries.length?'<div class="ctx-sent">'+images+'</div><div class="chips">'+entries.map(([key,value])=>'<span class="badge">'+icon(key)+esc(value)+'</span>').join('')+'</div>':'';
+  const imgs=(task.files||[]).filter(f=>f?.path&&IMAGE_FILE_RE.test(f.name||f.path));
+  if(!imgs.length)return '';
+  return '<div class="ctx-sent ctx-sent-top">'+imgs.map(f=>'<button class="ctx-imagebutton" type="button" data-action="previewSentImage" data-path="'+esc(f.path)+'" data-name="'+esc(f.name||'Görsel')+'" data-copy-image-path="'+esc(f.path)+'" data-copy-image-name="'+esc(f.name||'Görsel')+'" title="'+esc((f.name||'Görsel')+' · Büyütmek için tıkla, kopyalamak için sağ tıkla')+'"><img class="ctx-sent-image" hidden data-image="'+esc(f.path)+'" alt="'+esc(f.name||'Görsel')+'"><span class="ctx-sent-fallback" aria-hidden="true">'+icon('image')+'</span></button>').join('')+'</div>';
+}
+export function messageContext(task,opts={}){
+  if(!task)return '';
+  const includeImages=opts.includeImages===true;
+  const nonImageFiles=(task.files||[]).filter(f=>includeImages||!IMAGE_FILE_RE.test(f.name||f.path||''));
+  const entries=[...nonImageFiles.map(f=>['paperclip',f.name]),...(task.folders||[]).map(f=>['folder',f]),...(task.plan?[['list-checks','Plan modu']]:[]),...(task.goal?[['target',task.goal]]:[])];
+  const images=includeImages?messageImages(task):'';
+  const chips=entries.length?'<div class="chips">'+entries.map(([key,value])=>'<span class="badge">'+icon(key)+esc(value)+'</span>').join('')+'</div>':'';
+  return images+chips;
 }
 

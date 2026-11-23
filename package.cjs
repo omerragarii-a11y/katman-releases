@@ -3,7 +3,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const zlib=require('node:zlib');
 const {execFileSync}=require('node:child_process');
-const base=__dirname,out=path.join(base,'dist','Katman'),dest=path.join(out,'resources','app');
+const base=__dirname,pkgMeta=JSON.parse(fs.readFileSync(path.join(base,'package.json'),'utf8')),appVer=pkgMeta.version||'1.5.0',out=path.join(base,'dist','Katman'),dest=path.join(out,'resources','app');
 if(process.platform!=='win32'||process.arch!=='x64')throw Error('Bu dağıtım Windows x64 içindir.');
 fs.mkdirSync(dest,{recursive:true});
 function copy(from,to,filter){fs.mkdirSync(path.dirname(to),{recursive:true});fs.cpSync(from,to,{recursive:true,filter})}
@@ -36,5 +36,5 @@ function dep(p){copy(path.join(base,'node_modules',p),path.join(dest,'node_modul
 for(const p of ['three/build/three.module.js','three/build/three.core.js','three/LICENSE','lucide/icons','lucide/LICENSE','@xterm/xterm/lib/xterm.js','@xterm/xterm/css','@xterm/xterm/LICENSE','node-pty/package.json','node-pty/lib','node-pty/prebuilds/win32-x64','node-pty/LICENSE','smol-toml/package.json','smol-toml/dist','smol-toml/LICENSE'])dep(p);
 console.log('Taşınabilir uygulama:',path.join(out,'Katman.exe'));
 const iscc=[process.env.ISCC,path.join(process.env.LOCALAPPDATA,'Programs','Inno Setup 6','ISCC.exe'),path.join(process.env['ProgramFiles(x86)']||'','Inno Setup 6','ISCC.exe')].find(p=>p&&fs.existsSync(p));
-if(iscc&&!process.argv.includes('--portable')){execFileSync(iscc,['/Q',path.join(base,'installer.iss')],{stdio:'inherit'});console.log('Kurulum:',path.join(base,'dist','Katman-Kurulum.exe'))}
+if(iscc&&!process.argv.includes('--portable')){execFileSync(iscc,['/Q','/DMyAppVersion='+appVer,path.join(base,'installer.iss')],{stdio:'inherit'});console.log('Kurulum:',path.join(base,'dist','Katman-Kurulum-v'+appVer+'.exe'))}
 

@@ -2,9 +2,10 @@ const {randomUUID:id}=require('node:crypto');
 const fs=require('node:fs');
 const {engines,execute,activityKind,FALLBACK_MODELS}=require('./engine.cjs');
 const {editedPath}=require('./office.cjs');
+const {quotaHit,nextWait,QUOTA_POLL_MS}=require('./quota.cjs');
 
 const LIVE_THROTTLE_MS=250;
-const MAX_QUEUED=5;
+const MAX_QUEUED=20;
 const MAX_MESSAGES=400;
 const MAX_STEPS_PER_TURN=120;
 const MAX_EDITED_FILES=40;
@@ -67,7 +68,7 @@ function modelsForProvider(engineData,provider){
 }
 
 class NormalChatManager{
-  constructor(getState,changed,runner=execute,{getEngineData=()=>({}),onDefaults=()=>{},onWrite=()=>{},onTurnStart=()=>{},onTurnProgress=()=>{},onTurnEnd=()=>{}}={}){
+  constructor(getState,changed,runner=execute,{getEngineData=()=>({}),onDefaults=()=>{},onWrite=()=>{},onTurnStart=()=>{},onTurnProgress=()=>{},onTurnEnd=()=>{},onQuotaWait=()=>{},quotaPollMs=QUOTA_POLL_MS}={}){
     this.getState=getState;
     this.changed=changed;
     this.runner=runner;
@@ -77,8 +78,70 @@ class NormalChatManager{
     this.onTurnStart=onTurnStart;
     this.onTurnProgress=onTurnProgress;
     this.onTurnEnd=onTurnEnd;
+    this.onQuotaWait=onQuotaWait;
+    this.quotaPollMs=quotaPollMs;
     this.runs=new Map();
+    this.quotaTimers=new Map();
+    this.preemptNext=new Map();
     this.liveTimer=null;
+  }
+
+  clearQuota(chat,{keepTries=false}={}){
+    if(!chat)return;
+    clearTimeout(this.quotaTimers.get(chat.id));
+    this.quotaTimers.delete(chat.id);
+    delete chat.quotaWait;
+    if(!keepTries)delete chat.quotaTries;
+  }
+
+  cancelQuota(chatId){
+    const chat=this.find(chatId);
+    if(!chat.quotaWait&&!this.quotaTimers.has(chat.id))return chat;
+    this.clearQuota(chat);
+    const last=chat.messages.at(-1);
+    if(last?.role==='assistant'){
+      last.steps=[...(last.steps||[]),{id:id(),time:Date.now(),type:'cli',title:'Otomatik limit kontrolü iptal edildi',detail:''}];
+    }
+    this.changed();
+    return chat;
+  }
+
+  scheduleQuota(chat,reply,errorText){
+    const msg=String(errorText||'');
+    if(!quotaHit(msg)){this.clearQuota(chat);return false}
+    const windows=this.getEngineData?.()?.[chat.engine]?.quota;
+    const wait=nextWait(msg,chat.quotaTries||0,Date.now(),windows,{pollMs:this.quotaPollMs});
+    if(!wait){this.clearQuota(chat);return false}
+    clearTimeout(this.quotaTimers.get(chat.id));
+    chat.quotaTries=wait.tries;
+    chat.quotaWait={
+      until:wait.until,
+      pollMs:wait.pollMs,
+      resetAt:wait.resetAt||null,
+      engine:chat.engine,
+      known:wait.known,
+      tries:wait.tries,
+      checking:false,
+      replyId:reply.id,
+      error:msg.slice(0,320)
+    };
+    const step={id:id(),time:Date.now(),type:'quota',title:'Limit doldu · 1 dakika sonra kontrol edilecek (Kontrol #'+wait.tries+')',detail:msg.slice(0,300)};
+    const prev=reply.steps?.at(-1);
+    if(prev?.type==='quota'){prev.time=step.time;prev.title=step.title;prev.detail=step.detail}
+    else{reply.steps=[...(reply.steps||[]),step];if(reply.steps.length>MAX_STEPS_PER_TURN)reply.steps=reply.steps.slice(-MAX_STEPS_PER_TURN)}
+    const delay=Math.max(100,wait.until-Date.now());
+    const timer=setTimeout(()=>{
+      this.quotaTimers.delete(chat.id);
+      if(!this.list().includes(chat)||!chat.quotaWait||this.runs.has(chat.id))return;
+      chat.quotaWait={...chat.quotaWait,checking:true};
+      this.changed();
+      try{this.resume(chat.id,{fromQuota:true})}
+      catch(err){this.clearQuota(chat);reply.error=String(err?.message||err);this.changed()}
+    },delay);
+    timer.unref?.();
+    this.quotaTimers.set(chat.id,timer);
+    this.onQuotaWait?.(chat,reply,chat.quotaWait);
+    return true;
   }
 
   list(){
@@ -191,7 +254,8 @@ class NormalChatManager{
     }
     if(typeof input.pinned==='boolean')chat.pinned=input.pinned;
     if(input.instruction!==undefined)chat.instruction=String(input.instruction||'').trim().slice(0,4000);
-    if(resetSession)chat.nativeSessionId='';
+    if(resetSession){chat.nativeSessionId='';this.clearQuota(chat)}
+    if(input.model!==undefined&&chat.quotaWait)this.clearQuota(chat);
     chat.updatedAt=Date.now();
     if(!metaOnly)this.onDefaults({engine:chat.engine,model:chat.model,effort:chat.effort,fast:chat.fast,webMode:chat.webMode,cliMode:chat.cliMode});
     this.changed();
@@ -207,17 +271,54 @@ class NormalChatManager{
     return chat;
   }
 
+  moveQueue(chatId,queueId,dir){
+    const chat=this.find(chatId);
+    const q=chat.queue||[];
+    const idx=q.findIndex(item=>item.id===queueId);
+    if(idx<0)throw Error('Sırada bekleyen mesaj bulunamadı.');
+    const nextIdx=dir==='up'?idx-1:idx+1;
+    if(nextIdx<0||nextIdx>=q.length)return chat;
+    [q[idx],q[nextIdx]]=[q[nextIdx],q[idx]];
+    this.changed();
+    return chat;
+  }
+
+  sendQueuedNow(chatId,queueId){
+    const chat=this.find(chatId);
+    const q=chat.queue||[];
+    const idx=q.findIndex(item=>item.id===queueId);
+    if(idx<0)throw Error('Sırada bekleyen mesaj bulunamadı.');
+    const [item]=q.splice(idx,1);
+    this.clearQuota(chat);
+    if(this.runs.has(chat.id)){
+      this.preemptNext.set(chat.id,{text:item.text,files:item.files||[],folders:item.folders||[],plan:!!item.plan});
+      this.runs.get(chat.id)?.ctl.abort();
+      this.changed();
+      return {queued:false,preempted:true,chat};
+    }
+    this.changed();
+    return this.runTurn(chat,{text:item.text,files:item.files||[],folders:item.folders||[],plan:!!item.plan});
+  }
+
   stop(chatId){
+    this.preemptNext.delete(chatId);
+    const chat=this.list().find(c=>c.id===chatId);
+    if(chat)this.clearQuota(chat);
     const run=this.runs.get(chatId);
     if(run)run.ctl.abort();
   }
 
   abortAll(){
+    this.preemptNext.clear();
+    for(const t of this.quotaTimers.values())clearTimeout(t);
+    this.quotaTimers.clear();
+    for(const c of this.list()){delete c.quotaWait;delete c.quotaTries}
     for(const run of this.runs.values())run.ctl.abort();
   }
 
   delete(chatId,{force=false}={}){
     const chat=this.find(chatId);
+    this.clearQuota(chat);
     if(this.runs.has(chat.id)){
       if(!force)throw Error('Yanıt sürerken sohbet silinemez. Önce durdur.');
       this.stop(chat.id);
@@ -275,15 +376,23 @@ class NormalChatManager{
     return chat;
   }
 
-  resume(chatId){
+  resume(chatId,{fromQuota=false}={}){
     const chat=this.find(chatId);
     if(this.runs.has(chat.id))throw Error('Sohbet zaten çalışıyor.');
     const last=chat.messages.at(-1);
     if(!last||last.role!=='assistant'||!last.error)throw Error('Devam ettirilecek yarım kalan yanıt yok.');
+    const wasQuota=fromQuota||!!chat.quotaWait||quotaHit(last.error);
+    clearTimeout(this.quotaTimers.get(chat.id));
+    this.quotaTimers.delete(chat.id);
+    if(wasQuota){
+      chat.quotaWait={...(chat.quotaWait||{}),engine:chat.engine,checking:true,tries:chat.quotaTries||1,replyId:last.id,error:String(last.error||'').slice(0,320)};
+    }else{
+      this.clearQuota(chat);
+    }
     const prompt=chat.nativeSessionId
       ?'Your previous response was interrupted ('+String(last.error).slice(0,240)+'). Continue from where you left off in this same session without repeating finished steps.'
       :'Continue the last user request from where the interrupted attempt stopped. Inspect the workspace before making edits and complete the task.';
-    return this.runTurn(chat,{text:prompt,files:[],folders:[],plan:false,resuming:true,targetReply:last});
+    return this.runTurn(chat,{text:prompt,files:[],folders:[],plan:false,resuming:true,targetReply:last,fromQuota:wasQuota});
   }
 
   send(input={}){
@@ -293,6 +402,7 @@ class NormalChatManager{
     const folders=Array.isArray(input.folders)?input.folders:[];
     const plan=!!input.plan;
     if(!text&&!files.length)throw Error('Mesaj yaz veya dosya ekle.');
+    this.clearQuota(chat);
     if(this.runs.has(chat.id)){
       chat.queue||=[];
       if(chat.queue.length>=MAX_QUEUED)throw Error('Sırada en fazla '+MAX_QUEUED+' mesaj bekleyebilir.');
@@ -310,15 +420,15 @@ class NormalChatManager{
     void this.runTurn(chat,{text:next.text,files:next.files||[],folders:next.folders||[],plan:!!next.plan});
   }
 
-  runTurn(chat,{text,files=[],folders=[],plan=false,resuming=false,targetReply=null}){
+  runTurn(chat,{text,files=[],folders=[],plan=false,resuming=false,targetReply=null,fromQuota=false}){
     const now=Date.now();
     let reply;
     if(resuming&&targetReply){
       reply=targetReply;
       reply.error='';
       reply.running=true;
-      reply.liveStatus={kind:'düşünüyor',text:'Kaldığı yerden devam ediyor…',since:now};
-      reply.steps=[...(reply.steps||[]),{id:id(),time:now,type:'resume',title:chat.nativeSessionId?'Kaldığı yerden devam ediyor · aynı oturum':'Kaldığı yerden devam ediyor · yeni oturum',detail:''}];
+      reply.liveStatus={kind:'düşünüyor',text:fromQuota?'Limit kontrol ediliyor…':'Kaldığı yerden devam ediyor…',since:now};
+      reply.steps=[...(reply.steps||[]),{id:id(),time:now,type:'resume',title:fromQuota?'Limit kontrol ediliyor · aynı oturum deneniyor':(chat.nativeSessionId?'Kaldığı yerden devam ediyor · aynı oturum':'Kaldığı yerden devam ediyor · yeni oturum'),detail:''}];
     }else{
       const userMsg={id:id(),role:'user',text,time:now,files,folders,plan};
       reply={
@@ -455,6 +565,7 @@ class NormalChatManager{
           reply.liveStatus=null;
           reply.liveFocus=null;
           reply.error='';
+          this.clearQuota(chat);
           pushStep({id:id(),time:Date.now(),type:'done',title:'Tamamlandı',detail:''});
           chat.updatedAt=Date.now();
           break;
@@ -466,14 +577,24 @@ class NormalChatManager{
         reply.liveFocus=null;
         reply.durationMs=Date.now()-now;
         reply.error=cancelled?'Çalışma durduruldu.':String(e?.message||e);
-        pushStep({id:id(),time:Date.now(),type:'error',title:cancelled?'Durduruldu':'Hata',detail:reply.error.slice(0,400)});
+        const scheduled=!cancelled&&this.scheduleQuota(chat,reply,reply.error);
+        if(!scheduled){
+          this.clearQuota(chat);
+          pushStep({id:id(),time:Date.now(),type:'error',title:cancelled?'Durduruldu':'Hata',detail:reply.error.slice(0,400)});
+        }
         chat.updatedAt=Date.now();
       }finally{
         await this.onTurnEnd?.(reply,chat);
         this.runs.delete(chat.id);
         this.onWrite?.(true);
         this.changed();
-        if(!ctl.signal.aborted)this.drainQueue(chat);
+        const preempt=this.preemptNext.get(chat.id);
+        if(preempt){
+          this.preemptNext.delete(chat.id);
+          void this.runTurn(chat,preempt);
+        }else if(!ctl.signal.aborted&&!chat.quotaWait){
+          this.drainQueue(chat);
+        }
       }
     })();
 

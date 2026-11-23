@@ -1,14 +1,18 @@
+#ifndef MyAppVersion
+  #define MyAppVersion "1.5.0"
+#endif
+
 [Setup]
 AppId={{0669479E-F7B7-4DA3-8A03-2E52EE087ABE}
 AppName=Katman
-AppVersion=1.0.0
+AppVersion={#MyAppVersion}
 DefaultDirName={localappdata}\Programs\Katman
 DefaultGroupName=Katman
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=dist
-OutputBaseFilename=Katman-Kurulum
+OutputBaseFilename=Katman-Kurulum-v{#MyAppVersion}
 SetupIconFile=assets\katman.ico
 UninstallDisplayIcon={app}\resources\app\assets\katman.ico
 Compression=lzma2/fast

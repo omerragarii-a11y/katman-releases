@@ -160,3 +160,90 @@ test('Özet modda (summaryLiveHtml ve normalSummaryLiveHtml) canlı checklist ka
   assert.match(nHtml,/Normal CLI adımlarını yürütüyorum/);
   assert.match(nHtml,/todo-ico-work/);
 });
+
+test('Görev bazlı adım özeti ve değişen dosyalar her tamamlanan görevde ayrı ayrı gösterilir',async()=>{
+  globalThis.localStorage ??= { getItem: () => null, setItem: () => {} };
+  const {renderTaskStepsPill}=await load();
+  const {normalChatView}=await import('../ui/normal-chat-view.js');
+  const {chatView}=await import('../ui/chat-view.js');
+
+  const pill=renderTaskStepsPill({
+    id:'ts-1',
+    durationMs:240000,
+    items:[
+      {text:'Analiz et',status:'completed'},
+      {text:'Uygula',status:'completed'},
+      {text:'Test et',status:'pending'}
+    ]
+  });
+  assert.match(pill,/4 dk çalıştı/);
+  assert.match(pill,/2\/3 adım/);
+  assert.match(pill,/Analiz et/);
+
+  const now=Date.now();
+  const state={
+    project:'C:\\proj',
+    projects:[{id:'p1',name:'Proj',folder:'C:\\proj'}],
+    engines:{gemini:{installed:true,models:[]},claude:{installed:true,models:[]}},
+    roles:[{id:'dev',name:'Geliştirici'}],
+    agents:[{id:'a1',name:'Ömer',role:'dev',engine:'claude',enabled:true}],
+    teams:[],
+    sessions:[],
+    reports:[],
+    decisions:[],
+    feed:[
+      {type:'turn-end',task:'tk1',durationMs:120000,time:now-60000},
+      {type:'turn-end',task:'tk2',durationMs:180000,time:now-10000}
+    ],
+    busy:{},
+    running:[],
+    normalChatRunning:[],
+    tasks:[
+      {id:'tk1',target:'a1',session:'',title:'Görev 1',description:'Görev 1',status:'Bitti',created:now-180000,
+        todos:{agent:'a1',time:now-60000,items:[{text:'G1 Adım 1',status:'completed'}]},
+        sessionChanges:[{name:'a.js',status:'modified',add:10,del:2}]},
+      {id:'tk2',target:'a1',session:'',title:'Görev 2',description:'Görev 2',status:'Bitti',created:now-120000,
+        todos:{agent:'a1',time:now-10000,items:[{text:'G2 Adım 1',status:'completed'},{text:'G2 Adım 2',status:'completed'}]},
+        sessionChanges:[{name:'b.js',status:'added',add:40,del:0},{name:'c.js',status:'modified',add:5,del:1}]}
+    ],
+    messages:[
+      {id:'u1',target:'a1',who:'user',task:'tk1',text:'Görev 1',time:now-180000},
+      {id:'m1',target:'a1',who:'a1',task:'tk1',text:'Görev 1 bitti',time:now-60000},
+      {id:'u2',target:'a1',who:'user',task:'tk2',text:'Görev 2',time:now-120000},
+      {id:'m2',target:'a1',who:'a1',task:'tk2',text:'Görev 2 bitti',time:now-10000}
+    ],
+    normalChats:[{
+      id:'nc1',title:'Test',engine:'gemini',model:'',effort:'high',queue:[],
+      messages:[
+        {id:'nu1',role:'user',text:'İlk iş',time:now-200000},
+        {id:'nr1',role:'assistant',text:'İlk bitti',durationMs:120000,time:now-100000,
+          todos:{time:now-100000,items:[{text:'İlk adım',status:'completed'}]},
+          sessionChanges:[{name:'x.js',status:'modified',add:12,del:3}]},
+        {id:'nu2',role:'user',text:'İkinci iş',time:now-50000},
+        {id:'nr2',role:'assistant',text:'İkinci bitti',durationMs:240000,time:now-5000,
+          todos:{time:now-5000,items:[{text:'İkinci A',status:'completed'},{text:'İkinci B',status:'pending'}]},
+          sessionChanges:[{name:'y.js',status:'modified',add:80,del:4},{name:'z.js',status:'added',add:20,del:0}]}
+      ]
+    }]
+  };
+
+  const cHtml=chatView(state,'a1','',state.messages,'',{},'');
+  const cLog=cHtml.slice(cHtml.indexOf('id="chatLog"'));
+  assert.match(cLog,/data-task-steps="ts-tk1"/);
+  assert.match(cLog,/data-task-steps="ts-tk2"/);
+  assert.match(cLog,/data-cd-id="cd-tk1"/);
+  assert.match(cLog,/data-cd-id="cd-tk2"/);
+  assert.match(cLog,/1 dosya değişti/);
+  assert.match(cLog,/2 dosya değişti/);
+  assert.ok(cLog.indexOf('cd-tk1')<cLog.indexOf('Görev 2 bitti'));
+
+  const ncHtml=normalChatView(state,state.normalChats[0],'',{},'');
+  const ncLog=ncHtml.slice(ncHtml.indexOf('id="chatLog"'));
+  assert.match(ncLog,/data-task-steps="nts-nr1"/);
+  assert.match(ncLog,/data-task-steps="nts-nr2"/);
+  assert.match(ncLog,/data-cd-id="ncd-nr1"/);
+  assert.match(ncLog,/data-cd-id="ncd-nr2"/);
+  assert.match(ncLog,/1\/1 adım/);
+  assert.match(ncLog,/1\/2 adım/);
+  assert.ok(ncLog.indexOf('ncd-nr1')<ncLog.indexOf('İkinci bitti'));
+});

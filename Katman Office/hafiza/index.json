@@ -10,7 +10,7 @@
       "author": null,
       "links": [],
       "archivedAt": null,
-      "uses": 499,
+      "uses": 595,
       "id": "811382d8-50eb-497d-941f-2f1f10e1448a",
       "title": "Oturum: Görev",
       "body": "Plan: \nTamamlanan işler: verify\nSonuç: ok",
@@ -22,7 +22,7 @@
       "source": "Takım oturumu",
       "status": "active",
       "time": 1795088882389,
-      "updated": 1795433496293,
+      "updated": 1795439341479,
       "sessionKey": "oturum:t"
     },
     {
@@ -31,7 +31,7 @@
       "author": null,
       "links": [],
       "archivedAt": null,
-      "uses": 2821,
+      "uses": 3317,
       "id": "833f75ff-b278-4e5f-a89f-e77ba61220c4",
       "title": "Oturum: Test teslimi",
       "body": "Plan: Onaylı plan\nTamamlanan işler: a, b, q\nSonuç: Teslim edildi",
@@ -43,7 +43,7 @@
       "source": "Takım oturumu",
       "status": "active",
       "time": 1795088882530,
-      "updated": 1795433496713,
+      "updated": 1795439343115,
       "sessionKey": "oturum:card"
     },
     {
@@ -52,7 +52,7 @@
       "author": null,
       "links": [],
       "archivedAt": null,
-      "uses": 2821,
+      "uses": 3317,
       "id": "efa1d222-923e-4c2a-9c71-f7e9f1bd835e",
       "title": "Oturum: Test teslimi",
       "body": "Plan: P\nTamamlanan işler: a\nSonuç: Rapor",
@@ -73,7 +73,7 @@
       "author": null,
       "links": [],
       "archivedAt": null,
-      "uses": 2821,
+      "uses": 3317,
       "id": "f08f9541-5f73-4ac8-bdef-8d39338ed7b5",
       "title": "Oturum: Test teslimi",
       "body": "Plan: Plan 1\nTamamlanan işler: a\nSonuç: Teslim raporu",
@@ -85,7 +85,7 @@
       "source": "Takım oturumu",
       "status": "active",
       "time": 1795088883097,
-      "updated": 1795433517873,
+      "updated": 1795439355370,
       "sessionKey": "oturum:gate-approve"
     },
     {
@@ -94,7 +94,7 @@
       "author": null,
       "links": [],
       "archivedAt": null,
-      "uses": 2821,
+      "uses": 3317,
       "id": "8a8641cf-5a4a-4abd-b9d0-c82358253353",
       "title": "Oturum: Test teslimi",
       "body": "Plan: Plan 2\nTamamlanan işler: x\nSonuç: Teslim raporu",
@@ -106,7 +106,7 @@
       "source": "Takım oturumu",
       "status": "active",
       "time": 1795088883203,
-      "updated": 1795433519771,
+      "updated": 1795439356269,
       "sessionKey": "oturum:gate-edit"
     },
     {
@@ -115,7 +115,7 @@
       "author": null,
       "links": [],
       "archivedAt": null,
-      "uses": 2821,
+      "uses": 3317,
       "id": "34fa58c8-5a69-426e-95ad-6d901bac8f4d",
       "title": "Oturum: Test teslimi",
       "body": "Plan: P\nTamamlanan işler: a\nSonuç: ok",
@@ -128,7 +128,7 @@
       "status": "active",
       "secrets": [],
       "time": 1795110170593,
-      "updated": 1795433516507,
+      "updated": 1795439354928,
       "sessionKey": "oturum:gate-write"
     },
     {
@@ -137,7 +137,7 @@
       "author": null,
       "links": [],
       "archivedAt": null,
-      "uses": 555,
+      "uses": 706,
       "id": "22fb43fa-48cd-4143-aee8-3dd11cbee61f",
       "title": "Oturum: Takıma aktarıldı",
       "body": "Plan: QA doğrulaması\nTamamlanan işler: qa1\nSonuç: Lider inceledi ve ekip onayıyla tamamladı.",
@@ -150,7 +150,7 @@
       "status": "active",
       "secrets": [],
       "time": 1795215109062,
-      "updated": 1795433498311,
+      "updated": 1795439342257,
       "sessionKey": "oturum:S1"
     },
     {
@@ -172,16 +172,16 @@
       "status": "pending",
       "secrets": [],
       "time": 1795434078605,
-      "updated": 1795434078605,
+      "updated": 1795439342056,
       "sessionKey": "oturum:team-t1"
     }
   ],
   "plugins": {},
   "stats": {
-    "turns": 3197,
-    "notesInjected": 15159,
-    "tokensInjected": 356142,
-    "lastTurn": 1795434078589
+    "turns": 3814,
+    "notesInjected": 17886,
+    "tokensInjected": 420787,
+    "lastTurn": 1795439357820
   },
   "garden": {
     "lastRun": 0,
