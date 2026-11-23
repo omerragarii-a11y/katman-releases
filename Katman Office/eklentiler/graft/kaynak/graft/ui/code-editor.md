@@ -1,0 +1,15 @@
+# ui/code-editor.js
+
+- detectLanguage · function · L36-L43 — function detectLanguage(filePath = '')
+- fileBadgeHtml · function · L45-L48 — function fileBadgeHtml(name)
+- smartTemplateFor · function · L51-L78 — function smartTemplateFor(fileName = '')
+- highlightHtml · function · L86-L114 — function highlightHtml(code)
+- highlightJson · function · L116-L122 — function highlightJson(code)
+- highlightCss · function · L124-L142 — function highlightCss(code)
+- highlightMarkdown · function · L144-L153 — function highlightMarkdown(code)
+- highlightGeneric · function · L155-L181 — function highlightGeneric(code, langId)
+- highlightCode · function · L183-L192 — function highlightCode(text, langId = 'plain')
+- lineNumbersHtml · function · L194-L199 — function lineNumbersHtml(text)
+- cursorLineCol · function · L201-L205 — function cursorLineCol(text, pos)
+- renderFileHeader · function · L207-L223 — function renderFileHeader(rel, { editing = false, dirty = false, isImage = false, wrap = false } = {})
+- renderCodeView · function · L225-L258 — function renderCodeView({ rel, text = '', image = '', editing = false, wrap = false, cursor = { line: 1, col: 1 } })

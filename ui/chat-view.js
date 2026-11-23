@@ -23,6 +23,108 @@ export function liveDiff(s,active){
   return `<details class="live-diff" open><summary>Canlı değişiklikler · ${d.count} dosya <small>${counts(d.add,d.del)} · ${stamp(d.time)}</small></summary><ul>${rows}</ul>${more}</details>`;
 }
 
+function shortMiddlePath(fullPath,maxLen=58){
+  const p=String(fullPath||'');
+  if(p.length<=maxLen)return p;
+  return '…'+p.slice(-(maxLen-1));
+}
+
+export function collectSessionChanges(turns=[],projectDir=''){
+  const projRoot=String(projectDir||'').replace(/[\\/]+$/,'');
+  const byName=new Map();
+  for(const turn of turns||[]){
+    for(const ch of turn?.sessionChanges||[]){
+      const rel=String(ch?.name||'').replace(/\\/g,'/');
+      if(!rel)continue;
+      const prev=byName.get(rel);
+      if(!prev){
+        byName.set(rel,{
+          name:rel,
+          fullPath:ch.fullPath||(projRoot?`${projRoot}\\${rel.replace(/\//g,'\\')}`:rel),
+          status:ch.status||'modified',
+          add:Number(ch.add)||0,
+          del:Number(ch.del)||0,
+          binary:Boolean(ch.binary),
+          noGit:Boolean(ch.noGit)
+        });
+      }else{
+        prev.add+=Number(ch.add)||0;
+        prev.del+=Number(ch.del)||0;
+        prev.binary=prev.binary||Boolean(ch.binary);
+        prev.noGit=prev.noGit&&Boolean(ch.noGit);
+        if(ch.status&&prev.status!=='added')prev.status=ch.status;
+      }
+    }
+    for(const rawRel of turn?.edited||[]){
+      const rel=String(rawRel||'').replace(/\\/g,'/');
+      if(!rel||byName.has(rel))continue;
+      byName.set(rel,{
+        name:rel,
+        fullPath:projRoot?`${projRoot}\\${rel.replace(/\//g,'\\')}`:rel,
+        status:'modified',
+        add:0,
+        del:0,
+        binary:false,
+        noGit:true
+      });
+    }
+  }
+  return [...byName.values()];
+}
+
+export function changesDockHtml(s,{running=false,items=[],open=true}={}){
+  if(!Array.isArray(items)||!items.length)return '';
+  const projRoot=String(s.project||'').replace(/[\\/]+$/,'');
+  let totalAdd=0,totalDel=0,hasCounts=false;
+  for(const f of items){
+    if(!f.noGit&&!f.binary){
+      totalAdd+=Number(f.add)||0;
+      totalDel+=Number(f.del)||0;
+      hasCounts=true;
+    }
+  }
+  const rowsHtml=items.map(f=>{
+    const rel=String(f.name||'').replace(/\\/g,'/');
+    const base=rel.split('/').at(-1)||rel;
+    const full=f.fullPath||(projRoot?`${projRoot}\\${rel.replace(/\//g,'\\')}`:rel);
+    const st=f.status||'modified';
+    const statClass=st==='added'?'is-added':st==='deleted'?'is-deleted':'is-modified';
+    const countsHtml=f.noGit
+      ?`<span class="cd-stat cd-muted">düzenlendi</span>`
+      :f.binary
+        ?`<span class="cd-stat cd-muted">ikili</span>`
+        :`<span class="cd-stat"><span class="cd-add">+${f.add||0}</span><span class="cd-del">-${f.del||0}</span></span>`;
+    return `<div class="changes-dock-row ${statClass}" data-cd-file="${esc(rel)}">
+      <button type="button" class="cd-row-main" data-cd-open="${esc(rel)}" title="Değişikliği incele: ${esc(full)}">
+        <span class="cd-dot ${statClass}" aria-hidden="true"><i></i></span>
+        ${countsHtml}
+        <strong class="cd-name">${esc(base)}</strong>
+        <span class="cd-path mono">${esc(shortMiddlePath(full))}</span>
+      </button>
+      <div class="cd-row-acts">
+        <button type="button" class="cd-row-btn" data-cd-edit="${esc(rel)}" title="Editörde aç">${icon('external-link')}</button>
+      </div>
+    </div>`;
+  }).join('');
+
+  const totalCountsHtml=hasCounts
+    ?`<span class="cd-bar-counts"><span class="cd-add">+${totalAdd}</span><span class="cd-del">-${totalDel}</span></span>`
+    :'';
+
+  return `<section class="changes-dock is-in-thread${open?' is-open':''}${running?' is-live':''}" aria-label="Bu oturumda değişen dosyalar">
+    <div class="changes-dock-list" ${open?'':'hidden'}>${rowsHtml}</div>
+    <div class="changes-dock-bar">
+      <button type="button" class="cd-bar-toggle" data-cd-toggle aria-expanded="${open}">
+        ${icon('file-diff')}
+        <strong>${items.length} Değişen Dosya</strong>
+        ${totalCountsHtml}
+        ${running?'<span class="cd-live-pill"><i></i>Canlı</span>':'<span class="cd-scope-hint">Bu oturum</span>'}
+        <span class="cd-chev">${icon(open?'chevron-down':'chevron-up')}</span>
+      </button>
+    </div>
+  </section>`;
+}
+
 const starters={
   team:[
     ['list-checks','Plan çıkar','Görevleri ekibe dağıt ve her adım için kabul ölçütü oluştur','Bu iş için bir plan çıkar. Görevleri ekibe dağıt ve her adımın kabul ölçütünü yaz: '],
@@ -290,11 +392,13 @@ export function chatView(s,target,draft,messages,session='',settings={},director
       :(settings.autoHandoff!==false?'Ekibe yaz · Lider yönlendirir · @ ile tek üye seç · / komutlar':'Takım liderine yaz · @ ile tek üye seç · / komutlar'))
     :esc(name)+' için mesaj yaz… · / komutlar';
 
+  const sessionTasks=s.tasks.filter(t=>t.target===target&&(t.session||'')===(session||''));
+  const sessionItems=collectSessionChanges(sessionTasks,s.project);
   return `<div class="conversation-space"><div class="chats conversation-grid">
     ${directory}
     <section class="panel chat-main" aria-label="Aktif sohbet">
-      <header class="chat-header"><div class="chat-header-identity row">${btn('panel','','panel-left','icon-btn panel-toggle','data-panel="dir" title="Oturum listesini aç/kapat" aria-label="Oturum listesi" aria-controls="chatDirectory" aria-expanded="true"')}${teamLabel}</div><div class="chat-header-actions"><div class="chat-toolbar-capsule">${btn('sessions',esc(curEntry?.name||'Genel sohbet'),'messages-square','mini')}${btn('sessionWorktree',curEntry?.worktree?'Yalıtılmış ⑂':'Yalıt','git-branch','mini'+(curEntry?.worktree?' is-active-wt':''),'title="Oturumu ayrı git çalışma ağacında çalıştır"')}${btn('sessionInstruction',curEntry?.instruction?'Talimat ✓':'Talimat','scroll-text','mini'+(curEntry?.instruction?' is-active-inst':''),'title="Bu oturumdaki her göreve eklenecek talimat"')}${messages.length?btn('sessionCompact','Özetle','fold-vertical','mini','title="Geçmişi kısa özetle yeni oturumda sürdür"'):''}${btn('sessionUsage',(usageWarn?'⚠ ':'')+totals(s).tokens+' token · '+(totals(s).price==='Bildirilmiyor'?'$ —':totals(s).price),'gauge','mini'+(usageWarn?' is-warn':''),'title="Maliyet ve kullanım"')}</div>${running?btn('stop','Durdur','square','mini danger',idAttr(running.id)):''}<div class="chat-toolbar-icons">${btn('chatRecords','', 'notebook-text','icon-btn','title="Konuşma kayıtları: revizyonlar, raporlar, kararlar, yapılacaklar" aria-label="Konuşma kayıtları"')}${btn('chatPanel','','panel-right','icon-btn chat-panel-toggle','title="Çalışma ayrıntıları" aria-label="Çalışma ayrıntıları" aria-controls="chatInspector" aria-expanded="false"')}</div></div></header>${team?filterBar(members,settings.memberFilter):''}
-      <div class="chat-log-wrap"><div class="chat-log conversation-log" id="chatLog" aria-label="Mesaj geçmişi"><div class="conversation-thread ${isDetailed?'is-detailed-mode':'is-summary-mode'}">${viewBar}${history||modeCards+welcome}${s.reports.some(r=>r.memoryPending)?btn('memoryInbox','Hafızaya eklensin mi? Önerileri incele','brain','chat-question'):''}<div id="chatSummaryLive">${summaryLiveHtml(s,target,session)}</div><div id="chatSteps">${stepCards(s,target,session)}${todoPanel(s,target,session)}</div>${pendingPlan?planCard(pendingPlan):''}${question?btn('answer',esc(question.title),'reply','chat-question',idAttr(question.id)):''}${issue?issueBox(lastTask,issue):''}<div id="chatQueue">${queueList(s,target,session)}</div></div></div><button type="button" id="btnScrollBottom" class="chat-scroll-btn" title="En alta in" aria-label="En alta in" hidden>${icon('arrow-down')}</button></div>
+      <header class="chat-header"><div class="chat-header-identity row">${btn('panel','','panel-left','icon-btn panel-toggle','data-panel="dir" title="Oturum listesini aç/kapat" aria-label="Oturum listesi" aria-controls="chatDirectory" aria-expanded="true"')}${teamLabel}</div><div class="chat-header-actions"><div class="chat-toolbar-capsule">${btn('sessions',esc(curEntry?.name||'Genel sohbet'),'messages-square','mini')}${btn('sessionWorktree',curEntry?.worktree?'Yalıtılmış ⑂':'Yalıt','git-branch','mini'+(curEntry?.worktree?' is-active-wt':''),'title="Oturumu ayrı git çalışma ağacında çalıştır"')}${btn('sessionInstruction',curEntry?.instruction?'Talimat ✓':'Talimat','scroll-text','mini'+(curEntry?.instruction?' is-active-inst':''),'title="Bu oturumdaki her göreve eklenecek talimat"')}${messages.length?btn('sessionCompact','Özetle','fold-vertical','mini','title="Geçmişi kısa özetle yeni oturumda sürdür"'):''}${btn('sessionUsage',(usageWarn?'⚠ ':'')+totals(s).tokens+' token · '+(totals(s).price==='Bildirilmiyor'?'$ —':totals(s).price),'gauge','mini'+(usageWarn?' is-warn':''),'title="Maliyet ve kullanım"')}</div>${running?btn('stop','Durdur','square','mini danger',idAttr(running.id)):''}<div class="chat-toolbar-icons">${btn('deleteCurrentSession','','trash-2','icon-btn','title="'+(running?'Ajanı durdur ve oturumu sil':'Bu oturumu sil')+'" aria-label="'+(running?'Ajanı durdur ve oturumu sil':'Bu oturumu sil')+'"')}${btn('chatRecords','', 'notebook-text','icon-btn','title="Konuşma kayıtları: revizyonlar, raporlar, kararlar, yapılacaklar" aria-label="Konuşma kayıtları"')}${btn('chatPanel','','panel-right','icon-btn chat-panel-toggle','title="Çalışma ayrıntıları" aria-label="Çalışma ayrıntıları" aria-controls="chatInspector" aria-expanded="false"')}</div></div></header>${team?filterBar(members,settings.memberFilter):''}
+      <div class="chat-log-wrap"><div class="chat-log conversation-log" id="chatLog" aria-label="Mesaj geçmişi"><div class="conversation-thread ${isDetailed?'is-detailed-mode':'is-summary-mode'}">${viewBar}${history||modeCards+welcome}${s.reports.some(r=>r.memoryPending)?btn('memoryInbox','Hafızaya eklensin mi? Önerileri incele','brain','chat-question'):''}<div id="chatSummaryLive">${summaryLiveHtml(s,target,session)}</div><div id="chatSteps">${stepCards(s,target,session)}${todoPanel(s,target,session)}</div><div id="chatChangesDock">${changesDockHtml(s,{running:Boolean(running||active),items:sessionItems,open:settings.changesOpen!==false})}</div>${pendingPlan?planCard(pendingPlan):''}${question?btn('answer',esc(question.title),'reply','chat-question',idAttr(question.id)):''}${issue?issueBox(lastTask,issue):''}<div id="chatQueue">${queueList(s,target,session)}</div></div></div><button type="button" id="btnScrollBottom" class="chat-scroll-btn" title="En alta in" aria-label="En alta in" hidden>${icon('arrow-down')}</button></div>
       <form class="ctx-composer conversation-composer" id="composer"><div class="conversation-editor"><div class="composer-scope">${team?teamTargetPicker:(agentPick?'':picker)}<span title="${esc(s.project)}">${icon('folder-open')} ${esc(s.projects?.find(p=>p.folder===s.project)?.name||s.project.split(/[\\/]/).at(-1))}</span></div>
         ${team?'<div class="mention-pop" id="mentionPop" role="listbox" aria-label="Üye etiketle" hidden><div class="pop-head"><span>@ Tek Üye Seç</span><em>↑↓ · Enter</em></div>'+activeMembers.map(a=>{const md=memberDisplay(s,a,team);return '<button type="button" role="option" class="mention-option" data-mention="'+esc(a.id)+'" data-name="'+esc(a.name)+'">'+avatar(a)+'<span class="member-stack"><small class="member-role-top">'+esc(md.roleTop)+'</small><b>'+esc(md.nameBottom)+'</b></span></button>'}).join('')+'</div>':''}${commandPopHtml()}<textarea id="chatInput" data-target="${esc(target)}" placeholder="${placeholderText}" aria-label="Mesaj" required rows="2">${esc(draft||'')}</textarea>
         <div class="conversation-toolbar"><div id="chatContext" class="ctx-context"></div><div class="conversation-controls">${approval}${handoff}${btn('notebook','','notebook-pen','icon-btn','aria-label="Not defteri"')}${agentPick||btn('chatSettings',esc(model),'sliders-horizontal','chat-model','title="Ekip motoru: üyelerin motor, model ve araç ayarları"')}${sendButton(!!running,target)}</div></div>

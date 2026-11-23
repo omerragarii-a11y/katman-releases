@@ -116,3 +116,47 @@ test('araç durumu eski hafıza konumundan okunur',()=>{
  const graft=tools.list(root).find(t=>t.id==='graft');
  assert.equal(graft.linked,true);assert.equal(graft.last,123);
 });
+
+test('codebase-memory-mcp global kurulumda CBM_CACHE_DIR çakışması üretmez ve özet döner',async()=>{
+ const {root}=setup(),g=tmp('kt-cbm-');
+ const script=isWin
+  ?touch(path.join(g,'codebase-memory-mcp.cmd'),`@echo off\r\nif "%1"=="--version" (echo codebase-memory-mcp 0.10.6 & exit /b 0)\r\nif defined CBM_CACHE_DIR (echo CBM could not start because the active account daemon uses a different cache directory 1>&2 & exit /b 1)\r\necho level=info msg=mem.init\r\necho {"project":"demo","nodes":420,"edges":1337,"status":"indexed"}\r\n`)
+  :touch(path.join(g,'codebase-memory-mcp'),'#!/bin/sh\nif [ "$1" = "--version" ]; then echo "0.10.6"; exit 0; fi\nif [ -n "$CBM_CACHE_DIR" ]; then echo "different cache directory" >&2; exit 1; fi\necho \'{"project":"demo","nodes":420,"edges":1337,"status":"indexed"}\'\n');
+ if(!isWin)fs.chmodSync(script,0o755);
+ const oldPath=process.env.PATH,oldCache=process.env.CBM_CACHE_DIR;
+ process.env.PATH=g+path.delimiter+oldPath;
+ delete process.env.CBM_CACHE_DIR;
+ try{
+  await tools.install(root,'codebase-memory-mcp');
+  const items=await tools.index(root,'codebase-memory-mcp');
+  const cbm=items.find(t=>t.id==='codebase-memory-mcp');
+  assert.equal(cbm.error,'');
+  assert.ok(cbm.last>0);
+  assert.equal(cbm.summary?.nodes,420);
+  assert.equal(cbm.summary?.edges,1337);
+ }finally{
+  process.env.PATH=oldPath;
+  if(oldCache!==undefined)process.env.CBM_CACHE_DIR=oldCache;
+ }
+});
+
+test('8 kod aracı (Token Optimizer + drona23 dahil, claude-mem hariç) motor bazlı global algılama ve denetim yapar',async()=>{
+ const home=tmp('kt-eng-home-');
+ const proj=tmp('kt-verify-proj-');
+ touch(path.join(home,'.claude','skills','caveman','SKILL.md'),'# caveman');
+ touch(path.join(home,'.gemini','config','skills','caveman','SKILL.md'),'# caveman');
+ touch(path.join(home,'.claude','CLAUDE.md'),'# Model Routing & Token Optimization\n');
+ touch(path.join(home,'.codex','AGENTS.md'),'<!-- katman:drona23-token-efficient:start -->\nBe concise.\n<!-- katman:drona23-token-efficient:end -->\n');
+ touch(path.join(home,'.gemini','antigravity','mcp_config.json'),JSON.stringify({mcpServers:{codegraph:{command:'codegraph'}}}));
+ const env=bareEnv('',home);
+ assert.equal(tools.tools.length,8,'Toplam 8 kod aracı tanımlı olmalı');
+ assert.equal(tools.tools.includes('claude-mem'),false,'claude-mem araç listesinde bulunmamalı');
+ assert.deepEqual(tools.detectEngineInstalls('caveman',env),{claude:true,codex:false,gemini:true,opencode:false});
+ assert.deepEqual(tools.detectEngineInstalls('token-optimizer',env),{claude:true,codex:false,gemini:false,opencode:false});
+ assert.deepEqual(tools.detectEngineInstalls('claude-token-efficient',env),{claude:false,codex:true,gemini:false,opencode:false});
+ assert.deepEqual(tools.detectEngineInstalls('codegraph',env),{claude:false,codex:false,gemini:true,opencode:false});
+ const v=await tools.verify(proj,'token-optimizer','both');
+ assert.equal(v.id,'token-optimizer');
+ assert.ok(v.project&&Array.isArray(v.project.checks));
+ assert.ok(v.global&&Array.isArray(v.global.engines)&&v.global.engines.length===4);
+});

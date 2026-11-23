@@ -77,7 +77,6 @@ dialog{background:var(--panel);border:1px solid #515b4d;border-radius:13px;paddi
 @keyframes campus-rain{to{background-position:-70px 146px}}
 @keyframes dot-pulse{50%{box-shadow:0 0 0 4px rgba(236,170,114,.25)}}
 .agent-activity .dot.warm,.chat-status .dot.warm{animation:dot-pulse 1.6s ease-in-out infinite}
-@media(prefers-reduced-motion:reduce){.scene-rain,.dot.warm{animation:none}}
 body.nav-closed #layout{grid-template-columns:minmax(0,1fr)}
 body.nav-closed .nav{display:none}
 .crumb .panel-toggle{margin-right:2px}.crumb .panel-toggle[aria-expanded="false"]{color:#d9b36c}

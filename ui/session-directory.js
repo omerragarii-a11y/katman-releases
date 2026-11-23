@@ -51,8 +51,9 @@ function newPicker(s,mode,subMode=''){
 
 function rowActions(row,ui){
   const isNormal=row.target===NORMAL_TARGET;
+  const isRunning=row.status==='running';
   if(ui.confirming===row.key)return `<span class="session-confirm"><small>${isNormal||row.id?'Silinsin mi?':'Temizlensin mi?'}</small>${btn('sessionDelete','Evet','','mini danger',rowAttrs(row))}${btn('sessionCancel','Vazgeç','','mini')}</span>`;
-  return `<span class="session-actions">${btn('sessionPin','',row.pinned?'pin-off':'pin','icon-btn',rowAttrs(row)+` title="${row.pinned?'Sabitlemeyi kaldır':'Sabitle'}" aria-label="${row.pinned?'Sabitlemeyi kaldır':'Sabitle'}"`)}${btn('sessionRename','','pencil','icon-btn',rowAttrs(row)+' title="Yeniden adlandır" aria-label="Yeniden adlandır"')}${btn('sessionAskDelete','','trash-2','icon-btn',rowAttrs(row)+` title="${isNormal||row.id?'Sil':'Geçmişi temizle'}" aria-label="${isNormal||row.id?'Sil':'Geçmişi temizle'}"`)}</span>`;
+  return `<span class="session-actions">${btn('sessionPin','',row.pinned?'pin-off':'pin','icon-btn',rowAttrs(row)+` title="${row.pinned?'Sabitlemeyi kaldır':'Sabitle'}" aria-label="${row.pinned?'Sabitlemeyi kaldır':'Sabitle'}"`)}${btn('sessionRename','','pencil','icon-btn',rowAttrs(row)+' title="Yeniden adlandır" aria-label="Yeniden adlandır"')}${btn('sessionAskDelete','','trash-2','icon-btn session-del-btn',rowAttrs(row)+` data-running="${isRunning?'1':'0'}" title="${isRunning?'Ajanı durdur ve oturumu sil':(isNormal||row.id?'Oturumu sil':'Geçmişi temizle')}" aria-label="${isRunning?'Ajanı durdur ve oturumu sil':(isNormal||row.id?'Oturumu sil':'Geçmişi temizle')}"`)}</span>`;
 }
 
 function rowHtml(s,row,current,seen,ui){
@@ -66,20 +67,35 @@ function rowHtml(s,row,current,seen,ui){
   const typeTag=isNormal?'<span class="session-kind-tag is-cli">CLI</span>':isTeam?'<span class="session-kind-tag is-team">Ekip</span>':'';
   const targetLabel=agent?memberDisplay(s,agent).independentLabel:row.targetName;
   const meta=[targetLabel,row.updated?stamp(row.updated):'Henüz mesaj yok'].map(esc).join(' · ');
+  const checked=ui.selectMode&&ui.selected?.has(row.key);
+  const checkBox=ui.selectMode?`<label class="record-check session-row-check" title="Toplu silme için seç"><input type="checkbox" class="session-bulk-cb" value="${esc(row.key)}" ${checked?'checked':''} aria-label="${esc(row.name)} seç"></label>`:'';
   const main=ui.editing===row.key
     ?`<form class="session-rename" ${rowAttrs(row)}><input name="name" value="${esc(row.name)}" maxlength="80" aria-label="Oturum adı" required><button type="submit" class="mini primary">Kaydet</button></form>`
     :`<button type="button" class="session-open" data-action="openSession" ${rowAttrs(row)}${active?' aria-current="true"':''}><span class="session-avatar-wrap">${face}<span class="session-dot status-${row.status}" title="${esc(STATUS_LABELS[row.status])}"></span></span><span class="session-text"><strong>${row.pinned?icon('pin'):''}<span class="session-title-clip">${esc(row.name)}</span>${typeTag}</strong><small>${meta}</small></span>${unread?`<span class="session-badge badge-${unread}">${BADGE_LABELS[unread]}</span>`:''}</button>`;
-  return `<div class="session-row${active?' active':''}${isNormal?' is-normal-row':''}" role="listitem">${main}${ui.editing===row.key?'':rowActions(row,ui)}</div>`;
+  return `<div class="session-row${active?' active':''}${checked?' is-selected':''}${isNormal?' is-normal-row':''}" role="listitem">${checkBox}${main}${ui.editing===row.key||ui.selectMode?'':rowActions(row,ui)}</div>`;
 }
 
 export function sessionDirectory(s,{mode,rows,current,seen,ui}){
   const shown=visibleRows(rows,ui);
   const empty=rows.length?'Aramaya uyan oturum yok.':'Henüz sohbet yok. “+ Yeni” ile Normal Sohbet, Bireysel ajan veya Ekip oturumu başlat.';
   const filters=Object.entries(FILTER_LABELS).map(([key,label])=>`<button type="button" data-action="sessionFilter" data-filter="${key}" class="chip${ui.filter===key?' active':''}" aria-pressed="${ui.filter===key}">${label}</button>`).join('');
+  const selCount=ui.selected?shown.filter(r=>ui.selected.has(r.key)).length:0;
+  const allSel=shown.length>0&&selCount===shown.length;
+  const bulkTools=shown.length?`<div class="session-dir-manage">
+    <button type="button" class="session-manage-btn${ui.selectMode?' active':''}" data-action="sessionToggleSelect" title="${ui.selectMode?'Seçim modunu kapat':'Çoklu seçimle sil'}">${icon('check-square')}<span>${ui.selectMode?'Bitti':'Seç'}</span></button>
+    <button type="button" class="session-manage-btn is-danger" data-action="sessionDeleteAll" title="Listelenen tüm oturumları sil">${icon('trash-2')}</button>
+  </div>`:'';
+  const bulkBar=ui.selectMode&&shown.length?`<div class="session-bulk-bar">
+    <label class="record-select-all"><input type="checkbox" id="sessionSelectAll" ${allSel?'checked':''} aria-label="Tüm oturumları seç"><span>Tümü</span></label>
+    <div class="session-bulk-acts">
+      <button type="button" class="mini danger" data-action="sessionDeleteSelected" ${selCount?'':'disabled'}>${icon('trash-2')}Sil (${selCount})</button>
+    </div>
+  </div>`:'';
   return `<aside id="chatDirectory" class="panel chat-directory" aria-label="Sohbet listesi">
     <header class="session-head">
       <div class="session-tools"><div class="session-search-wrap">${icon('search')}<input id="sessionSearch" type="search" placeholder="Oturum ara…" aria-label="Oturum ara" value="${esc(ui.query)}"></div>${newPicker(s,mode,ui.newSub)}</div>
-      <div class="session-filters" role="group" aria-label="Oturum filtresi">${filters}<span class="session-count-hint">${shown.length} kayıt</span></div>
+      <div class="session-filters" role="group" aria-label="Oturum filtresi">${filters}<span class="session-count-hint">${shown.length}</span>${bulkTools}</div>
+      ${bulkBar}
     </header>
     <div class="session-list" role="list">${shown.map(row=>rowHtml(s,row,current,seen,ui)).join('')||`<p class="session-empty">${empty}</p>`}</div>
   </aside>`;

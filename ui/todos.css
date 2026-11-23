@@ -1,26 +1,43 @@
-/* Canlı yapılacaklar paneli */
-.todo-panel{margin:6px 0 4px;border:1px solid #33433a;border-radius:10px;background:#18201b;font-size:12.5px;flex-shrink:0;animation:todo-in .2s ease-out}
-.todo-panel>header,.todo-panel>summary{display:flex;align-items:center;gap:8px;padding:8px 12px;color:#cfd8cc}
+/* Canlı yapılacaklar paneli — sade, okunaklı Antigravity tarzı checklist kartı */
+.todo-panel{margin:10px 0 8px;border:1px solid rgba(208,232,140,.14);border-radius:12px;background:linear-gradient(180deg,rgba(24,31,25,.92) 0%,rgba(18,24,19,.94) 100%);font-size:13px;flex-shrink:0;animation:todo-in .2s ease-out}
+.todo-panel.is-summary-card{margin:0 0 10px;padding:6px 4px;max-width:680px;background:rgba(19,25,20,.88);border-color:rgba(208,232,140,.15)}
+.todo-panel>header,.todo-panel>summary{display:flex;align-items:center;gap:8px;padding:9px 14px;color:#cfd8cc;font-size:12px}
 .todo-panel>summary{cursor:pointer;list-style:none}
 .todo-panel>summary::-webkit-details-marker{display:none}
 .todo-panel>header>span:first-child,.todo-panel>summary>span:first-child{display:inline-flex;align-items:center;gap:6px;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.todo-panel small{color:#93a08f;flex-shrink:0;margin-left:auto}
-.todo-panel.is-running small{color:#ecaa72}
-.todo-bar{width:64px;height:4px;border-radius:2px;background:#2a352d;overflow:hidden;flex-shrink:0}
-.todo-bar>i{display:block;height:100%;background:#9bd58c;transition:width .3s ease}
-.todo-list{list-style:none;margin:0;padding:0 10px 8px}
-.todo-item{display:flex;gap:8px;align-items:flex-start;padding:4px 2px;line-height:1.4}
-.todo-item>.ico{margin-top:1px;flex-shrink:0;width:14px;height:14px}
-.todo-item>span{min-width:0;overflow-wrap:anywhere}
-.todo-pending{color:#b9c4b5}
-.todo-in_progress{color:#ecaa72;font-weight:600}
-.todo-in_progress>.ico{animation:todo-spin 1.2s linear infinite}
-.todo-completed{color:#7f8c7c}
-.todo-completed>span{text-decoration:line-through;text-decoration-color:#5a6857}
-.todo-completed>.ico{color:#9bd58c;animation:todo-pop .25s ease-out}
-.todo-cancelled{color:#6c7869}
-.todo-cancelled>span{text-decoration:line-through}
-@keyframes todo-in{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
-@keyframes todo-spin{to{transform:rotate(360deg)}}
-@keyframes todo-pop{0%{transform:scale(.6)}70%{transform:scale(1.15)}100%{transform:scale(1)}}
-@media (prefers-reduced-motion:reduce){.todo-panel,.todo-item>.ico{animation:none!important}.todo-bar>i{transition:none}}
+.todo-panel small{color:#8fa08b;flex-shrink:0;margin-left:auto;font-variant-numeric:tabular-nums}
+.todo-panel.is-running small{color:#d2f47a}
+.todo-bar{width:64px;height:4px;border-radius:99px;background:#263028;overflow:hidden;flex-shrink:0}
+.todo-bar>i{display:block;height:100%;background:linear-gradient(90deg,#9bd58c,#d2f47a);transition:width .32s ease}
+.todo-list{list-style:none;margin:0;padding:4px 12px 10px;display:flex;flex-direction:column;gap:4px}
+.todo-panel.is-summary-card .todo-list{padding:6px 12px}
+.todo-item{display:flex;gap:11px;align-items:flex-start;padding:5px 4px;line-height:1.45;border-radius:7px;transition:color .2s ease,opacity .2s ease}
+.todo-ico{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;margin-top:2px;flex-shrink:0}
+.todo-ico>.ico{width:15px;height:15px}
+.todo-text{min-width:0;flex:1;overflow-wrap:anywhere}
+.todo-assignee{font-style:normal;font-size:11px;font-family:var(--mono);color:#8fa38c;background:rgba(210,244,122,.07);border:1px solid rgba(210,244,122,.14);padding:1px 6px;border-radius:999px;white-space:nowrap;flex-shrink:0;margin-top:1px}
+
+/* Bekleyen madde: sade boş daire */
+.todo-pending{color:#b6c2b2}
+.todo-pending .todo-ico{color:#6d7b6a}
+
+/* Aktif çalışan madde: 2x2 animasyonlu nokta matrisi + parlak net yazı */
+.todo-in_progress{color:#eef5ea;font-weight:560}
+.todo-ico-work{display:grid;grid-template-columns:repeat(2,4.5px);grid-template-rows:repeat(2,4.5px);gap:2.5px;place-content:center}
+.todo-ico-work i{display:block;width:4.5px;height:4.5px;border-radius:50%;background:#d2f47a;animation:todo-dot-pulse 1.25s ease-in-out infinite}
+.todo-ico-work i:nth-child(2){animation-delay:.18s}
+.todo-ico-work i:nth-child(3){animation-delay:.54s}
+.todo-ico-work i:nth-child(4){animation-delay:.36s}
+
+/* Tamamlanan madde: onaylı daire + sakin soluk metin (çizgisiz temiz görünüm) */
+.todo-completed{color:#7f8d7c}
+.todo-completed .todo-ico{color:#86c993;animation:todo-pop .24s ease-out}
+.todo-completed .todo-assignee{opacity:.65}
+
+.todo-cancelled{color:#697567}
+.todo-cancelled .todo-text{text-decoration:line-through;text-decoration-color:#4d584b}
+
+@keyframes todo-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@keyframes todo-dot-pulse{0%,100%{opacity:.28;transform:scale(.76)}45%{opacity:1;transform:scale(1.06)}}
+@keyframes todo-pop{0%{transform:scale(.6)}70%{transform:scale(1.12)}100%{transform:scale(1)}}
+@media (prefers-reduced-motion:reduce){.todo-panel,.todo-ico-work i,.todo-completed .todo-ico{animation:none!important}.todo-bar>i{transition:none}}

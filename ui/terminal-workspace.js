@@ -7,6 +7,11 @@ import {
   removeNode,
   replacePane
 } from './terminal-tree.js';
+import {
+  computeTerminalClickMove,
+  computeTerminalSelectionEdit,
+  mouseEventToTerminalCell
+} from './terminal-edit.js';
 
 const PERMISSION_MODES = [
   { label: 'auto mode on', cls: 'tw-tel-amber' },
@@ -77,6 +82,7 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
 
   let appState = null;
   let shellMounted = false;
+  let userClosedAll = false;
   let resizeObserver = null;
   let gitPollTimer = null;
   let speechRec = null;
@@ -150,7 +156,7 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
   }
 
   function ensureInitialWorkspace() {
-    if (ui.workspaces.length) return;
+    if (ui.workspaces.length || userClosedAll) return;
     const p = makePaneRecord('shell', { profile: 'powershell', title: 'PowerShell' });
     const ws = { id: genWsId(), name: 'PowerShell', root: p, activePaneId: p.id };
     ui.workspaces.push(ws);
@@ -159,11 +165,12 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
 
   function activeWorkspace() {
     ensureInitialWorkspace();
-    return ui.workspaces.find(w => w.id === ui.activeWorkspaceId) || ui.workspaces[0];
+    return ui.workspaces.find(w => w.id === ui.activeWorkspaceId) || ui.workspaces[0] || null;
   }
 
   function activePane() {
     const ws = activeWorkspace();
+    if (!ws) return null;
     const found = findPane(ws.root, ws.activePaneId);
     if (found) return found;
     const all = collectPanes(ws.root);
@@ -240,6 +247,38 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
       }
     });
     terminal.open(host);
+    // Fare ile tek tıkta aktif istem satırında imleci tıklanan konuma (kelime sağı dahil) taşı
+    let clickStart = null;
+    host.addEventListener('mousedown', ev => {
+      if (ev.button !== 0 || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.metaKey || ev.detail > 1) {
+        clickStart = null;
+        return;
+      }
+      clickStart = { x: ev.clientX, y: ev.clientY, t: Date.now() };
+    });
+    host.addEventListener('mouseup', ev => {
+      const down = clickStart;
+      clickStart = null;
+      if (!down || ev.button !== 0 || ev.detail > 1) return;
+      if (ev.ctrlKey || ev.shiftKey || ev.altKey || ev.metaKey) return;
+      if (Math.hypot(ev.clientX - down.x, ev.clientY - down.y) > 4) return;
+      if (Date.now() - down.t > 450) return;
+      if (terminal.modes?.mouseTrackingMode && terminal.modes.mouseTrackingMode !== 'none') return;
+      const clientX = ev.clientX;
+      const clientY = ev.clientY;
+      setTimeout(() => {
+        if (terminal.hasSelection()) return;
+        const buf = terminal.buffer?.active;
+        if (!buf || buf.viewportY !== buf.baseY) return;
+        const cell = mouseEventToTerminalCell(terminal, host, { clientX, clientY });
+        if (!cell) return;
+        const seq = computeTerminalClickMove(terminal, cell.absRow, cell.col);
+        if (seq) {
+          void api('termwrite', { id: sessionId, data: seq }).catch(e => toast(errorMsg(e)));
+        }
+        terminal.focus();
+      }, 0);
+    });
     terminal.attachCustomKeyEventHandler(ev => {
       if (ev.key === 'Enter' && ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {
         if (ev.type === 'keydown' && !ev.isComposing) {
@@ -255,6 +294,20 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
       const k = ev.key.toLowerCase();
       if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && ['k', 'b', 'g'].includes(k)) return false;
       if ((ev.ctrlKey || ev.metaKey) && ev.shiftKey && ['d', 'e'].includes(k)) return false;
+      // Fareyle seçili istem metnini Backspace / Delete veya yeni karakterle doğrudan sil / değiştir
+      if (!ev.isComposing && !ev.ctrlKey && !ev.altKey && !ev.metaKey && terminal.hasSelection()) {
+        const isDel = ev.key === 'Backspace' || ev.key === 'Delete';
+        const isChar = !isDel && ev.key.length === 1;
+        if (isDel || isChar) {
+          const seq = computeTerminalSelectionEdit(terminal, terminal.getSelectionPosition(), isChar ? ev.key : '');
+          if (seq) {
+            ev.preventDefault();
+            terminal.clearSelection();
+            void api('termwrite', { id: sessionId, data: seq }).catch(e => toast(errorMsg(e)));
+            return false;
+          }
+        }
+      }
       return true;
     });
     terminal.onData(data => {
@@ -316,10 +369,11 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
 
   async function splitPaneAction(targetPaneId, direction = 'row', launchKey = null) {
     try {
-      const ws = activeWorkspace();
-      const target = findPane(ws.root, targetPaneId) || activePane();
-      if (!target) return;
       const key = launchKey || ui.selectedLaunch || 'powershell';
+      const ws = activeWorkspace();
+      if (!ws) return createWorkspaceAction(key);
+      const target = findPane(ws.root, targetPaneId) || activePane();
+      if (!target) return createWorkspaceAction(key);
       const mod = isAiLaunch(key) ? (key === ui.selectedLaunch ? ui.selectedModel : (ui.modelByEngine[key] || '')) : '';
       const eff = isAiLaunch(key) && key === ui.selectedLaunch ? (ui.selectedEffort || '') : '';
       const grid = measurePaneGrid(target.id, direction);
@@ -337,6 +391,15 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
     }
   }
 
+  function nextWorkspaceTitle(baseTitle) {
+    const base = String(baseTitle || 'Terminal').trim();
+    const used = new Set(ui.workspaces.map(w => w.name));
+    if (!used.has(base)) return base;
+    let n = 2;
+    while (used.has(`${base} ${n}`)) n++;
+    return `${base} ${n}`;
+  }
+
   async function launchInActiveOrSplit(splitRight = false) {
     const key = ui.selectedLaunch || 'claude';
     const mod = isAiLaunch(key) ? (ui.selectedModel || '') : '';
@@ -346,26 +409,17 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
       return splitPaneAction(active.id, 'row', key);
     }
     try {
+      userClosedAll = false;
       const created = await spawnBackendSession(key, eff, mod);
-      const ws = activeWorkspace();
-      const all = collectPanes(ws.root);
-      // İlk boş/varsayılan tek PowerShell bölmesindeysek yerine geçir veya yeni sekme/bölme olarak aç
-      if (active && all.length === 1 && active.sessionId === 'shell') {
-        const nextPane = makePaneRecord(created.sessionId, created);
-        ws.root = nextPane;
-        ws.name = created.title;
-        ws.activePaneId = nextPane.id;
-      } else {
-        const nextPane = makePaneRecord(created.sessionId, created);
-        const newWs = { id: genWsId(), name: created.title, root: nextPane, activePaneId: nextPane.id };
-        ui.workspaces.push(newWs);
-        ui.activeWorkspaceId = newWs.id;
-      }
+      const nextPane = makePaneRecord(created.sessionId, created);
+      const newWs = { id: genWsId(), name: nextWorkspaceTitle(created.title), root: nextPane, activePaneId: nextPane.id };
+      ui.workspaces.push(newWs);
+      ui.activeWorkspaceId = newWs.id;
       ui.maximizedPaneId = null;
       appState = await api('state');
       renderAll();
       requestAnimationFrame(() => { fitAll(); focusActive(); });
-      toast(`${created.title} başlatıldı.`);
+      toast(`${newWs.name} yeni sekmede başlatıldı.`);
     } catch (err) {
       toast(errorMsg(err));
     }
@@ -373,11 +427,12 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
 
   async function createWorkspaceAction(launchKey = 'powershell') {
     try {
+      userClosedAll = false;
       const mod = isAiLaunch(launchKey) ? (launchKey === ui.selectedLaunch ? ui.selectedModel : (ui.modelByEngine[launchKey] || '')) : '';
       const eff = isAiLaunch(launchKey) && launchKey === ui.selectedLaunch ? (ui.selectedEffort || '') : '';
       const created = await spawnBackendSession(launchKey, eff, mod);
       const pane = makePaneRecord(created.sessionId, created);
-      const ws = { id: genWsId(), name: created.title, root: pane, activePaneId: pane.id };
+      const ws = { id: genWsId(), name: nextWorkspaceTitle(created.title), root: pane, activePaneId: pane.id };
       ui.workspaces.push(ws);
       ui.activeWorkspaceId = ws.id;
       ui.maximizedPaneId = null;
@@ -402,18 +457,13 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
   async function closePaneAction(targetPaneId) {
     try {
       const ws = activeWorkspace();
+      if (!ws) return;
       const target = findPane(ws.root, targetPaneId);
       if (!target) return;
       const all = collectPanes(ws.root);
 
       if (all.length <= 1) {
-        if (ui.workspaces.length > 1) {
-          return closeWorkspaceAction(ws.id);
-        }
-        // Son bölme: ekranı temizle ve kapatma
-        views.get(target.sessionId)?.terminal.clear();
-        toast('Son aktif bölme kapatılamaz; ekran temizlendi.');
-        return;
+        return closeWorkspaceAction(ws.id);
       }
 
       await api('termClose', { id: target.sessionId });
@@ -434,7 +484,6 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
   }
 
   async function closeWorkspaceAction(wsId) {
-    if (ui.workspaces.length <= 1) return;
     const idx = ui.workspaces.findIndex(w => w.id === wsId);
     if (idx === -1) return;
     try {
@@ -444,13 +493,17 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
         disposeSessionView(p.sessionId);
       }
       ui.workspaces.splice(idx, 1);
-      if (ui.activeWorkspaceId === wsId) {
+      if (ui.workspaces.length === 0) {
+        userClosedAll = true;
+        ui.activeWorkspaceId = null;
+      } else if (ui.activeWorkspaceId === wsId) {
         ui.activeWorkspaceId = ui.workspaces[Math.max(0, idx - 1)].id;
       }
       ui.maximizedPaneId = null;
       appState = await api('state');
       renderAll();
       requestAnimationFrame(() => { fitAll(); focusActive(); });
+      if (ui.workspaces.length === 0) toast('Tüm terminaller kapatıldı.');
     } catch (err) {
       toast(errorMsg(err));
     }
@@ -539,30 +592,32 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
 
     container.innerHTML = `
       <header class="tw-header">
-        <div class="tw-header-left">
+        <div class="tw-header-tabs">
           <button type="button" id="twToggleSidebar" class="tw-icon-btn is-active" title="Ajan Ağacı & Dosya Gezgini (Ctrl+B)" aria-label="Kenar çubuğu">${icon('panel-left')}</button>
-          <div id="twTabsRail" class="tw-tabs-rail"></div>
-          <button type="button" id="twNewWs" class="tw-add-ws-btn" title="Yeni Terminal Grubu Aç" aria-label="Yeni çalışma grubu">${icon('plus')}</button>
+          <div class="tw-tabs-wrap">
+            <div id="twTabsRail" class="tw-tabs-rail"></div>
+            <button type="button" id="twNewWs" class="tw-add-ws-btn" title="Yeni Terminal Sekmesi Aç (PowerShell)" aria-label="Yeni terminal sekmesi">${icon('plus')}</button>
+          </div>
+          <div class="tw-tabs-meta">
+            <button type="button" id="twOpenPalette" class="tw-search-trigger" title="Komut Paleti & Arama (Ctrl+K)">
+              <span class="tw-search-trigger-left">${icon('search')}<span>Ara</span></span>
+              <kbd class="tw-kbd">Ctrl K</kbd>
+            </button>
+            <button type="button" id="twTopDiff" class="tw-diff-badge" title="Commit Edilmemiş Değişiklikleri Gör">
+              <span class="tw-diff-pm">±</span>
+              <span id="twTopAdd" class="tw-diff-add">+0</span>
+              <span id="twTopDel" class="tw-diff-del">-0</span>
+            </button>
+          </div>
         </div>
 
-        <button type="button" id="twOpenPalette" class="tw-search-trigger" title="Komut Paleti & Arama (Ctrl+K)">
-          <span class="tw-search-trigger-left">${icon('search')}<span>Oturum, ajan, dosya ara…</span></span>
-          <kbd class="tw-kbd">Ctrl K</kbd>
-        </button>
-
-        <div class="tw-header-right">
-          <button type="button" id="twTopDiff" class="tw-diff-badge" title="Commit Edilmemiş Değişiklikleri Gör">
-            <span class="tw-diff-pm">±</span>
-            <span id="twTopAdd" class="tw-diff-add">+0</span>
-            <span id="twTopDel" class="tw-diff-del">-0</span>
-          </button>
-
-          <div class="tw-capsule tw-launch-capsule" title="Ajan CLI motorunu, modelini ve eforunu seçip başlat">
+        <div class="tw-header-tools">
+          <div class="tw-capsule tw-launch-capsule" title="Ajan CLI motorunu, modelini ve eforunu seçip yeni sekmede başlat">
             <button type="button" id="twQuickAiSplit" class="tw-spark-btn" title="Aktif bölmenin yanına seçili AI ajanını böl">${icon('sparkles')}</button>
             <select id="twLaunchSelect" class="tw-select tw-select-engine" aria-label="Ajan veya kabuk"></select>
             <select id="twModelSelect" class="tw-select tw-select-model" aria-label="Model seçimi" hidden></select>
             <select id="twEffortSelect" class="tw-select tw-select-effort" aria-label="Efor düzeyi"></select>
-            <button type="button" id="twLaunchBtn" class="tw-launch-btn" title="Başlat (Shift+Tık: Yanına bölerek aç)">${icon('play')}<span>Başlat</span></button>
+            <button type="button" id="twLaunchBtn" class="tw-launch-btn" title="Yeni sekmede başlat (Shift+Tık: Yanına bölerek aç)">${icon('play')}<span>Başlat</span></button>
           </div>
 
           <div class="tw-capsule">
@@ -920,18 +975,31 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
     const rail = container.querySelector('#twTabsRail');
     if (!rail) return;
     rail.innerHTML = '';
+    let activeEl = null;
 
     for (const ws of ui.workspaces) {
       const isActive = ws.id === ui.activeWorkspaceId;
-      const count = collectPanes(ws.root).length;
+      const panes = collectPanes(ws.root);
+      const count = panes.length;
+      const leadPane = findPane(ws.root, ws.activePaneId) || panes[0];
+      const leadSess = leadPane ? findSession(leadPane.sessionId) : null;
+      const meta = leadPane ? metaFor(leadPane, leadSess) : { dot: '#bef264' };
       const tab = document.createElement('div');
       tab.className = `tw-ws-tab${isActive ? ' is-active' : ''}`;
+      tab.dataset.wsId = ws.id;
+      tab.title = ws.name + (count > 1 ? ` (${count} bölme)` : '');
       tab.innerHTML = `
-        <span class="tw-ws-tab-glyph">›_</span>
+        <span class="tw-ws-tab-dot" style="background:${meta.dot}"></span>
         <span class="tw-ws-tab-name">${esc(ws.name)}</span>
         ${count > 1 ? `<span class="tw-ws-tab-count" title="Bu grupta ${count} alt bölme var">${count}</span>` : ''}
-        ${ui.workspaces.length > 1 ? '<button type="button" class="tw-ws-tab-close" title="Grubu kapat">✕</button>' : ''}
+        <button type="button" class="tw-ws-tab-close" title="Terminali kapat" aria-label="Terminali kapat">✕</button>
       `;
+      tab.addEventListener('auxclick', e => {
+        if (e.button === 1) {
+          e.preventDefault();
+          void closeWorkspaceAction(ws.id);
+        }
+      });
       tab.addEventListener('click', e => {
         if (e.target.closest('.tw-ws-tab-close')) {
           e.stopPropagation();
@@ -944,6 +1012,10 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
         requestAnimationFrame(() => { fitAll(); focusActive(); });
       });
       rail.appendChild(tab);
+      if (isActive) activeEl = tab;
+    }
+    if (activeEl) {
+      requestAnimationFrame(() => activeEl.scrollIntoView({ inline: 'nearest', block: 'nearest' }));
     }
   }
 
@@ -951,10 +1023,15 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
     const box = container.querySelector('#twTreeContainer');
     if (!box) return;
     const ws = activeWorkspace();
-    const all = collectPanes(ws.root);
     const countEl = container.querySelector('#twSidebarCount');
-    if (countEl) countEl.textContent = `${all.length} aktif bölme`;
     box.innerHTML = '';
+    if (!ws) {
+      if (countEl) countEl.textContent = '0 aktif bölme';
+      box.innerHTML = '<div class="tw-tree-empty">Açık terminal yok.</div>';
+      return;
+    }
+    const all = collectPanes(ws.root);
+    if (countEl) countEl.textContent = `${all.length} aktif bölme`;
 
     function buildNode(node, depth = 0) {
       const wrap = document.createElement('div');
@@ -1106,6 +1183,27 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
 
     const maxBtn = container.querySelector('#twMaxPane');
     if (maxBtn) maxBtn.classList.toggle('is-active', Boolean(ui.maximizedPaneId));
+
+    if (!ws) {
+      stage.innerHTML = `<div class="tw-empty-stage" id="twEmptyState">
+        <div class="tw-empty-card">
+          <div class="tw-empty-ico">${icon('terminal')}</div>
+          <h3>Açık terminal yok</h3>
+          <p>Tüm terminaller kapatıldı. Buradan yeni bir PowerShell kabuğu veya yapay zekâ CLI ajanı başlatabilirsin.</p>
+          <div class="tw-empty-actions">
+            <button type="button" class="tw-empty-btn is-primary" data-tw-empty-launch="powershell">${icon('plus')}<span>PowerShell</span></button>
+            <button type="button" class="tw-empty-btn" data-tw-empty-launch="claude"><span style="color:var(--tw-orange)">●</span><span>Claude Code</span></button>
+            <button type="button" class="tw-empty-btn" data-tw-empty-launch="codex"><span style="color:var(--tw-emerald)">◈</span><span>Codex</span></button>
+            <button type="button" class="tw-empty-btn" data-tw-empty-launch="gemini"><span style="color:var(--tw-sky)">✦</span><span>Antigravity</span></button>
+            <button type="button" class="tw-empty-btn" data-tw-empty-launch="opencode"><span style="color:var(--tw-violet)">◆</span><span>OpenCode</span></button>
+          </div>
+        </div>
+      </div>`;
+      stage.querySelectorAll('[data-tw-empty-launch]').forEach(b => {
+        b.onclick = () => void createWorkspaceAction(b.dataset.twEmptyLaunch);
+      });
+      return;
+    }
 
     const restoreAndFit = () => {
       fitAll();
@@ -1518,8 +1616,9 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
     closeQuickPop();
     ui.contextPaneId = paneId;
     const menu = container.querySelector('#twCtxMenu');
-    if (!menu) return;
-    const pane = findPane(activeWorkspace().root, paneId);
+    const ws = activeWorkspace();
+    if (!menu || !ws) return;
+    const pane = findPane(ws.root, paneId);
     const m = pane ? metaFor(pane, findSession(pane.sessionId)) : null;
     const lbl = container.querySelector('#twCtxLabel');
     if (lbl) lbl.textContent = m ? m.short : '';
@@ -1739,7 +1838,7 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
       expandedDirs.add('');
 
       const ws = activeWorkspace();
-      const panes = collectPanes(ws.root);
+      const panes = ws ? collectPanes(ws.root) : [];
       let movedCount = 0;
       let hasSkippedLive = false;
       for (const pane of panes) {
@@ -1976,7 +2075,13 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
     const $id = id => container.querySelector(id);
 
     $id('#twToggleSidebar').onclick = () => toggleSidebar();
-    $id('#twNewWs').onclick = () => void createWorkspaceAction(ui.selectedLaunch || 'powershell');
+    $id('#twNewWs').onclick = () => void createWorkspaceAction('powershell');
+    $id('#twTabsRail').addEventListener('wheel', e => {
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+        e.currentTarget.scrollLeft += e.deltaY;
+        e.preventDefault();
+      }
+    }, { passive: false });
     $id('#twOpenPalette').onclick = () => openPalette();
     $id('#twTopDiff').onclick = () => toggleGitDrawer();
 
@@ -2158,14 +2263,16 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
         ui.maximizedPaneId = ui.maximizedPaneId === targetId ? null : targetId;
         renderStage();
       } else if (act === 'copy') {
-        const p = findPane(activeWorkspace().root, targetId);
+        const ws = activeWorkspace();
+        const p = ws ? findPane(ws.root, targetId) : null;
         const term = p ? views.get(p.sessionId)?.terminal : null;
         if (term?.hasSelection()) {
           await navigator.clipboard.writeText(term.getSelection());
           toast('Seçili metin kopyalandı.');
         } else toast('Önce terminalde metin seç.');
       } else if (act === 'clear') {
-        const p = findPane(activeWorkspace().root, targetId);
+        const ws = activeWorkspace();
+        const p = ws ? findPane(ws.root, targetId) : null;
         if (p) views.get(p.sessionId)?.terminal.clear();
       } else if (act === 'close') {
         void closePaneAction(targetId);
@@ -2348,6 +2455,7 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
 
     openSession(sessionId) {
       if (!sessionId) return;
+      userClosedAll = false;
       mountShell();
       ensureInitialWorkspace();
       for (const ws of ui.workspaces) {
@@ -2406,6 +2514,7 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
       dirCache.clear();
       expandedDirs.clear();
       expandedDirs.add('');
+      userClosedAll = false;
       ui.workspaces = [];
       ui.activeWorkspaceId = null;
       ui.maximizedPaneId = null;

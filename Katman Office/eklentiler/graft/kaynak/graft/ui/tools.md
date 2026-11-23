@@ -1,0 +1,20 @@
+# ui/tools.js
+
+- toolsTab · function · L12-L12 — toolsTab=()
+- act · function · L13-L13 — act=(op,text,ico,extra='',cls='mini')
+- chip · function · L14-L14 — chip=(text,kind='')
+- initTools · function · L16-L16 — function initTools(c)
+- toolTabs · function · L17-L19 — function toolTabs()
+- toolsHeadButton · function · L20-L22 — function toolsHeadButton()
+- toolsBody · function · L23-L27 — function toolsBody(s)
+- statusChips · function · L29-L37 — function statusChips(t)
+- toolActions · function · L38-L51 — function toolActions(t)
+- copyLine · function · L52-L52 — copyLine=(text,title='Kopyala')
+- toolCard · function · L53-L61 — function toolCard(t)
+- mcpView · function · L62-L69 — function mcpView(s)
+- load · function · L71-L76 — async function load(detect=false)
+- schedulePoll · function · L78-L81 — function schedulePoll()
+- showGraph · function · L83-L92 — async function showGraph(id)
+- render · function · L85-L90 — render=view
+- addMcp · function · L93-L95 — function addMcp()
+- onClick · function · L97-L121 — async function onClick(e)

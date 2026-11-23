@@ -1,0 +1,118 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+const {config,invocation,decode,activityKind,call,openModels,inspect}=require('../engine.cjs');
+test('activityKind çözülmüş araç satırlarını sınıflar',()=>{
+  const cases={'':'düşünüyor','Yanıt hazırlanıyor':'düşünüyor','Read · a.js':'okuyor','Grep · foo':'okuyor','read_file · x':'okuyor','Glob':'okuyor',
+    'Edit · a.js':'yazıyor','Write · b.md':'yazıyor','apply_patch':'yazıyor','Bash · git status':'komut','command_execution':'komut',
+    'Bash · npm test':'test','shell · node --test tests/a.cjs':'test','Bash · npx jest':'test','Bash · pytest -q':'test','Garip':'diğer'};
+  for(const [text,kind] of Object.entries(cases))assert.equal(activityKind(text),kind,text);
+  assert.equal(activityKind(decode('codex',{type:'item.completed',item:{type:'command_execution',command:'npm run test'}}).activity),'test');
+  assert.equal(activityKind(decode('codex',{type:'item.completed',item:{type:'file_change',changes:[{path:'a.js'}]}}).activity),'yazıyor');
+});
+const {parse}=require('smol-toml');
+
+test('Sohbetteki web tercihi sağlayıcının yerleşik araç ayarına ulaşır',()=>{
+  const args=(engine,webMode)=>invocation({engine,webMode,access:'read',disabled:[]},'deneme',process.cwd());
+  assert.ok(args('codex','on').flags.includes('web_search="live"'));
+  assert.ok(args('codex','off').flags.includes('web_search="disabled"'));
+  assert.ok(args('claude','off').flags.includes('WebFetch'));
+  const agyFlags=args('gemini','off').flags;
+  assert.deepEqual(JSON.parse(agyFlags[agyFlags.indexOf('--settings')+1]).permissions.deny,['web_search(*)','read_url(*)']);
+  assert.equal(JSON.parse(args('opencode','on').extraEnv.OPENCODE_CONFIG_CONTENT).permission.webfetch,'allow');
+});
+
+function fixture(t){
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'katman-engine-test-'));
+  t.after(()=>fs.rmSync(root,{force:true,recursive:true}));
+  function write(rel,data){const file=path.join(root,rel);fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,data)}
+  return {root,write};
+}
+
+test('Codex keeps existing skill denials and disables only selected integrations',t=>{
+  const {root,write}=fixture(t);
+  const previous=process.env.CODEX_HOME;process.env.CODEX_HOME=path.join(root,'profile');
+  t.after(()=>{if(previous===undefined)delete process.env.CODEX_HOME;else process.env.CODEX_HOME=previous});
+  write('profile/config.toml','[[skills.config]]\nname="prior"\nenabled=false\n[plugins."studio@example"]\nenabled=true\n[mcp_servers.db]\ncommand="unused"\nenv={FAKE="private test value"}\n');
+  write('.agents/skills/ui-designer/SKILL.md','Design');
+  const inv=config('codex',root);
+  assert(inv.plugins.includes('studio@example'));
+  assert(inv.mcp.includes('db'));assert(!JSON.stringify(inv).includes('private test value'));
+  const {flags}=invocation({engine:'codex',model:'sample',effort:'high',fast:'priority',disabled:['skills:ui-designer','plugins:studio@example','mcp:db']},'request',root);
+  assert(flags.includes('mcp_servers.db.enabled=false'));
+  assert(flags.includes('plugins.studio@example.enabled=false'));
+  assert(flags.includes('service_tier="priority"'));
+  assert(flags.includes('features.multi_agent_v2=false'));
+  const rules=parse(flags.find(x=>x.startsWith('skills.config='))).skills.config;
+  assert(rules.some(x=>x.name==='prior'&&x.enabled===false));
+  assert(rules.some(x=>x.path===path.join(root,'.agents/skills/ui-designer/SKILL.md')&&x.enabled===false));
+});
+
+test('Claude passes isolated native settings and denies additional workers',t=>{
+  const {root,write}=fixture(t);write('.claude/skills/studio-test/SKILL.md','skill');
+  write('.claude/settings.json','{"enabledPlugins":{"art@studio":true}}');write('.mcp.json','{"mcpServers":{"testlocal":{"command":"example"}}}');
+  const {flags}=invocation({engine:'claude',fast:'fast',disabled:['skills:studio-test','plugins:art@studio','mcp:testlocal']},'hi',root);
+  const s=JSON.parse(flags[flags.indexOf('--settings')+1]);
+  assert.equal(s.skillOverrides['studio-test'],'off');assert.equal(s.enabledPlugins['art@studio'],false);
+  assert.equal(s.fastMode,true);assert.equal(s.ultracode,false);
+  assert(flags.includes('mcp__testlocal__*'));assert(flags.includes('Agent'));assert(flags.includes('Task'));
+});
+
+test('Antigravity görevi stdin NDJSON user mesajı olarak alır ve oturumu sürdürür',()=>{
+  const task='çok satırlı\ngörev "tırnak"';
+  const {flags,prompt}=invocation({engine:'gemini',model:'gemini-3.8-flash-low',resumeId:'abc-123',access:'write',disabled:['skills:*']},task,process.cwd());
+  assert.deepEqual(JSON.parse(prompt),{event:'user',message:{role:'user',content:task}});
+  assert.ok(prompt.endsWith('\n'));
+  assert.deepEqual(flags.slice(0,6),['-p','','--input-format','stream-json','--output-format','stream-json']);
+  for(const [flag,value] of [['--model','gemini-3.8-flash-low'],['--conversation','abc-123'],['--mode','accept-edits']])assert.equal(flags[flags.indexOf(flag)+1],value);
+  assert(flags.includes('--disable-slash-commands'));
+  assert.equal(invocation({engine:'gemini',access:'read'},'x',process.cwd()).flags.at(-1),'plan');
+  assert(invocation({engine:'gemini',access:'full'},'x',process.cwd()).flags.includes('--dangerously-skip-permissions'));
+});
+
+test('Antigravity olayları yanıt, etkinlik ve hata olarak çözülür',()=>{
+  const step=u=>({event:'step_update',step_update:{conversation_id:'c1',...u}});
+  assert.equal(decode('gemini',step({step_type:'tool',state:'ACTIVE',tool_name:'run_command',tool_info:{parameters:{CommandLine:'echo selam'}}})).activity,'run_command · echo selam');
+  assert.equal(decode('gemini',step({step_type:'tool',state:'DONE',tool_name:'read_file'})).activity,'');
+  const ok=decode('gemini',{event:'result',result:{status:'SUCCESS',response:'bitti\n',usage:{total_tokens:9}}});
+  assert.equal(ok.response,'bitti\n');assert.equal(ok.usage.total_tokens,9);assert.equal(ok.error,null);
+  assert.match(decode('gemini',{event:'result',result:{status:'ERROR',error:'stream input bozuk'}}).error,/stream input bozuk/);
+  assert.match(decode('gemini',{event:'result',result:{status:'SUCCESS',response:'',denied_actions:[{action:'command'}]}}).error,/izin verilmeyen.*command/);
+});
+
+test('OpenCode reads JSONC safely, extracts variants and sets process-scoped permissions',t=>{
+  const {root,write}=fixture(t);write('.opencode/skills/sample-skill/SKILL.md','skill');
+  write('opencode.jsonc','{ // comment\n "mcp":{"hello":{"url":"https://test.invalid/a//b","enabled":true},}, "plugin": ["@studio/tool", ["pkg", {"sample":"omitted"}],], }');
+  const inv=config('opencode',root);assert(inv.mcp.includes('hello'));assert(inv.plugins.includes('@studio/tool'));assert(!JSON.stringify(inv).includes('test.invalid'));
+  const {flags,extraEnv}=invocation({engine:'opencode',model:'openai/gpt-5',effort:'high',access:'full',disabled:['skills:sample-skill','mcp:hello','plugins:*']},'hi',root);
+  assert(flags.includes('openai/gpt-5#high'));assert(flags.includes('--auto'));assert(!flags.includes('--pure'));
+  const content=JSON.parse(extraEnv.OPENCODE_CONFIG_CONTENT);assert.equal(content.permission.task,'deny');
+  assert.deepEqual(content.plugin,[]);
+  assert.equal(content.mcp.hello.enabled,false);assert.equal(content.permission.skill['sample-skill'],'deny');
+  assert.deepEqual(openModels('provider/large\n{\n"name":"Large", "variants":{"high":{},"off":{"disabled":true}}\n}\nprovider/mini\n{\n"name":"Mini"\n}'),[{id:'provider/large',name:'Large',efforts:['high']},{id:'provider/mini',name:'Mini',efforts:[]}]);
+});
+
+test('CLI output keeps binary Git status and model event types separate',async()=>{
+  const raw=await call('node',['-e','process.stdout.write(" M filename\\0")'],{encoding:'buffer'});
+  assert(Buffer.isBuffer(raw));assert.equal(raw.toString(),' M filename\0');
+  assert.equal(decode('codex',{type:'item.completed',item:{type:'agent_message',text:'final'}}).response,'final');
+  assert(!decode('codex',{type:'item.completed',item:{type:'reasoning',text:'internal'}}).response);
+  assert.equal(decode('claude',{type:'assistant',message:{content:'text'}}).activity,'');
+  assert.equal(decode('opencode',{type:'tool_use',part:{tool:'read',state:{title:'source'}}}).activity,'read · source');
+});
+
+test('missing engines still expose official install and update actions',async t=>{
+  const {root}=fixture(t),old=process.env.PATH,local=process.env.LOCALAPPDATA;
+  process.env.PATH=root;process.env.LOCALAPPDATA=root;t.after(()=>{process.env.PATH=old;process.env.LOCALAPPDATA=local});
+  const result=await inspect('gemini',root);
+  assert.equal(result.installed,false);assert.match(result.installCommand,/antigravity\.google/);assert.equal(result.updateCommand,'agy update');assert.equal(result.controls.skills,'individual');
+});
+
+test('native attachment arguments preserve literal filenames and use supported media',t=>{
+  const {root}=fixture(t);
+  const image=path.join(root,'task $(echo sample); 1.png'),doc=path.join(root,'brief test.txt');
+  const files=[{path:image},{path:doc}],codex=invocation({engine:'codex'},'task',root,files).flags;
+  assert.equal(codex[codex.indexOf('-i')+1],image);assert(!codex.includes(doc));assert.equal(codex.at(-1),'-');
+  const open=invocation({engine:'opencode'},'task',root,files).flags;
+  assert.deepEqual(open.flatMap((v,i)=>v==='--file'?[open[i+1]]:[]),[image,doc]);
+});

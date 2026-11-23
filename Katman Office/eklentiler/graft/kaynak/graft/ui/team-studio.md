@@ -1,0 +1,21 @@
+# ui/team-studio.js
+
+- api · function · L3-L3 — api=(op,p)
+- setupTeam · function · L12-L101 — function setupTeam(state,floor,apply,team)
+- existingNames · function · L18-L18 — existingNames=()
+- newMember · function · L20-L24 — function newMember(role,index=draft.length)
+- choose · function · L26-L31 — function choose(recipe)
+- draw · function · L45-L75 — function draw()
+- teamOverview · function · L103-L705 — function teamOverview(state,team,apply,initialView='overview')
+- allRoles · function · L108-L108 — allRoles=()
+- renderFoot · function · L124-L128 — renderFoot=()
+- syncState · function · L132-L138 — syncState=nextState
+- draw · function · L140-L221 — function draw()
+- renderOverviewInspector · function · L223-L290 — function renderOverviewInspector(main,members,lead,roles)
+- memberCard · function · L224-L234 — memberCard=a
+- saveTeamMeta · function · L266-L285 — saveTeamMeta=async()
+- renderRoutingInspector · function · L292-L330 — function renderRoutingInspector(main)
+- renderAddMemberInspector · function · L332-L418 — function renderAddMemberInspector(main,members,roles)
+- renderMemberInspector · function · L420-L702 — function renderMemberInspector(main,a,members,roles)
+- saveAgentPatch · function · L583-L593 — async function saveAgentPatch(patch)
+- renderTools · function · L665-L680 — renderTools=()

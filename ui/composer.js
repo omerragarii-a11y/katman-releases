@@ -122,6 +122,7 @@ function openImageAnnotator(item,dataUri,onSaved,fail){
         </div>
       </div>
       <div class="annotator-actions">
+        <button type="button" data-ann-copy title="Resmi panoya kopyala (Ctrl+C)">${icon('copy')}<span>Kopyala</span></button>
         <button type="button" class="primary" data-ann-save disabled>${icon('check')}<span>Kaydet ve Uygula</span></button>
         <button type="button" class="ann-close" aria-label="Kapat">×</button>
       </div>
@@ -135,9 +136,12 @@ function openImageAnnotator(item,dataUri,onSaved,fail){
   document.body.append(panel);
 
   const canvas=panel.querySelector('.annotator-canvas');
+  canvas.dataset.copyImagePath=item.path||'';
+  canvas.dataset.copyImageName=item.name||'gorsel.png';
   const ctx2d=canvas.getContext('2d');
   const undoBtn=panel.querySelector('[data-ann-undo]');
   const clearBtn=panel.querySelector('[data-ann-clear]');
+  const copyBtn=panel.querySelector('[data-ann-copy]');
   const saveBtn=panel.querySelector('[data-ann-save]');
   let tool='pen',color=ANNOTATE_COLORS[0],width=ANNOTATE_WIDTHS[1];
   const strokes=[];
@@ -204,17 +208,30 @@ function openImageAnnotator(item,dataUri,onSaved,fail){
   });
   undoBtn.onclick=()=>{if(strokes.length){strokes.pop();redraw()}};
   clearBtn.onclick=()=>{strokes.length=0;activeStroke=null;redraw()};
+  const exportFullPng=()=>{
+    if(!img.naturalWidth)return '';
+    const off=document.createElement('canvas');
+    off.width=img.naturalWidth;off.height=img.naturalHeight;
+    const octx=off.getContext('2d');
+    octx.drawImage(img,0,0);
+    const sx=img.naturalWidth/canvas.width,sy=img.naturalHeight/canvas.height;
+    for(const st of strokes)drawStroke(octx,st,sx,sy);
+    return off.toDataURL('image/png');
+  };
+  canvas._katmanExportPng=()=>strokes.length?exportFullPng():'';
+  if(copyBtn)copyBtn.onclick=async()=>{
+    copyBtn.disabled=true;
+    try{
+      const payload=strokes.length?{dataUrl:exportFullPng()}:(item.path?{path:item.path}:{dataUrl:exportFullPng()});
+      const res=await api('copyImageToClipboard',payload);
+      if(res?.ok&&typeof window!=='undefined')window.dispatchEvent(new CustomEvent('katman-toast',{detail:'Resim panoya kopyalandı.'}));
+    }catch(err){fail?.(err)}finally{if(copyBtn.isConnected)copyBtn.disabled=false}
+  };
   saveBtn.onclick=async()=>{
     if(!strokes.length||!img.naturalWidth)return;
     saveBtn.disabled=true;
     try{
-      const off=document.createElement('canvas');
-      off.width=img.naturalWidth;off.height=img.naturalHeight;
-      const octx=off.getContext('2d');
-      octx.drawImage(img,0,0);
-      const sx=img.naturalWidth/canvas.width,sy=img.naturalHeight/canvas.height;
-      for(const st of strokes)drawStroke(octx,st,sx,sy);
-      const png=off.toDataURL('image/png');
+      const png=exportFullPng();
       const saved=await api('saveAnnotatedImage',{path:item.path,png});
       thumbs.delete(item.path);
       item.path=saved.path;item.name=saved.name;item.size=saved.size;
@@ -243,9 +260,10 @@ export function bindContext(host,ctx,fail,dropHost=host,opts={}){
     for(const [kind,items] of [['files',ctx.files],['folders',ctx.folders]])items.forEach((item,i)=>{
       const chip=document.createElement('div');
       const name=kind==='files'?item.name:item;
-      const isImg=kind==='files'&&/\.(png|jpe?g|webp|gif)$/i.test(name);
+      const isImg=kind==='files'&&/\.(png|jpe?g|webp|gif|bmp|ico|tiff?|avif)$/i.test(name);
       const ext=kind==='files'&&name.includes('.')?name.split('.').pop().slice(0,5):'';
       chip.className='ctx-chip '+(isImg?'is-image':kind==='files'?'is-file':'is-folder');
+      if(isImg&&item.path){chip.dataset.copyImagePath=item.path;chip.dataset.copyImageName=name}
       chip.innerHTML='<button type="button" data-preview="'+i+'" title="'+esc(isImg?name+' · Görüntüle ve çiz':name)+'">'+icon(isImg?'image':kind==='files'?'file-text':'folder')+'<span>'+esc(name)+'</span>'+(ext&&!isImg?'<em class="ctx-ext">'+esc(ext)+'</em>':'')+'</button><button type="button" aria-label="Eki kaldır">'+icon('x')+'</button>';chips.append(chip);
       chip.lastElementChild.onclick=()=>{items.splice(i,1);draw()};
       if(kind==='files'){

@@ -1,0 +1,1458 @@
+import {setupTeam,teamOverview} from './team-studio.js';
+import {notebook} from './notebook.js';
+import {applyPanels,flipPanel,panelOpen} from './panels.js';
+const NARROW_CHAT=950; // chat.css @container eşiğiyle aynı
+import {bindContext,contextFor,chatContext,roster,trace,hydrateMessageImages,setActivityView} from './composer.js';
+import {memoryWindow,saveReply} from './memory.js';
+import {scope,manage,usage} from './sessions.js';
+import {chatView,liveDiff} from './chat-view.js';
+import {normalChatView,normalStepsHtml,normalSummaryLiveHtml,normalInspectorHtml} from './normal-chat-view.js';
+import {sessionDirectory} from './session-directory.js';
+import {CHAT_MODES,NORMAL_TARGET,sessionKey,sessionRows,modeOf} from './session-list.js';
+import {$,esc,icon,btn,idAttr,heading,empty,option,stamp,mark,registry,statuses,avatar,describe,teamOf,teamsOf,memberDisplay,wordCount,roleLabel,terminalAgentsOf,terminalBusyOf} from './shared.js';
+import {forms,modal,targets,escalateForm} from './forms.js';
+import {recordsBody,bindRecordTabs} from './revisions.js';
+import {createScene} from './scene.js';
+import {chatSettings} from './chat-settings.js';
+import {bindMentions,mentionTarget} from './mention.js';
+import {bindCommands,parseCommand,helpText} from './commands.js';
+import {applyMemberFilter} from './member-filter.js';
+import {stepCards,summaryLiveHtml} from './step-cards.js';
+import {detectLanguage,fileBadgeHtml,smartTemplateFor,highlightCode,lineNumbersHtml,cursorLineCol,renderFileHeader,renderCodeView} from './code-editor.js';
+import {verifyBadge} from './verify.js';
+import {reportFiles,findRepoFile} from './file-link.js';
+import {todoPanel,todoProgress} from './todos.js';
+import {busyRun,queueList,sendButton} from './queue.js';
+import {tickQuota} from './resume.js';
+// Adım kartlarının ve mesaj rapor/iz akordiyonlarının açık/kapalı durumunu yeniden çizimde korur.
+const stepsOpen=()=>({
+  older:$('#chatSteps .step-older, #normalSteps .step-older')?.open,
+  done:$('#chatSteps details.step-cards, #normalSteps details.step-cards')?.open,
+  todo:$('#chatSteps details.todo-panel, #normalSteps details.todo-panel')?.open,
+  traces:[...document.querySelectorAll('#chatLog .msg-trace-card[data-trace-id]')].map(el=>[el.dataset.traceId,el.open]),
+  reports:[...document.querySelectorAll('#chatLog .report-accordion[data-report-id]')].map(el=>[el.dataset.reportId,el.open])
+});
+const restoreSteps=o=>{
+  const a=$('#chatSteps .step-older, #normalSteps .step-older'),b=$('#chatSteps details.step-cards, #normalSteps details.step-cards');
+  if(a&&o.older)a.open=true;
+  if(b&&o.done)b.open=true;
+  const t=$('#chatSteps details.todo-panel, #normalSteps details.todo-panel');
+  if(t&&o.todo)t.open=true;
+  for(const [id,isOpen] of o.traces||[]){const el=document.querySelector(`#chatLog .msg-trace-card[data-trace-id="${id}"]`);if(el)el.open=isOpen}
+  for(const [id,isOpen] of o.reports||[]){const el=document.querySelector(`#chatLog .report-accordion[data-report-id="${id}"]`);if(el)el.open=isOpen}
+};
+const memberFilters=new Map();
+const soloMembers=new Map();
+const soloConsultMap=new Map();
+import {projectPage,projectAction,refreshOperationLogs} from './projects.js';
+import {initTools,toolTabs,toolsBody,toolsHeadButton,toolsTab} from './tools.js';
+import {createTerminalWorkspace} from './terminal-workspace.js';
+const api=(op,p)=>window.katman.do(op,p);
+const menus=[
+  ['STÜDYO',[['office','Ofis','layers'],['agents','Takımlar ve Ajanlar','users'],['chat','Sohbetler','messages-square']]],
+  ['ÇALIŞMA',[['tasks','Görev panosu','columns-3'],['reports','Raporlar','notebook-text'],['decisions','Kararlar','git-pull-request-arrow']]],
+  ['PROJE',[['files','Dosyalar','folder-tree'],['git','Kaynak kontrolü','git-branch'],['terminal','Terminal','terminal'],['operations','İşlemler','play']]]
+];
+const names=Object.fromEntries(menus.flatMap(m=>m[1].map(([k,n])=>[k,n])));
+names.agents='Takımlar · Ajanlar · Roller';
+names.teams='Takımlar · Ajanlar · Roller';
+names.motors='Araçlar';
+names.projects='Projeleri yönet';
+let s,page='office',floor=1,mode='iso',scene,sceneKey='',agentTab='people',mgmtQuery='',chatId='',selectedNormalId='',timer,frame=0,treeRel='',filePreview='',repoInfo,gitPreview='',fileReq=0,gitReq=0,project='',lastChat='',lastNormalStruct='',feedSeen=Number(localStorage.getItem('seen')||0);
+let gitTab='changes',boardQuery='',boardTarget='',justDroppedId='',recordsQuery='',decisionFilter='all',pendingTermSession='';
+let outdoorVisible=localStorage.getItem('campus-outside')!=='off',campusWeather=localStorage.getItem('campus-weather')==='rain'?'rain':'clear';
+let selectedTeam='',focusedAgent='';
+const draft=new Map();const thumbCache=new Map();const pendingThumbs=new Set();
+const getAgent=k=>s.agents.find(a=>a.id===k)||terminalAgentsOf(s).find(a=>a.id===k);
+const targetName=k=>getAgent(k)?.name||s.teams.find(t=>t.id===k)?.name||'Atanmamış';
+const roleName=k=>s.roles.find(r=>r.id===k)?.name||'Uzman';
+const toast=m=>{clearTimeout(timer);$('#toast').textContent=m;timer=setTimeout(()=>$('#toast').textContent='',4400)};
+const errorMsg=e=>String(e?.message||e).replace(/^Error invoking remote method 'office': Error: /,'');
+const terminalWorkspace=createTerminalWorkspace({container:$('#terminalPage'),api,toast,errorMsg,isVisible:()=>page==='terminal'});
+function go(p){
+  if(p==='teams'){agentTab='teams';p='agents'}
+  if(!names[p])return;
+  if(page==='chat'&&$('#chatInput'))draft.set(chatKey(),$('#chatInput').value);
+  if(page!==p){focusedAgent='';scene?.dispose();scene=null;sceneKey='';}
+  page=p;render(true);
+}
+function apply(state){
+  if(!state?.agents)return;
+  if(project && state.project!==project){endTermUI();floor=1;focusedAgent='';scene?.view(mode);chatId='';selectedNormalId='';lastNormalStruct='';soloMembers.clear();soloConsultMap.clear();treeRel='';gitTab='changes';repoInfo=null;filePreview='';gitPreview='';draft.clear();sceneKey='';if(page==='files')setTimeout(()=>loadTree(''));if(page==='git')setTimeout(loadRepo)}
+  project=state.project;s=state;floor=Math.min(floor,s.floors.length)||1;
+  terminalWorkspace.setState(s);
+  if(chatId===NORMAL_TARGET){
+    const list=s.normalChats||[];
+    if(selectedNormalId&&!list.some(c=>c.id===selectedNormalId))selectedNormalId=list[0]?.id||'';
+    else if(!selectedNormalId&&list.length)selectedNormalId=list[0].id;
+  }else if(![...s.teams,...s.agents].some(entry=>entry.id===chatId)){
+    if(chatMode==='normal'){chatId=NORMAL_TARGET;selectedNormalId=s.normalChats?.[0]?.id||'';}
+    else if(chatMode==='individual'){chatId=s.agents.find(a=>!teamOf(s,a.id))?.id||s.teams[0]?.id||s.agents[0]?.id||NORMAL_TARGET;}
+    else{chatId=s.teams[0]?.id||s.agents.find(a=>!teamOf(s,a.id))?.id||s.agents[0]?.id||NORMAL_TARGET;}
+  }
+  if(focusedAgent&&!getAgent(focusedAgent)){focusedAgent='';scene?.view(mode)}
+  cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>render(false));
+}
+function nav(){
+  $('#navigation').innerHTML=menus.map(([group,items])=>`<div class="navgroup">${group}</div>${items.map(([k,n,i])=>`<button data-page="${k}" class="${k===page?'active':''}">${icon(i)}${n}</button>`).join('')}`).join('');
+  $('.nav-bottom [data-page]').classList.toggle('active',page==='motors');$('#workspaceName').textContent=s.projects?.find(p=>p.folder===s.project)?.name||s.project.split(/[\\/]/).pop();$('#crumb').textContent=names[page];
+  $('#bellCount').classList.toggle('on',s.feed.some(f=>f.time>Number(localStorage.getItem('notices:'+s.project)||0)&&['done','question','error'].includes(f.type))||engineUpdates().some(([k,e])=>localStorage.getItem('update:'+k)!==e.availableUpdate));$('#motorDot').className='dot '+(Object.values(s.engines).some(e=>e.installed)?'':'off');
+}
+function render(force){
+  if(!s)return;nav();$('#main').hidden=page==='terminal';$('#terminalPage').hidden=page!=='terminal';
+  $('#main').classList.toggle('is-board',page==='tasks');
+  $('#main').classList.toggle('is-chat',page==='chat');
+  $('#main').classList.toggle('is-studio-page',['files','git'].includes(page));
+  $('#main').classList.toggle('is-studio-scroll',['agents','reports','decisions','projects','operations','motors'].includes(page));
+  if(page==='terminal'){terminalWorkspace.setState(s);if(force||pendingTermSession){const sid=pendingTermSession;pendingTermSession='';void terminalWorkspace.activate(sid||null)}return}
+  if(page==='office')return office();
+  if(page==='agents'||page==='teams')return agents();
+  if(page==='projects'||page==='operations')return projectPage(s,page==='operations');
+  if(page==='motors')return motors();
+  if(page==='tasks')return board();
+  if(page==='reports'||page==='decisions')return records();
+  if(page==='chat')return chat(force);
+  if(page==='files'&&(force||!$('#fileStructure')))return files();
+  if(page==='git'&&(force||!$('#gitBox')))return gitPage();
+}
+function floorTeams(){return s.teams.filter(t=>(t.floor||getAgent(t.lead)?.floor||1)===floor)}
+function floorSoloAgents(){return [...s.agents.filter(a=>a.floor===floor&&!teamOf(s,a.id)),...terminalAgentsOf(s).filter(a=>a.floor===floor)]}
+function floorRoomSlots(){
+  const teams=floorTeams().slice(0,2);
+  const solo=floorSoloAgents();
+  const s1=solo.slice(0,10),s2=solo.slice(10,20);
+  const teamSlot=t=>t?{id:t.id,kind:'team',name:t.name,lead:t.lead,workspace:t.workspace,agents:t.members.map(getAgent).filter(Boolean)}:null;
+  const solo1={id:'__solo_1__',kind:'solo',name:'Bireysel Oda 1',vacantLabel:'Bireysel ajan oluştur',agents:s1};
+  const solo2={id:'__solo_2__',kind:'solo',name:'Bireysel Oda 2',vacantLabel:s1.length?'Bireysel Oda 2 · Ekle':'Bireysel ajan oluştur',agents:s2};
+  // Çapraz yerleşim: [0] Sol Üst Takım 1, [1] Sağ Üst Bireysel 1, [2] Sol Alt Bireysel 2, [3] Sağ Alt Takım 2
+  return [teamSlot(teams[0]),solo1,solo2,teamSlot(teams[1])];
+}
+const activeCount=()=>Object.keys(s.busy).length;
+const feedIcons={plan:'list-checks',done:'circle-check',question:'message-circle-question',tool:'square-terminal',handoff:'route',error:'circle-alert'};
+function feedRows(items){
+  return items.length?items.map(e=>`<div class="feedrow"><div class="event-icon">${icon(feedIcons[e.type]||'activity')}</div><div class="clip"><b>${esc(e.title)}</b><small class="timeline-title">${esc([getAgent(e.agent)?.name,s.tasks.find(t=>t.id===e.task)?.title].filter(Boolean).join(' · '))}</small>${e.detail?'<details><summary><small>Ayrıntı</small></summary><div class="bodytext">'+esc(e.detail)+'</div></details>':''}</div><time>${stamp(e.time)}</time></div>`).join(''):empty('Henüz bir çalışma başlamadı','İlk görevi bir ajana veya takıma gönder. Devirleri ve araç kullanımını burada izleyebilirsin.','activity');
+}
+function setupSide(){
+  return `<div class="setup"><div class="eyebrow">İLK KURULUM</div><h2>Motorlarını bağla</h2><p>Yerel CLI oturumların bu ofiste kullanılabilir. Motor seçerek hesabını bağlayabilirsin.</p>${Object.entries(registry).map(([k,r])=>{const e=s.engines[k];return `<div class="engine-row">${mark(k)}<div class="engine-name"><b>${r.name}</b><small>${e?.installed?esc(e.auth||'Kurulu'):e?'Kurulu değil':'Taranıyor…'}</small></div>${e?btn('engineCmd',e.installed?'Bağlan':'Kur','', 'mini',`data-engine="${k}" data-kind="${e.installed?'login':'install'}"`):''}</div>`}).join('')}${btn('setup','Ofise geç','arrow-right','primary')}</div>`;
+}
+function office(){
+  const slots=floorRoomSlots();
+  const occupiedSlots=slots.filter(r=>r&&(r.kind==='team'||r.agents.length>0));
+  const activeSlot=occupiedSlots.find(r=>r.id===selectedTeam)||occupiedSlots[0]||null;
+  selectedTeam=activeSlot?.id||'';
+  const people=activeSlot?activeSlot.agents:floorSoloAgents().slice(0,10);
+  const isSoloRoom=activeSlot?.kind==='solo';
+  const officeBusy={...s.busy,...terminalBusyOf(s)};
+  const busy=people.filter(a=>officeBusy[a.id]).length;
+  const activeTeamObj=!isSoloRoom&&activeSlot?s.teams.find(t=>t.id===activeSlot.id):null;
+  if(!$('#diorama')||!scene){
+    $('#main').innerHTML=heading('OFİS YÖNETİMİ','Ofis görünümü',btn('floor','Kat ekle','layers-2','subtle')+btn('task','Görev ver','plus','primary'))+`<div class="office-grid"><section class="panel scene-panel"><div class="panel-head"><div class="meta"><span class="floor-num">${icon('building-2')}</span><div><select id="floorSelect" hidden aria-label="Kat seç"></select><button id="floorButton" data-action="floorMenu" class="floor-pick" aria-label="Kat seç ve yönet"></button><small id="floorCaption" class="stat"></small></div></div><div class="segment"><details class="campus-settings"><summary aria-label="Çevre ayarları">${icon('trees')} Çevre</summary><div><label><input id="campusOutside" type="checkbox"> Dış alanları göster</label><label>Hava <select id="campusWeather"><option value="clear">Açık</option><option value="rain">Yağmurlu</option></select></label></div></details>${btn('iso','3B İzometrik')+btn('top','Üstten')}</div></div><div class="scene-wrap"><div id="diorama" class="scene-host"></div><div class="scene-room-label" id="sceneRoomLabel"></div><span class="scene-tag"><i class="dot"></i> OFİS CANLI</span><div class="scene-tools">${btn('resetOffice','','maximize-2','','aria-label="Haritaya dön" title="Haritaya dön"')}${btn('zoomOut','','minus','','aria-label="Uzaklaştır" title="Uzaklaştır"')+btn('zoomIn','','plus','','aria-label="Yakınlaştır" title="Yakınlaştır"')+btn('rotate','','rotate-cw','','aria-label="Döndür" title="Döndür"')}</div></div><div class="panel-foot"><span class="row">${icon('mouse-pointer-2')}Odayı seç · 2 Takım + 2 Bireysel oda · Ajana ulaşmak için masasına tıkla</span><span id="officeCounter" class="mono"></span></div></section><aside id="officeRail" class="panel right-rail"></aside></div><div class="section-start"><div class="section-title"><h2>Çalışma akışı</h2>${btn('inbox','Tüm hareketler','arrow-up-right','linkbtn')}</div><div class="panel" id="officeFeed"></div></div>`;
+    scene=createScene($('#diorama'),id=>inspectAgent(id),(id,kind)=>{
+      if(!id){if(kind==='solo')return forms('agent',s,null,floor);return setupTeam(s,floor,apply)}
+      focusedAgent='';selectedTeam=id;office();scene.focusRoom(id);
+    });scene.view(mode);scene.exterior(outdoorVisible,campusWeather);sceneKey='';
+    const outside=$('#campusOutside'),weather=$('#campusWeather');outside.checked=outdoorVisible;weather.value=campusWeather;weather.disabled=!outdoorVisible;
+    const applyEnvironment=()=>{outdoorVisible=outside.checked;campusWeather=weather.value;weather.disabled=!outdoorVisible;localStorage.setItem('campus-outside',outdoorVisible?'on':'off');localStorage.setItem('campus-weather',campusWeather);scene.exterior(outdoorVisible,campusWeather)};
+    outside.onchange=weather.onchange=applyEnvironment;
+    $('#floorSelect').onchange=e=>{floor=Number(e.target.value);render()};
+  }
+  const floorOpts=s.floors.map((f,i)=>option(i+1,floor===i+1?f:(i+1)+'. kat · '+f,floor)).join('');if($('#floorSelect').innerHTML!==floorOpts)$('#floorSelect').innerHTML=floorOpts;
+  $('#sceneRoomLabel').textContent=s.floors[floor-1];
+  const totalFloorAgents=s.agents.filter(a=>a.floor===floor).length+terminalAgentsOf(s).filter(a=>a.floor===floor).length;
+  $('#floorButton').innerHTML=esc(s.floors[floor-1])+' '+icon('chevron-down');$('#floorCaption').textContent='KAT '+String(floor).padStart(2,'0')+'  /  '+totalFloorAgents+' MASA';$('#officeCounter').textContent=busy+' çalışıyor · '+people.filter(a=>a.enabled&&!officeBusy[a.id]).length+' hazır';
+  document.querySelectorAll('.segment > button').forEach(b=>b.classList.toggle('selected',b.dataset.action===mode));
+  const key=JSON.stringify([slots,officeBusy,selectedTeam,floor]);if(key!==sceneKey){scene.update(slots,officeBusy,selectedTeam);sceneKey=key}
+  const railTitle=isSoloRoom?'Bireysel oda':'Takım odası';
+  const railBottom=isSoloRoom
+    ?`<div class="rail-bottom"><small>Ortak çalışma alanı · lider modu yok</small><div style="margin:5px 0 10px"><b>${esc(activeSlot.name)} (${people.length}/10)</b></div>${btn('agent','Bireysel ajan oluştur','user-plus','subtle')}</div>`
+    :`<div class="rail-bottom"><small>${esc(s.projects.find(p=>p.id===activeTeamObj?.workspace)?.name||'Takım sohbeti')}</small><div style="margin:5px 0 10px"><b>${esc(activeTeamObj?.name||'Takım oluştur')}</b></div>${btn('openChat','Sohbeti aç','messages-square','subtle',idAttr(activeTeamObj?.id||''))}</div>`;
+  $('#officeRail').innerHTML=!s.setup?setupSide():`<div class="rail-top"><div class="row"><h2>${railTitle}</h2><span class="count">${String(people.length).padStart(2,'0')}</span></div>${btn('agent','','user-plus','icon-btn','aria-label="Ajan oluştur" title="Ajan oluştur"')}</div>${occupiedSlots.length?'<label class="room-select">Oda<select id="roomTeamSelect">'+occupiedSlots.map(r=>option(r.id,(r.kind==='solo'?'Bireysel · ':'Takım · ')+r.name,selectedTeam)).join('')+'</select></label>':''}<div class="roster">${people.map(a=>{if(a.isTerminalAgent){const b=officeBusy[a.id];return `<button class="person" data-action="inspect" ${idAttr(a.id)}>${avatar(a)}<span class="text member-stack"><small class="member-role-top">Terminal Bireysel Ajanı</small><b>${esc(a.name)}</b><small>${esc(b?.stage||(a.model||'Terminal · Hazır'))}</small></span><i class="dot ${b?'warm':''}" title="${b?'Çalışıyor':'Hazır'}"></i></button>`}const md=memberDisplay(s,a,activeTeamObj||null);return `<button class="person" data-action="inspect" ${idAttr(a.id)}>${avatar(a)}${activeTeamObj?`<span class="text member-stack"><small class="member-role-top">${esc(md.roleTop)}</small><b>${esc(md.nameBottom)}</b><small>${esc(officeBusy[a.id]?.stage||registry[a.engine].name)}</small></span>`:`<span class="text"><b>${esc(md.independentLabel)}</b><small>${esc(officeBusy[a.id]?.stage||registry[a.engine].name)}</small></span>`}<i class="dot ${officeBusy[a.id]?'warm':a.enabled?'':'off'}" title="${officeBusy[a.id]?'Çalışıyor':a.enabled?'Hazır':'Kapalı'}"></i></button>`}).join('')||empty('Bu kat boş','Takım kur veya bireysel ajan oluşturarak ilk masayı aç.','armchair')}</div>${railBottom}`;
+  if(focusedAgent){const a=getAgent(focusedAgent);if(a)$('#officeRail').innerHTML='<div class="content-pad fields"><h2>'+esc(a.name)+'</h2>'+agentDetails(a)+'<div class="row">'+agentActions(a.id)+'</div>'+btn('resetOffice','Ofise dön','maximize-2','mini')+'</div>'}
+  if($('#roomTeamSelect'))$('#roomTeamSelect').onchange=e=>{selectedTeam=e.target.value;office();scene.focusRoom(selectedTeam)};
+  $('#officeFeed').innerHTML=feedRows(s.feed.slice(-3).reverse());
+}
+function modelInfo(a){return '<span class="badge">'+esc(a.model||'Motor varsayılanı')+'</span><span class="badge">Efor · '+esc(a.effort||'Otomatik')+'</span>'}
+function agentActions(id){
+  const a=getAgent(id);
+  if(a?.isTerminalAgent)return btn('watchTerminal','Terminale git / İzle','terminal','primary',idAttr(a.terminalId))+btn('closeTermAgent','Oturumu kapat','power','danger',idAttr(a.terminalId));
+  const team=teamOf(s,id);return btn('agent','Ayarlar','settings-2','',idAttr(id))+(team?btn('openChat','Takım sohbeti','messages-square','primary',idAttr(team.id)):btn('openChat','Ajana yaz','message-circle','primary',idAttr(id)));
+}
+function agentDetails(a){
+  if(a?.isTerminalAgent){
+    const b=terminalBusyOf(s)[a.id];
+    return `<div class="fields"><div class="cardtop row">${avatar(a)}<div class="member-stack"><small class="member-role-top">Terminal Bireysel Ajanı</small><h3>${esc(a.name)}</h3><small>${esc(s.floors[a.floor-1]||'1. kat')} · ${esc(registry[a.engine]?.name||a.engine)}</small></div></div><div class="chips"><span class="badge tint">${esc(b?.stage||'Hazır · Bekliyor')}</span><span class="badge">Bireysel terminal oturumu</span>${modelInfo(a)}</div><div class="info-text">Çalışma dizini: <code>${esc(a.cwd||s.project)}</code><br>Bu ajan Terminal sayfasındaki canlı oturuma bağlıdır; görev verdiğinde hem terminal çevresindeki neon şeritten hem de 3B ofisten izleyebilirsin.</div></div>`;
+  }
+  const u=s.usage[a.id],b=s.busy[a.id],last=s.feed.filter(e=>e.agent===a.id).slice(-4).reverse();
+  const myTeams=teamsOf(s,a.id),md=memberDisplay(s,a,myTeams[0]||null);
+  return `<div class="fields"><div class="cardtop row">${avatar(a)}<div class="member-stack"><small class="member-role-top">${esc(myTeams.length?md.roleTop:md.roleTitle)}</small><h3>${esc(myTeams.length?md.nameBottom:md.independentLabel)}</h3><small>${esc(s.floors[a.floor-1])} · ${registry[a.engine].name}</small></div></div><div class="chips"><span class="badge tint">${esc(b?.stage||(a.enabled?'Hazır':'Göreve kapalı'))}</span><span class="badge">${esc(myTeams.length?'Takım: '+myTeams.map(t=>t.name).join(', '):'Bağımsız ajan')}</span>${modelInfo(a)}</div><div class="info-text">${esc(a.description||'Özel açıklama eklenmemiş.')}<span> · İzinler: Sohbetler &gt; Profil İzinleri</span></div><div><small>Motorun bildirdiği kullanım</small><div>${(u?.tokens||0).toLocaleString('tr-TR')} token · ${u?.turns||0} tur</div></div>${last.length?'<div><h3>Son hareketler</h3>'+feedRows(last)+'</div>':''}</div>`;
+}
+function inspectAgent(id){
+  const a=getAgent(id);if(!a)return;
+  if(page==='office'&&scene?.focusAgent(id,selectedTeam)){focusedAgent=id;return office()}
+  modal(a.name,agentDetails(a),agentActions(id));
+}
+function agents(){
+  const searchFocused=document.activeElement?.id==='mgmtSearch';
+  const caret=searchFocused?document.activeElement.selectionStart:0;
+  const q=mgmtQuery.trim().toLocaleLowerCase('tr');
+  const isTeams=agentTab==='teams',isRoles=agentTab==='roles',isPeople=!isTeams&&!isRoles;
+  const tabSeg=`<div class="page-seg" role="tablist" aria-label="Yönetim sekmeleri">
+    ${btn('teamsTab','Takımlar · '+s.teams.length,'users',isTeams?'selected':'','role="tab" aria-selected="'+isTeams+'"')}
+    ${btn('peopleTab','Ajanlar · '+s.agents.length,'contact',isPeople?'selected':'','role="tab" aria-selected="'+isPeople+'"')}
+    ${btn('rolesTab','Roller · '+s.roles.length,'badge-check',isRoles?'selected':'','role="tab" aria-selected="'+isRoles+'"')}
+  </div>`;
+  const rightBtns=isTeams
+    ?(s.agents.length?btn('teamExisting','Mevcut ajanlarla','users-round','mini'):'')+btn('roomAdd','Takım kur','plus','primary')
+    :isRoles?btn('role','Rol oluştur','plus','primary')
+    :btn('roomAdd','Takım kur','users','mini')+btn('agent','Ajan oluştur','plus','primary');
+  const bar=`<div class="page-bar">
+    <div class="page-bar-left">
+      ${tabSeg}
+      <div class="page-search">${icon('search')}<input id="mgmtSearch" type="search" placeholder="${isTeams?'Takımlarda ara…':isRoles?'Rollerde ara…':'Ajanlarda ara…'}" value="${esc(mgmtQuery)}" aria-label="Yönetim alanında ara"></div>
+    </div>
+    <div class="page-bar-right">${rightBtns}</div>
+  </div>`;
+
+  let body='';
+  if(isTeams){
+    const list=s.teams.filter(t=>{
+      if(!q)return true;
+      const memberText=t.members.map(getAgent).filter(Boolean).map(a=>{const md=memberDisplay(s,a,t);return md.roleTop+' '+md.nameBottom}).join(' ');
+      return [t.name,t.description,memberText].join(' ').toLocaleLowerCase('tr').includes(q);
+    });
+    body=!s.teams.length
+      ?'<div class="panel content-pad">'+empty('Bu projede henüz takım yok','İlk kadronu oluşturmak için takım kurulumunu aç veya mevcut ajanlarla bir takım kur.','users')+btn('roomAdd','Takım kur','users','primary')+'</div>'
+      :!list.length
+        ?'<div class="panel content-pad">'+empty('Eşleşen takım yok','Arama ifadesini temizleyip tüm takımları görebilirsin.','search')+'</div>'
+        :'<div class="grid-cards">'+list.map(t=>{
+          const lead=getAgent(t.lead),leadDisp=lead?memberDisplay(s,lead,t):null;
+          const members=t.members.map(getAgent).filter(Boolean);
+          return `<article class="panel card">
+            <div class="cardtop"><div class="square">${icon('users')}</div><h2 class="grow">${esc(t.name)}</h2><span class="badge ${t.scope==='global'?'tint':''}">${t.scope==='global'?'Global':'Bu proje'}</span>${btn('team','','settings-2','icon-btn',idAttr(t.id)+' aria-label="Takımı düzenle"')}</div>
+            <p class="info-text">${esc(t.description||'Takım açıklaması eklenmemiş.')}</p>
+            ${lead?`<div class="mgmt-leader-box">${avatar(lead)}<div class="member-stack"><small class="member-role-top">${esc(leadDisp.roleTop)}</small><b>${esc(leadDisp.nameBottom)}</b></div></div>`:''}
+            <div class="chips" style="flex-wrap:wrap;margin-top:10px">${members.map(a=>{
+              const md=memberDisplay(s,a,t);
+              const active=a.enabled&&!t.paused?.includes(a.id);
+              return `<button class="badge team-member-chip" data-action="teamPause" data-id="${t.id}" data-agent="${a.id}" ${a.id===t.lead?'disabled':''} title="Takım görevlerine katılımı aç/kapat"><i class="dot ${active?'':'off'}"></i><span class="member-stack"><small class="member-role-top">${esc(md.roleTop)}</small><b>${esc(md.nameBottom)}</b></span></button>`;
+            }).join('')}</div>
+            <div class="cardfoot">${btn('teamOverview','Genel bakış','network','mini',idAttr(t.id))}${btn('assignedTask','Görev ver','send','mini',idAttr(t.id))}${btn('openChat','Takım sohbeti','messages-square','mini',idAttr(t.id))}</div>
+          </article>`;
+        }).join('')+'</div>';
+  }else if(isRoles){
+    const list=s.roles.filter(r=>!q||[r.name,r.functionName,r.instructions].join(' ').toLocaleLowerCase('tr').includes(q));
+    body=!list.length
+      ?'<div class="panel content-pad">'+empty(s.roles.length?'Eşleşen rol yok':'Bu projenin rol listesi boş','Bir şablon seçerek veya kendi talimatlarını yazarak rol ekleyebilirsin.','badge-check')+'</div>'
+      :`<div class="grid-cards">${list.map(r=>{
+        const kindLabel={lead:'Lider',qa:'Kalite kapısı',work:'Uygulayıcı'}[r.kind]||'Uzman';
+        const wc=wordCount(r.instructions);
+        const usedBy=s.agents.filter(a=>a.role===r.id).length;
+        return `<article class="card panel">
+          <div class="cardtop"><div class="square">${icon(r.kind==='lead'?'crown':r.kind==='qa'?'list-checks':'briefcase-business')}</div><div class="grow"><h2>${esc(roleLabel(r))}</h2><small>${esc(r.functionName||kindLabel)}</small></div></div>
+          <div class="chips" style="margin-bottom:10px"><span class="badge tint">${esc(kindLabel)}</span><span class="badge mono">${wc} kelime</span><span class="badge">${usedBy} ajan</span></div>
+          <p class="info-text role-preview">${esc(r.instructions)}</p>
+          <div class="cardfoot"><small>${r.template?'Yerleşik / düzenlenebilir':'Özel rol'}</small>${btn('role','Düzenle','pencil','mini',idAttr(r.id))}</div>
+        </article>`;
+      }).join('')}</div>`;
+  }else{
+    const matchAgent=(a,team)=>{
+      if(!q)return true;
+      const md=memberDisplay(s,a,team);
+      return [a.name,md.roleTop,md.roleTitle,a.description,registry[a.engine]?.name||a.engine,team?.name||''].join(' ').toLocaleLowerCase('tr').includes(q);
+    };
+    const solo=s.agents.filter(a=>!teamOf(s,a.id)&&matchAgent(a,null));
+    const card=(a,team)=>{
+      const md=memberDisplay(s,a,team);
+      const headingHtml=team
+        ?`<div class="grow member-stack"><small class="member-role-top">${esc(md.roleTop)}</small><h2>${esc(md.nameBottom)}</h2></div>`
+        :`<div class="grow"><h2>${esc(md.independentLabel)}</h2><small>Bağımsız ajan · takım bağlantısı yok</small></div>`;
+      return `<article class="card panel">
+        <div class="cardtop">${avatar(a)}${headingHtml}${btn('agent','','settings-2','icon-btn',idAttr(a.id)+' aria-label="Ajanı düzenle"')}</div>
+        ${a.description?`<p class="info-text" style="margin-bottom:10px">${esc(a.description.slice(0,140))}</p>`:''}
+        <div class="chips"><span class="badge">${registry[a.engine].name}</span><span class="badge">${a.floor}. kat</span><span class="badge ${a.scope==='global'?'tint':''}">${a.scope==='global'?'Global':'Bu proje'}</span>${modelInfo(a)}</div>
+        <div class="cardfoot">${btn('toggle',a.enabled?'Göreve açık':'Kapalı',a.enabled?'toggle-right':'toggle-left','mini',idAttr(a.id))}${team?btn('openChat','Takım sohbeti','messages-square','mini',idAttr(team.id)):btn('openChat','Sohbet','message-circle','mini',idAttr(a.id))}</div>
+      </article>`;
+    };
+    if(!s.agents.length){
+      body='<div class="panel content-pad">'+empty('Bu projede henüz ajan yok','Bağımsız bir ajan oluşturabilir veya takım kurulumundan başlayabilirsin.','contact')+btn('roomAdd','Takım kur','users','primary')+'</div>';
+    }else{
+      const teamBlocks=s.teams.map(t=>{
+        const members=t.members.map(getAgent).filter(Boolean).filter(a=>matchAgent(a,t));
+        return members.length?`<div class="mgmt-section-head"><span>${icon('users')} Takım · ${esc(t.name)} · ${members.length} üye</span>${btn('teamOverview','Takım akışı','network','mini subtle',idAttr(t.id))}</div><div class="grid-cards">${members.map(a=>card(a,t)).join('')}</div>`:'';
+      }).join('');
+      const soloBlock=`<div class="mgmt-section-head"><span>${icon('user')} Bağımsız ajanlar · ${solo.length}</span><small>Takım bağlantısı ve görev devri yoktur</small></div>`
+        +(solo.length?`<div class="grid-cards">${solo.map(a=>card(a,null)).join('')}</div>`:`<div class="panel content-pad"><small>${q?'Aramayla eşleşen bağımsız ajan yok.':'Bağımsız ajan yok. “Ajan oluştur” ile tek başına çalışacak bir ajan ekleyebilirsin.'}</small></div>`);
+      body=soloBlock+teamBlocks;
+    }
+  }
+  $('#main').innerHTML=bar+body;
+  const searchEl=$('#mgmtSearch');
+  if(searchEl){
+    searchEl.oninput=e=>{mgmtQuery=e.target.value;agents()};
+    if(searchFocused){searchEl.focus();searchEl.setSelectionRange(caret,caret)}
+  }
+}
+function command(k,kind,title,cls='mini'){return btn('engineCmd',title,kind==='login'?'key-round':'download',cls,`data-engine="${k}" data-kind="${kind}"`)}
+let lastQuotaRefresh=0;
+function motors(){
+  const tokens={};
+  if(toolsTab()!=='engines'){$('#main').innerHTML=`<div class="page-bar"><div class="page-bar-left">${toolTabs()}</div><div class="page-bar-right">${toolsHeadButton()}</div></div>`+toolsBody(s);return}
+  if(Date.now()-lastQuotaRefresh>20000){
+    lastQuotaRefresh=Date.now();
+    api('refreshQuotas',{force:false}).then(next=>{if(next){s=next;if(page==='motors'&&toolsTab()==='engines')motors()}}).catch(()=>{});
+  }
+  for(const task of s.tasks)for(const metric of task.metrics||[])if(metric.engine&&metric.known)tokens[metric.engine]=(tokens[metric.engine]||0)+metric.tokens;
+  const installedCount=Object.values(s.engines).filter(e=>e?.installed).length;
+  $('#main').innerHTML=`<div class="page-bar"><div class="page-bar-left">${toolTabs()}<span class="page-pill">${installedCount} / ${Object.keys(registry).length} motor kurulu</span></div><div class="page-bar-right">${btn('scan',s.scanning?'Taranıyor…':'Yeniden tara','refresh-cw','',s.scanning?'disabled':'')}</div></div><div class="grid-cards">${Object.entries(registry).map(([k,r])=>{const e=s.engines[k],q=e?.quota||{};const windows=k==='claude'||k==='codex'?[q.primary||{windowDurationMins:300},q.secondary||{windowDurationMins:10080}]:[q.primary,q.secondary].filter(Boolean);const quotaHtml=windows.length?windows.map(v=>`<small>${v.windowDurationMins===10080?'Haftalık':v.windowDurationMins?Math.round(v.windowDurationMins/60)+' saat':'Dönem'} · ${Number.isFinite(v.usedPercent)?'%'+Math.round(v.usedPercent)+' kullanıldı':'Veri bekleniyor'}</small>${Number.isFinite(v.usedPercent)?'<div class="progress"><i style="width:'+Math.min(100,Math.max(0,v.usedPercent))+'%"></i></div>':''}${v.resetsAt?'<small>Sıfırlama '+stamp(v.resetsAt*1000)+'</small>':''}`).join(''):(e?.installed&&e?.auth==='Bağlı'?(k==='gemini'?'<small>Antigravity CLI kota yüzdesi yayınlamıyor · Oturum aktif</small>':'<small>Sağlayıcı aktif · Kota penceresi bildirilmiyor</small>'):'<small>Bu motor için sağlayıcı kota yüzdesi gelmedi.</small>');return `<article class="panel card engine-card"><div class="engineHeader">${mark(k)}<div><h2>${r.name}</h2><small>${r.vendor}</small></div></div><div class="row"><span class="badge ${e?.installed?'tint':''}">${e?.installed?'Kurulu':e?'Kurulu değil':'Taranıyor'}</span>${e?.auth?'<span class="badge">'+esc(e.auth)+(e.accountKind?' · '+esc(e.accountKind):'')+'</span>':''}</div>${e?.notice?'<small class="engine-notice" style="color:#f0a197">'+esc(e.notice)+'</small>':''}<div class="tagline">SÜRÜM</div><small class="mono">${esc(e?.version||'—')}</small><div class="tagline">MODELLER VE YETENEKLER</div><small>${e?.models?.length||0} model · ${e?.skills?.length||0} yetenek · ${e?.mcp?.length||0} MCP</small><div class="tagline">KULLANIM LİMİTİ</div>${quotaHtml}<small>Bu projede kaydedilen kullanım · ${tokens[k]===undefined?'—':tokens[k].toLocaleString('tr-TR')+' token'}</small><div class="cardfoot"><div class="row">${e?.installed?command(k,'login',e.auth==='Bağlı'?'Hesap değiştir':'Bağlan')+command(k,'update','Güncelle'):command(k,'install','Kur','primary mini')}</div>${btn('docs','','book-open','icon-btn',idAttr(k)+' aria-label="Resmî belgeler"')}</div></article>`}).join('')}</div>`;
+}
+const LANE_META={
+  'Yapılacak':{ico:'circle-dashed',empty:'Henüz görev yok',hint:'Yeni kart ekle veya buraya sürükle'},
+  'Yapılıyor':{ico:'circle-play',empty:'Aktif çalışma yok',hint:'Başlatılan görevler burada görünür'},
+  'Kontrol':{ico:'shield-check',empty:'Kontrolde kart yok',hint:'Doğrulama bekleyen işler burada toplanır'},
+  'Bitti':{ico:'circle-check',empty:'Tamamlanan kart yok',hint:'Biten görevler burada arşivlenir'},
+  'Beklemede':{ico:'circle-pause',empty:'Bekleyen kart yok',hint:'Duraklatılan işler buraya alınır'}
+};
+function board(){
+  const searchFocused=document.activeElement?.id==='boardSearch';
+  const caret=searchFocused?document.activeElement.selectionStart:0;
+  const scrollMap=new Map([...document.querySelectorAll('.lane[data-lane] .lane-body')].map(el=>[el.closest('[data-lane]').dataset.lane,el.scrollTop]));
+  const q=boardQuery.trim().toLocaleLowerCase('tr');
+  const allTasks=s.tasks||[];
+  const filtered=allTasks.filter(t=>{
+    if(boardTarget==='__unassigned__'&&t.target)return false;
+    if(boardTarget&&boardTarget!=='__unassigned__'&&t.target!==boardTarget)return false;
+    if(!q)return true;
+    const hay=[t.title,t.description,targetName(t.target),...(t.files||[]).map(f=>f.name)].join(' ').toLocaleLowerCase('tr');
+    return hay.includes(q);
+  });
+  const runningCount=allTasks.filter(t=>s.running.includes(t.id)).length;
+  const assigneeOpts='<option value="">Tüm atamalar</option><option value="__unassigned__"'+(boardTarget==='__unassigned__'?' selected':'')+'>Atanmamış</option>'+
+    (s.teams.length?'<optgroup label="Takımlar">'+s.teams.map(t=>option(t.id,t.name,boardTarget)).join('')+'</optgroup>':'')+
+    (s.agents.length?'<optgroup label="Ajanlar">'+s.agents.map(a=>option(a.id,a.name,boardTarget)).join('')+'</optgroup>':'');
+  const bar=`<div class="board-bar">
+    <div class="board-bar-left">
+      <div class="board-search">${icon('search')}<input id="boardSearch" type="search" placeholder="Kartlarda ara…" value="${esc(boardQuery)}" aria-label="Kartlarda ara">${boardQuery?btn('boardClearSearch','','x','board-search-clear','aria-label="Aramayı temizle"'):''}</div>
+      <select id="boardTargetFilter" class="board-filter" aria-label="Atamaya göre filtrele">${assigneeOpts}</select>
+      <div class="board-stats">
+        <span class="board-stat-pill">${filtered.length}${filtered.length!==allTasks.length?' / '+allTasks.length:''} kart</span>
+        ${runningCount?'<span class="board-stat-pill is-live"><i class="dot"></i>'+runningCount+' çalışıyor</span>':''}
+      </div>
+    </div>
+    <div class="board-bar-right">${btn('task','Yeni kart','plus','primary board-new-btn')}</div>
+  </div>`;
+  const renderCard=t=>{
+    const isRunning=s.running.includes(t.id);
+    const images=(t.files||[]).filter(f=>/\.(png|webp|jpe?g|gif)$/i.test(f.name));
+    const photo=images[0];
+    const titleStr=String(t.title||'').trim();
+    const descStr=String(t.description||'').trim();
+    const showDesc=descStr&&descStr.toLocaleLowerCase('tr')!==titleStr.toLocaleLowerCase('tr');
+    const agent=getAgent(t.target),team=s.teams.find(v=>v.id===t.target);
+    const assigneeHtml=agent
+      ?`<span class="taskcard-assignee">${avatar(agent)}<span class="taskcard-assignee-name">${esc(agent.name)}</span></span>`
+      :team
+        ?`<span class="taskcard-assignee"><span class="taskcard-assignee-ico">${icon('users')}</span><span class="taskcard-assignee-name">${esc(team.name)}</span></span>`
+        :`<span class="taskcard-assignee is-unassigned"><span class="taskcard-assignee-name">Atanmamış</span></span>`;
+    const todoHtml=t.todos?.items?.length?(()=>{const {done,total}=todoProgress(t.todos.items);const pct=total?Math.round(done/total*100):0;return `<div class="taskcard-todos"><span class="taskcard-todos-bar"><i style="width:${pct}%"></i></span><span>${done}/${total}</span></div>`})():'';
+    const fileCount=t.files?.length||0,folderCount=t.folders?.length||0;
+    const mdName=t.markdownPath?String(t.markdownPath).split(/[\\/]/).pop():'';
+    const tTime=t.created?new Date(t.created).toLocaleDateString('tr-TR',{day:'2-digit',month:'short'}):'';
+    return `<button type="button" class="taskcard${isRunning?' is-running':''}${justDroppedId===t.id?' is-dropped':''}" data-action="task" ${idAttr(t.id)} draggable="${!isRunning}">
+      ${photo?`<div class="taskcard-cover" hidden><img class="preview-img" data-thumb="${esc(photo.path)}" alt="${esc(photo.name)}">${images.length>1?'<span class="taskcard-cover-count">'+icon('image')+images.length+'</span>':''}</div>`:''}
+      <div class="taskcard-head"><span class="taskcard-title">${esc(titleStr||'Başlıksız görev')}</span>${isRunning?'<span class="taskcard-live"><i class="dot"></i>Çalışıyor</span>':''}</div>
+      ${showDesc?'<span class="taskcard-desc">'+esc(descStr.slice(0,140))+'</span>':''}
+      ${todoHtml}
+      ${t.error?'<div class="taskcard-error">'+icon('triangle-alert')+'<span>'+esc(t.error.slice(0,95))+'</span></div>':''}
+      <div class="taskcard-foot">${assigneeHtml}<span class="taskcard-meta">${verifyBadge(t,{compact:true})}${mdName?'<span class="taskcard-pill is-md" title="'+esc(t.markdownPath)+'">'+icon('file-text')+esc(mdName)+'</span>':''}${t.plan?'<span class="taskcard-pill is-plan" title="Plan modu açık">'+icon('list-checks')+'Plan</span>':''}${fileCount?'<span class="taskcard-pill" title="'+fileCount+' ek">'+icon('paperclip')+fileCount+'</span>':''}${folderCount?'<span class="taskcard-pill" title="'+folderCount+' klasör">'+icon('folder')+folderCount+'</span>':''}${tTime?'<span class="taskcard-time">'+esc(tTime)+'</span>':''}</span></div>
+    </button>`;
+  };
+  const lanes=statuses.map(status=>{
+    const meta=LANE_META[status]||{ico:'circle-dashed',empty:'Kart yok',hint:'Buraya sürükle'};
+    const items=filtered.filter(t=>t.status===status).slice().reverse();
+    return `<section class="lane" data-lane="${status}">
+      <header class="lane-head">
+        <span class="lane-ico">${icon(meta.ico)}</span>
+        <span class="lane-title">${status}</span>
+        <span class="lane-count">${items.length}</span>
+        <button type="button" class="lane-add" data-action="taskInLane" data-status="${esc(status)}" title="${esc(status)} sütununa kart ekle" aria-label="${esc(status)} sütununa kart ekle">${icon('plus')}</button>
+      </header>
+      <div class="lane-body">
+        <div class="lane-drop-hint">${icon('cloud-upload')}Buraya bırak</div>
+        ${items.length?items.map(renderCard).join(''):`<div class="lane-empty">${icon(meta.ico)}<span>${esc(q||boardTarget?'Eşleşen kart yok':meta.empty)}</span><small>${esc(q||boardTarget?'Filtreyi değiştirerek tüm kartları gör':meta.hint)}</small></div>`}
+      </div>
+    </section>`;
+  }).join('');
+  $('#main').innerHTML=bar+'<div class="lanegrid">'+lanes+'</div>';
+  justDroppedId='';
+  for(const [laneName,y] of scrollMap){const b=document.querySelector(`.lane[data-lane="${laneName}"] .lane-body`);if(b)b.scrollTop=y}
+  const searchEl=$('#boardSearch');
+  if(searchEl){
+    searchEl.oninput=e=>{boardQuery=e.target.value;board()};
+    if(searchFocused){searchEl.focus();searchEl.setSelectionRange(caret,caret)}
+  }
+  const filterEl=$('#boardTargetFilter');
+  if(filterEl)filterEl.onchange=e=>{boardTarget=e.target.value;board()};
+  for(const el of document.querySelectorAll('[data-thumb]')){
+    const f=el.dataset.thumb,wrap=el.closest('.taskcard-cover');
+    if(thumbCache.has(f)){if(thumbCache.get(f)){el.src=thumbCache.get(f);if(wrap)wrap.hidden=false}}
+    else if(!pendingThumbs.has(f)){pendingThumbs.add(f);api('previewAttachment',{path:f}).then(v=>{thumbCache.set(f,v.image||'');if(thumbCache.size>24)thumbCache.delete(thumbCache.keys().next().value);if(el.isConnected&&v.image){el.src=v.image;if(wrap)wrap.hidden=false}}).catch(()=>{}).finally(()=>pendingThumbs.delete(f))}
+  }
+}
+const selectedRecords={reports:new Set(),decisions:new Set()};
+function recordItems(isReport){
+  const all=(isReport?s.reports:s.decisions).slice().reverse();
+  const q=recordsQuery.trim().toLocaleLowerCase('tr');
+  const items=all.filter(r=>{
+    if(!isReport&&decisionFilter==='pending'&&r.status!=='Yanıt bekleniyor'&&r.status!=='Onay bekliyor')return false;
+    if(!isReport&&decisionFilter==='done'&&(r.status==='Yanıt bekleniyor'||r.status==='Onay bekliyor'))return false;
+    if(!q)return true;
+    return [r.title,r.text,r.answer,r.detail,targetName(r.target||r.agent)].join(' ').toLocaleLowerCase('tr').includes(q);
+  });
+  return {all,items};
+}
+function records(){
+  const searchFocused=document.activeElement?.id==='recordsSearch';
+  const caret=searchFocused?document.activeElement.selectionStart:0;
+  const isReport=page==='reports',bucket=isReport?'reports':'decisions';
+  const sel=selectedRecords[bucket];
+  const {all,items}=recordItems(isReport);
+  const existingIds=new Set(all.map(x=>x.id));
+  for(const id of [...sel])if(!existingIds.has(id))sel.delete(id);
+  const visibleIds=items.map(x=>x.id);
+  const selectedVisible=visibleIds.filter(id=>sel.has(id));
+  const allSelected=visibleIds.length>0&&selectedVisible.length===visibleIds.length;
+  const someSelected=selectedVisible.length>0&&!allSelected;
+  const pendingCount=!isReport?all.filter(d=>d.status==='Yanıt bekleniyor'||d.status==='Onay bekliyor').length:0;
+  const filterSeg=!isReport?`<div class="page-seg" role="group" aria-label="Karar filtresi">${[['all','Tümü'],['pending','Bekleyen'+(pendingCount?' · '+pendingCount:'')],['done','Tamamlanan']].map(([k,lbl])=>`<button type="button" data-action="decisionFilter" data-id="${k}" aria-pressed="${decisionFilter===k}">${lbl}</button>`).join('')}</div>`:'';
+  const bulkRight=items.length?`<div class="page-bar-right record-bulk-bar">
+    <label class="record-select-all"><input type="checkbox" id="recordsSelectAll" ${allSelected?'checked':''} aria-label="Tümünü seç"><span>Tümünü seç</span></label>
+    ${sel.size?btn('deleteSelectedRecords','Seçilileri sil ('+sel.size+')','trash-2','mini danger','data-kind="'+bucket+'"'):''}
+    ${btn('deleteAllRecords','Tümünü sil','trash-2','mini subtle-danger','data-kind="'+bucket+'"')}
+  </div>`:'';
+  const bar=`<div class="page-bar"><div class="page-bar-left"><div class="page-search">${icon('search')}<input id="recordsSearch" type="search" placeholder="${isReport?'Raporlarda ara…':'Kararlarda ara…'}" value="${esc(recordsQuery)}" aria-label="Ara"></div>${filterSeg}<span class="page-pill">${items.length}${items.length!==all.length?' / '+all.length:''} ${isReport?'rapor':'karar'}</span></div>${bulkRight}</div>`;
+  $('#main').innerHTML=bar+(!items.length?'<div class="panel">'+empty(isReport?(all.length?'Eşleşen rapor yok':'Henüz rapor yok'):(all.length?'Eşleşen karar yok':'Henüz karar yok'),isReport?'Tamamlanan görevlerin teslim raporları burada görünür.':'Liderin planları ve ajanların senden beklediği yanıtlar burada görünür.',isReport?'notebook-text':'git-pull-request-arrow')+'</div>':'<div class="simple-list">'+items.map(r=>{
+    const pending=!isReport&&(r.status==='Yanıt bekleniyor'||r.status==='Onay bekliyor');
+    const checked=sel.has(r.id);
+    const primaryAct=isReport
+      ?btn('report','Raporu aç','arrow-up-right','mini',idAttr(r.id))
+      :r.status==='Yanıt bekleniyor'?btn('answer','Yanıtla','reply','primary mini',idAttr(r.id)):'<span class="badge'+(pending?' tint':'')+'">'+esc(r.status)+'</span>';
+    const delBtn=btn('deleteRecord','','trash-2','icon-btn record-del-btn',`data-kind="${bucket}" ${idAttr(r.id)} title="${isReport?'Raporu sil':'Kararı sil'}" aria-label="${isReport?'Raporu sil':'Kararı sil'}"`);
+    return `<article class="panel record${pending?' is-pending':''}${checked?' is-selected':''}" data-record-id="${esc(r.id)}"><div class="section-title"><div class="record-head-left"><label class="record-check" title="Toplu silme için seç"><input type="checkbox" class="record-checkbox" data-record-kind="${bucket}" value="${esc(r.id)}" ${checked?'checked':''} aria-label="${esc(r.title)} seç"></label><div><small class="mono">${stamp(r.time)} · ${esc(targetName(r.target||r.agent))}</small><h3>${esc(r.title)}</h3>${isReport?verifyBadge(s.tasks.find(t=>t.id===r.task)):''}</div></div><div class="record-actions">${primaryAct}${delBtn}</div></div><div class="bodytext">${esc(isReport?r.text.slice(0,320):r.answer||r.detail||'')}</div>${isReport?reportFiles(r):''}</article>`;
+  }).join('')+'</div>');
+  const el=$('#recordsSearch');
+  if(el){el.oninput=e=>{recordsQuery=e.target.value;records()};if(searchFocused){el.focus();el.setSelectionRange(caret,caret)}}
+  const selAll=$('#recordsSelectAll');
+  if(selAll){
+    selAll.indeterminate=someSelected;
+    selAll.onchange=()=>{if(selAll.checked)for(const id of visibleIds)sel.add(id);else for(const id of visibleIds)sel.delete(id);records()};
+  }
+  for(const cb of document.querySelectorAll('.record-checkbox')){
+    cb.onchange=()=>{if(cb.checked)sel.add(cb.value);else sel.delete(cb.value);records()};
+  }
+}
+let stopImageObserver;
+const selectedSessions=new Map();
+const RESPONDER_KEY='katman-responders';
+const responders=(()=>{try{return new Map(JSON.parse(localStorage.getItem(RESPONDER_KEY)||'[]'))}catch{return new Map()}})();
+function setResponder(key,id){if(id)responders.set(key,id);else responders.delete(key);localStorage.setItem(RESPONDER_KEY,JSON.stringify([...responders].slice(-200)))}
+const sessionId=()=>chatId===NORMAL_TARGET?(selectedNormalId||s.normalChats?.[0]?.id||''):(selectedSessions.get(JSON.stringify([s.project,chatId]))||'');
+const chatKey=()=>JSON.stringify([s.project,chatId,sessionId()]);
+let chatMode=CHAT_MODES.includes(localStorage.getItem('katman-chat-mode'))?localStorage.getItem('katman-chat-mode'):'individual';
+const sessionUi={query:'',filter:'all',editing:'',confirming:'',newSub:''};
+const seenStore=()=>'katman-session-seen:'+s.project;
+function seenSessions(){try{return JSON.parse(localStorage.getItem(seenStore()))||{}}catch{return {}}}
+function setChatMode(next){chatMode=next;localStorage.setItem('katman-chat-mode',next);sessionUi.editing=sessionUi.confirming='';if(next==='individual'||next==='team')sessionUi.newSub=next}
+function directoryHtml(){
+  const current=chatId?sessionKey(chatId,sessionId()):'';
+  const rows=sessionRows(s,'all',{current}),seen=seenSessions();
+  const open=rows.find(r=>r.key===current);
+  if(open&&open.updated>(seen[current]||0)){seen[current]=open.updated;localStorage.setItem(seenStore(),JSON.stringify(seen))}
+  return sessionDirectory(s,{mode:chatMode,rows,current,seen,ui:sessionUi});
+}
+function bindDirectory(){
+  const dir=$('#chatDirectory');if(!dir)return;
+  dir.querySelector('#sessionSearch').oninput=e=>{sessionUi.query=e.target.value;refreshDirectory()};
+  dir.querySelectorAll('[data-new-sub]').forEach(tab=>{
+    tab.onclick=e=>{
+      e.preventDefault();e.stopPropagation();
+      const next=tab.dataset.newSub;
+      sessionUi.newSub=next;
+      dir.querySelectorAll('[data-new-sub]').forEach(t=>{const on=t.dataset.newSub===next;t.classList.toggle('active',on);t.setAttribute('aria-selected',String(on))});
+      dir.querySelectorAll('[data-sub-panel]').forEach(p=>{p.hidden=p.dataset.subPanel!==next});
+    };
+  });
+  dir.onsubmit=async e=>{e.preventDefault();const f=e.target.closest('.session-rename');if(!f)return;
+    try{
+      const nextName=String(new FormData(f).get('name')||'').trim();
+      if(f.dataset.target===NORMAL_TARGET)await api('normalChatConfigure',{id:f.dataset.session,title:nextName});
+      else await api('session',{mode:'rename',target:f.dataset.target,id:f.dataset.session,name:nextName});
+      sessionUi.editing='';s=await api('state');chat(true);
+    }catch(err){toast(errorMsg(err))}};
+  dir.onkeydown=e=>{if(e.key==='Escape'&&(sessionUi.editing||sessionUi.confirming)){sessionUi.editing=sessionUi.confirming='';refreshDirectory()}};
+  dir.querySelector('.session-rename input')?.select();
+}
+function refreshDirectory(){
+  const old=$('#chatDirectory');if(!old)return;
+  const search=document.activeElement?.id==='sessionSearch',caret=search?document.activeElement.selectionStart:0,menu=old.querySelector('.session-new')?.open,scroll=old.querySelector('.session-list')?.scrollTop||0;
+  old.outerHTML=directoryHtml();
+  const dir=$('#chatDirectory');if(menu)dir.querySelector('.session-new').open=true;dir.querySelector('.session-list').scrollTop=scroll;
+  if(search){const input=dir.querySelector('#sessionSearch');input.focus();input.setSelectionRange(caret,caret)}
+  bindDirectory();
+}
+async function openSession(target,session){
+  if($('#chatInput'))draft.set(chatKey(),$('#chatInput').value);
+  if(target===NORMAL_TARGET){
+    chatId=NORMAL_TARGET;selectedNormalId=session||s.normalChats?.[0]?.id||'';setChatMode('normal');
+    lastChat='';lastNormalStruct='';
+    return page==='chat'?chat(true):go('chat');
+  }
+  if(target!==chatId&&s.teams.find(t=>t.id===target)?.workspace)apply(await api('openTeamProject',{id:target}));
+  chatId=target;selectedSessions.set(JSON.stringify([s.project,target]),session);setChatMode(modeOf(s,target));
+  lastChat='';lastNormalStruct='';
+  return page==='chat'?chat(true):go('chat');
+}
+let recordsTab='revisions';
+function recordsModal(view,decisions,reports,tab){
+  if(tab)recordsTab=tab;
+  modal('Konuşma kayıtları',recordsBody(view,decisions,reports,recordsTab),'',null,{glyph:'notebook-text'});
+  bindRecordTabs($('#modalBody'),key=>{recordsTab=key});
+}
+function bindCommonChatSpace(onViewChange){
+  $('.conversation-space')?.addEventListener('click',e=>{
+    const b=e.target.closest('[data-activity-view]');
+    if(b){
+      const next=b.dataset.activityView;
+      setActivityView(next);
+      document.querySelectorAll('#chatLog .msg-trace-card[data-trace-id]').forEach(el=>{el.open=next==='detayli'});
+      onViewChange();
+      return;
+    }
+    const copyBtn=e.target.closest('[data-copy-code]');
+    if(copyBtn){
+      const code=copyBtn.closest('.code-card')?.querySelector('pre code')?.textContent||'';
+      navigator.clipboard.writeText(code).then(()=>{
+        const lbl=copyBtn.querySelector('span');
+        if(lbl){const prev=lbl.textContent;lbl.textContent='Kopyalandı';setTimeout(()=>{if(lbl.isConnected)lbl.textContent=prev},1600)}
+        toast('Kod panoya kopyalandı.');
+      }).catch(()=>{});
+    }
+  });
+}
+function renderNormalChat(force){
+  const list=s.normalChats||[];
+  const nc=list.find(c=>c.id===selectedNormalId)||list[0]||null;
+  selectedNormalId=nc?.id||'';
+  const key=chatKey(),ctx=chatContext(s.project,key);
+  const running=!!nc&&(s.normalChatRunning||[]).includes(nc.id);
+  const doneMsgs=nc?(nc.messages||[]).filter(m=>!m.running):[];
+  const liveMsg=nc?(nc.messages||[]).findLast(m=>m.role==='assistant'&&m.running):null;
+  const structKey=JSON.stringify([nc?.id||'',nc?.title,nc?.engine,nc?.model,nc?.effort,nc?.fast,nc?.webMode,nc?.cliMode,nc?.instruction,nc?.worktree,running,doneMsgs.length,doneMsgs.at(-1)?.id,doneMsgs.at(-1)?.text?.length,doneMsgs.at(-1)?.error,(nc?.queue||[]).map(q=>q.id),list.length,Object.entries(s.engines||{}).map(([k,v])=>[k,v?.installed,v?.models?.length])]);
+  const liveKey=JSON.stringify([structKey,liveMsg?.steps?.length,liveMsg?.liveStatus?.text,liveMsg?.todos?.items?.length,s.liveDiff?.time]);
+  if(!force&&lastNormalStruct===structKey&&$('#normalComposer')&&$('#normalComposer').dataset.normalId===(nc?.id||'')){
+    if(lastChat!==liveKey){
+      lastChat=liveKey;
+      const so=stepsOpen();
+      if($('#normalSteps'))$('#normalSteps').innerHTML=normalStepsHtml(s,nc);
+      if($('#normalSummaryLive'))$('#normalSummaryLive').innerHTML=normalSummaryLiveHtml(s,nc);
+      restoreSteps(so);
+      if($('#normalInspector'))$('#normalInspector').innerHTML=normalInspectorHtml(s,nc);
+      const logEl=$('#chatLog');
+      if(logEl&&logEl.scrollHeight-logEl.scrollTop-logEl.clientHeight<120)logEl.scrollTop=logEl.scrollHeight;
+    }
+    refreshDirectory();
+    return;
+  }
+  const old=$('#chatInput');if(old&&old.dataset.key===key)draft.set(key,old.value);
+  const oldLog=$('#chatLog'),wasBottom=!oldLog||oldLog.scrollHeight-oldLog.scrollTop-oldLog.clientHeight<45,oldY=oldLog?.scrollTop||0,focused=old&&document.activeElement===old;
+  lastNormalStruct=structKey;lastChat=liveKey;
+  const so=stepsOpen();
+  $('#main').innerHTML=normalChatView(s,nc,draft.get(key),ctx,directoryHtml());
+  if($('#chatInput'))$('#chatInput').dataset.key=key;
+  restoreSteps(so);
+  bindDirectory();
+  applyPanels();
+  if(($('.conversation-space')?.clientWidth||0)>NARROW_CHAT)$('[data-action="chatPanel"]')?.setAttribute('aria-expanded',String(panelOpen('insp')));
+  bindCommonChatSpace(()=>chat(true));
+  if(nc){
+    bindContext($('#chatContext'),ctx,e=>toast(errorMsg(e)),$('#normalComposer'),{pasteTarget:$('#normalComposer')});
+    const chatLogEl=$('#chatLog'),scrollBtn=$('#btnScrollBottom');
+    if(chatLogEl){
+      chatLogEl.scrollTop=!(nc.messages||[]).length?0:wasBottom?chatLogEl.scrollHeight:oldY;
+      if(scrollBtn){
+        const syncScrollBtn=()=>{scrollBtn.hidden=chatLogEl.scrollHeight-chatLogEl.scrollTop-chatLogEl.clientHeight<120};
+        chatLogEl.addEventListener('scroll',syncScrollBtn,{passive:true});
+        scrollBtn.onclick=()=>{chatLogEl.scrollTop=chatLogEl.scrollHeight};
+        syncScrollBtn();
+      }
+    }
+    if(focused&&$('#chatInput'))$('#chatInput').focus();
+    const form=$('#normalComposer');
+    form.onchange=async e=>{
+      const el=e.target;
+      try{
+        if(el.dataset.normalSetting){
+          apply(await api('normalChatConfigure',{id:nc.id,[el.dataset.normalSetting]:el.value}));
+          return;
+        }
+        if(el.name==='normalCliMode'){
+          el.closest('details')?.removeAttribute('open');
+          apply(await api('normalChatConfigure',{id:nc.id,cliMode:el.value}));
+        }
+      }catch(err){toast(errorMsg(err))}
+    };
+    const modelPicker=$('#normalModelPicker'),modelSearch=$('#normalModelSearch');
+    if(modelPicker){
+      modelPicker.addEventListener('toggle',()=>{if(modelPicker.open&&modelSearch){modelSearch.value='';modelSearch.dispatchEvent(new Event('input'));modelSearch.focus()}});
+      modelPicker.addEventListener('click',async e=>{
+        const b=e.target.closest('[data-normal-model]');if(!b)return;
+        modelPicker.open=false;
+        try{apply(await api('normalChatConfigure',{id:nc.id,model:b.dataset.normalModel}))}catch(err){toast(errorMsg(err))}
+      });
+    }
+    if(modelSearch){
+      modelSearch.oninput=()=>{
+        const q=modelSearch.value.trim().toLocaleLowerCase('tr');
+        for(const b of modelPicker.querySelectorAll('[data-normal-model]'))b.hidden=!!q&&!(b.dataset.modelSearch||'').toLocaleLowerCase('tr').includes(q);
+      };
+    }
+    form.onsubmit=async e=>{
+      e.preventDefault();
+      const text=$('#chatInput').value.trim();if(!text)return;
+      try{
+        await api('normalChatSend',{id:nc.id,text,files:ctx.files,folders:ctx.folders});
+        Object.assign(ctx,contextFor());draft.delete(key);
+        if($('#chatInput'))$('#chatInput').value='';
+        s=await api('state');chat(true);
+      }catch(err){toast(errorMsg(err))}
+    };
+    $('#chatInput').onkeydown=e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();form.requestSubmit()}};
+  }
+}
+function chat(force){
+  if(chatId===NORMAL_TARGET)return renderNormalChat(force);
+  const session=sessionId(),key=chatKey(),view=scope(s,chatId,session),ctx=chatContext(s.project,key);
+  const expanded=new Set([...document.querySelectorAll('#ctxRoster [data-activity][open]')].map(el=>el.dataset.activity));
+  const msgs=view.messages;
+  const team=s.teams.find(t=>t.id===chatId),individual=getAgent(chatId);
+  const lockedSolo=team?soloMembers.get(key)||'':'';
+  const consultOn=team?Boolean(soloConsultMap.get(key)):false;
+  const k=JSON.stringify([chatId,session,lockedSolo,consultOn,s.sessions,view.feed.at(-1)?.id,view.reports.some(r=>r.memoryPending),msgs.length,s.running,s.busy,s.decisions.map(d=>d.status),s.reports.length,s.tasks.filter(t=>t.quotaWait||t.queued).map(t=>[t.id,t.quotaWait?.until,t.queued,t.status]),s.agents.map(a=>[a.name,a.model,a.engine,a.effort,a.enabled,a.look,a.color,a.gender,a.details]),s.teams]);
+  if(!force&&lastChat===k&&$('#chatInput')){const opened=$('#ctxTrace details')?.open;$('#ctxTrace').innerHTML=trace(view,chatId);if(opened===false&&$('#ctxTrace details'))$('#ctxTrace details').open=false;$('#ctxRoster').innerHTML=roster(view,chatId,expanded);if($('#ctxDiff'))$('#ctxDiff').innerHTML=liveDiff(view,Object.keys(view.busy||{}).length);if($('#chatSummaryLive'))$('#chatSummaryLive').innerHTML=summaryLiveHtml(view,chatId,session);if($('#chatSteps')){const so=stepsOpen();$('#chatSteps').innerHTML=stepCards(view,chatId,session)+todoPanel(view,chatId,session);restoreSteps(so)}if($('#chatQueue'))$('#chatQueue').innerHTML=queueList(view,chatId,session);const send=$('.conversation-send');if(send)send.outerHTML=sendButton(!!busyRun(view,chatId),chatId);refreshDirectory();return;}
+  const old=$('#chatInput');if(old&&old.dataset.key===key)draft.set(key,old.value);
+  const oldLog=$('#chatLog'),wasBottom=!oldLog||oldLog.scrollHeight-oldLog.scrollTop-oldLog.clientHeight<45,oldY=oldLog?.scrollTop||0,focused=old&&document.activeElement===old;
+  lastChat=k;lastNormalStruct='';const so=stepsOpen();
+  $('#main').innerHTML=chatView(view,chatId,draft.get(key),msgs,session,{...ctx,responder:individual?responders.get(key):'',memberFilter:team?memberFilters.get(key)||'':'',soloMember:lockedSolo,soloConsult:consultOn},directoryHtml());$('#chatInput').dataset.key=key;restoreSteps(so);bindDirectory();
+  $('#ctxRoster').innerHTML=roster(view,chatId,expanded);applyPanels();
+  if(($('.conversation-space')?.clientWidth||0)>NARROW_CHAT)$('[data-action="chatPanel"]')?.setAttribute('aria-expanded',String(panelOpen('insp')));
+  bindCommonChatSpace(()=>chat(true));
+  applyMemberFilter($('#chatLog'),team?$('.member-filter-chip.active')?.dataset.memberFilter||'':'');
+  $('.member-filter')?.addEventListener('click',e=>{const b=e.target.closest('[data-member-filter]');if(!b)return;const id=b.dataset.memberFilter;if(id)memberFilters.set(key,id);else memberFilters.delete(key);document.querySelectorAll('.member-filter-chip').forEach(c=>{const on=c===b;c.classList.toggle('active',on);c.setAttribute('aria-pressed',String(on))});applyMemberFilter($('#chatLog'),id)});
+  stopImageObserver?.();stopImageObserver=hydrateMessageImages($('#chatLog'));tickQuota($('#main'));
+  bindContext($('#chatContext'),ctx,e=>toast(errorMsg(e)),$('#composer'),{pasteTarget:$('#composer')});
+  $('#chatLog').scrollTop=!msgs.length?0:wasBottom?$('#chatLog').scrollHeight:oldY;if(focused)$('#chatInput').focus();
+  const chatLogEl=$('#chatLog'),scrollBtn=$('#btnScrollBottom');
+  if(chatLogEl&&scrollBtn){
+    const syncScrollBtn=()=>{scrollBtn.hidden=chatLogEl.scrollHeight-chatLogEl.scrollTop-chatLogEl.clientHeight<120};
+    chatLogEl.addEventListener('scroll',syncScrollBtn,{passive:true});
+    scrollBtn.onclick=()=>{chatLogEl.scrollTop=chatLogEl.scrollHeight};
+    syncScrollBtn();
+  }
+  $('#composer').onchange=e=>{
+    const input=e.target;
+    if(input.name==='approval'){ctx.approval=input.value;const details=input.closest('details');details.querySelector('summary').lastChild.textContent=' '+input.nextElementSibling.querySelector('strong').textContent;details.open=false}
+    if(input.name==='autoHandoff'){ctx.autoHandoff=input.checked;$('#chatInput').placeholder=input.checked?'Ekibe yaz · Lider yönlendirir · @ ile tek üye seç · / komutlar':'Takım liderine yaz · @ ile tek üye seç · / komutlar'}
+    if(input.name==='autoApprove')ctx.autoApprove=input.checked;
+    if(input.name==='soloConsult')soloConsultMap.set(key,input.checked);
+  };
+  $('#composer').onsubmit=async e=>{e.preventDefault();let text=$('#chatInput').value.trim();if(!text)return;const target=chatId;const command=parseCommand(text);let planOnce=false;
+    if(command){const clear=()=>{draft.delete(key);$('#chatInput').value=''};
+      if(!command.name)return toast('Bilinmeyen komut: /'+command.raw+' · /yardim ile listele');
+      if(command.name==='yardim'){clear();return toast(helpText())}
+      if(command.name==='rapor'){clear();return dispatch('chatRecords',{})}
+      if(command.name==='durdur'){clear();const stop=document.querySelector('.chat-header [data-action=stop]');return stop?dispatch('stop',{id:stop.dataset.id}):toast('Bu oturumda çalışan görev yok.')}
+      if(command.name==='yeni'){clear();try{const next=await api('session',{mode:'new',target,name:command.arg.slice(0,80)});s=await api('state');return openSession(target,next)}catch(err){return toast(errorMsg(err))}}
+      if(command.name==='plan'){if(!command.arg)return toast('Kullanım: /plan <mesaj>');text=command.arg;planOnce=true}}
+    try{
+      const responder=individual?responders.get(key):'';
+      const activeTeamMembers=team?s.agents.filter(a=>team.members.includes(a.id)&&a.enabled&&!team.paused?.includes(a.id)):[];
+      const typedMention=team?mentionTarget(text,activeTeamMembers):'';
+      const locked=team?soloMembers.get(key)||'':'';
+      const mention=typedMention||(activeTeamMembers.some(a=>a.id===locked)?locked:'');
+      const soloConsult=Boolean(mention&&soloConsultMap.get(key));
+      await api('task',{description:text,target,session,...ctx,...(planOnce?{plan:true}:{}),...(responder&&responder!==target?{responder}:{}),...(mention?{mention,soloConsult}:{}),run:true});
+      Object.assign(ctx,contextFor());draft.delete(key);
+      if(chatKey()===key&&$('#chatInput')){$('#chatInput').value='';chat(true)}
+    }catch(err){toast(errorMsg(err))}};
+  const picker=$('.chat-recipient'),search=$('#recipientSearch');
+  if(picker&&search){
+    search.oninput=()=>{for(const b of picker.querySelectorAll('[data-recipient]'))b.hidden=!b.dataset.recipient.toLocaleLowerCase('tr').includes(search.value.toLocaleLowerCase('tr'))};
+    picker.addEventListener('toggle',()=>{if(picker.open)search.focus()});
+    picker.onkeydown=e=>{
+      if(e.key==='Escape'){picker.open=false;$('#chatInput').focus();return}
+      const visible=[...picker.querySelectorAll('[data-recipient]:not([hidden])')];
+      const index=visible.indexOf(document.activeElement);
+      if(e.key==='Enter'&&e.target===search&&visible.length){e.preventDefault();visible[0].click()}
+      if(['ArrowUp','ArrowDown'].includes(e.key)&&visible.length){e.preventDefault();visible[Math.max(0,Math.min(visible.length-1,index+(e.key==='ArrowDown'?1:-1)))].focus()}
+    };
+  }
+  if(team)bindMentions($('#chatInput'),$('#mentionPop'));
+  bindCommands($('#chatInput'),$('#commandPop'));
+  $('#chatInput').addEventListener('keydown',e=>{if(!team&&picker&&e.key==='@'&&!e.target.value.trim()){e.preventDefault();picker.open=true}});
+  $('#chatInput').onkeydown=e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();$('#composer').requestSubmit()}};
+}
+const fileState={rel:'',text:'',draft:'',image:'',editing:false,wrap:false,selectedDir:'',cursor:{line:1,col:1}};
+function openNewFileModal(targetDir=''){
+  const dirLabel=targetDir||'Proje kökü';
+  const body=`<div class="fields">
+    <small class="mono">Hedef klasör: ${esc(dirLabel)}</small>
+    <label class="field"><span>Dosya adı <small>(örn. index.html, components/Card.tsx, app.py)</small></span><input id="newFileName" name="name" required maxlength="255" autofocus placeholder="index.html"></label>
+    <div class="vsc-smart-hint" id="newFileSmartHint">${icon('sparkles')}<span>Uzantı yazdığında akıllı dosya formatı otomatik algılanır</span></div>
+    <label class="checkrow"><input type="checkbox" name="useTemplate" checked><span>Uzantıya uygun akıllı başlangıç şablonu oluştur</span></label>
+  </div>`;
+  modal('Yeni dosya oluştur',body,'<button type="submit" class="primary">'+icon('file-plus')+'Oluştur ve aç</button>',async f=>{
+    const name=String(f.get('name')||'').trim();
+    const content=f.has('useTemplate')?smartTemplateFor(name):'';
+    const res=await api('fileCreate',{project:s.project,dir:targetDir,name,content});
+    await loadTree('',{keepOpen:true});
+    await file(res.rel,{startEditing:true});
+    toast('Dosya oluşturuldu: '+res.rel);
+  },{glyph:'file-plus'});
+  const inp=$('#newFileName'),hint=$('#newFileSmartHint');
+  if(inp&&hint){
+    const sync=()=>{
+      const val=inp.value.trim();
+      if(!val){hint.innerHTML=`${icon('sparkles')}<span>Uzantı yazdığında akıllı dosya formatı otomatik algılanır</span>`;return}
+      const lang=detectLanguage(val),hasTpl=Boolean(smartTemplateFor(val));
+      hint.innerHTML=`${fileBadgeHtml(val)}<span><b>${esc(lang.label)}</b> · ${hasTpl?'Akıllı başlangıç şablonu hazır':'Boş dosya olarak oluşturulacak'}</span>`;
+    };
+    inp.oninput=sync;
+  }
+}
+function openNewFolderModal(targetDir=''){
+  const dirLabel=targetDir||'Proje kökü';
+  modal('Yeni klasör oluştur',`<div class="fields"><small class="mono">Hedef klasör: ${esc(dirLabel)}</small><label class="field"><span>Klasör adı <small>(örn. components veya src/utils)</small></span><input name="name" required maxlength="255" autofocus placeholder="yeni-klasor"></label></div>`,'<button type="submit" class="primary">'+icon('folder-plus')+'Oluştur</button>',async f=>{
+    const res=await api('folderCreate',{project:s.project,dir:targetDir,name:String(f.get('name')||'').trim()});
+    fileState.selectedDir=res.rel;
+    await loadTree('',{keepOpen:true});
+    toast('Klasör oluşturuldu: '+res.rel);
+  },{glyph:'folder-plus'});
+}
+function renderEditorArea(){
+  const head=$('#fileHead'),host=$('#fileContent');
+  if(!head||!host)return;
+  if(!fileState.rel){
+    head.innerHTML='<b id="fileName" class="mono">Önizleme</b>';
+    host.innerHTML=empty('Dosya seç veya yeni dosya oluştur','Soldaki ağaçtan bir dosya seç ya da + Yeni dosya ile Visual Studio tarzında kod yazmaya başla.','file-code-2');
+    return;
+  }
+  const dirty=fileState.editing&&fileState.draft!==fileState.text;
+  head.innerHTML=renderFileHeader(fileState.rel,{editing:fileState.editing,dirty,isImage:Boolean(fileState.image),wrap:fileState.wrap});
+  host.innerHTML=renderCodeView({rel:fileState.rel,text:fileState.editing?fileState.draft:fileState.text,image:fileState.image,editing:fileState.editing,wrap:fileState.wrap,cursor:fileState.cursor});
+  const saveActiveFile=async()=>{
+    if(!fileState.rel||!fileState.editing)return;
+    try{
+      await api('fileWrite',{project:s.project,rel:fileState.rel,text:fileState.draft});
+      fileState.text=fileState.draft;
+      renderEditorArea();
+      toast('Kaydedildi: '+fileState.rel);
+    }catch(err){toast(errorMsg(err))}
+  };
+  head.onclick=async e=>{
+    const b=e.target.closest('[data-vsc-act]');if(!b)return;
+    const act=b.dataset.vscAct;
+    if(act==='edit'){fileState.editing=true;fileState.draft=fileState.text;renderEditorArea();$('#vscTextarea')?.focus();return}
+    if(act==='cancel'){fileState.editing=false;fileState.draft=fileState.text;renderEditorArea();return}
+    if(act==='save'){await saveActiveFile();return}
+    if(act==='wrap'){fileState.wrap=!fileState.wrap;renderEditorArea();return}
+    if(act==='copy'){await navigator.clipboard.writeText(fileState.editing?fileState.draft:fileState.text);toast('Dosya içeriği kopyalandı.');return}
+    if(act==='copyPath'){await navigator.clipboard.writeText(fileState.rel);toast('Dosya yolu kopyalandı.');return}
+  };
+  const ta=$('#vscTextarea'),hl=$('#vscHighlight'),gut=$('#vscGutter'),curEl=$('#vscCursorPos');
+  if(ta&&hl&&gut){
+    const lang=detectLanguage(fileState.rel);
+    const syncEditor=()=>{
+      fileState.draft=ta.value;
+      hl.innerHTML='<code>'+highlightCode(ta.value,lang.id)+'\n</code>';
+      gut.innerHTML=lineNumbersHtml(ta.value);
+      fileState.cursor=cursorLineCol(ta.value,ta.selectionStart);
+      if(curEl)curEl.textContent=`Satır ${fileState.cursor.line}, Sütun ${fileState.cursor.col}`;
+      const dirtyNow=fileState.draft!==fileState.text;
+      const dot=head.querySelector('.vsc-dirty-dot');
+      if(dirtyNow&&!dot)head.querySelector('.vsc-head-left')?.insertAdjacentHTML('beforeend','<span class="vsc-dirty-dot" title="Kaydedilmemiş değişiklik">● Kaydedilmedi</span>');
+      else if(!dirtyNow&&dot)dot.remove();
+    };
+    const syncScroll=()=>{hl.scrollTop=ta.scrollTop;hl.scrollLeft=ta.scrollLeft;gut.scrollTop=ta.scrollTop};
+    ta.oninput=syncEditor;
+    ta.onscroll=syncScroll;
+    ta.onclick=ta.onkeyup=()=>{fileState.cursor=cursorLineCol(ta.value,ta.selectionStart);if(curEl)curEl.textContent=`Satır ${fileState.cursor.line}, Sütun ${fileState.cursor.col}`};
+    ta.onkeydown=e=>{
+      if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();void saveActiveFile();return}
+      if(e.key==='Tab'){
+        e.preventDefault();
+        const start=ta.selectionStart,end=ta.selectionEnd,val=ta.value;
+        if(e.shiftKey){
+          const lineStart=val.lastIndexOf('\n',start-1)+1;
+          if(val.slice(lineStart,lineStart+2)==='  '){
+            ta.value=val.slice(0,lineStart)+val.slice(lineStart+2);
+            ta.selectionStart=Math.max(lineStart,start-2);
+            ta.selectionEnd=Math.max(lineStart,end-2);
+            syncEditor();
+          }
+        }else{
+          ta.value=val.slice(0,start)+'  '+val.slice(end);
+          ta.selectionStart=ta.selectionEnd=start+2;
+          syncEditor();
+        }
+        return;
+      }
+      if(e.key==='Enter'){
+        const start=ta.selectionStart,end=ta.selectionEnd,val=ta.value;
+        const lineStart=val.lastIndexOf('\n',start-1)+1;
+        const curLine=val.slice(lineStart,start);
+        const indent=/^[\t ]*/.exec(curLine)?.[0]||'';
+        const extra=/[{[(:\>]\s*$/.test(curLine.trimEnd())&&!/<\/\w+>\s*$/.test(curLine.trimEnd())?'  ':'';
+        e.preventDefault();
+        const insert='\n'+indent+extra;
+        ta.value=val.slice(0,start)+insert+val.slice(end);
+        ta.selectionStart=ta.selectionEnd=start+insert.length;
+        syncEditor();
+      }
+    };
+  }
+}
+function files(){
+  const projName=s.projects?.find(p=>p.folder===s.project)?.name||s.project.split(/[\\/]/).at(-1);
+  $('#main').innerHTML=`<div class="page-bar"><div class="page-bar-left"><span class="page-pill">${icon('folder-open')}${esc(projName)}</span><span class="page-pill" title="${esc(s.project)}">${esc(s.project)}</span></div><div class="page-bar-right">${btn('notebook','Not defteri','notebook-pen','mini')}${btn('project','Klasör aç','folder-open','mini')}</div></div><div class="studio-split vsc-files-split"><section class="panel vsc-explorer-panel"><div class="panel-head vsc-explorer-head"><h3>Proje ağacı</h3><div class="vsc-tree-tools"><button type="button" id="vscNewFileBtn" class="icon-btn" title="Yeni dosya oluştur" aria-label="Yeni dosya oluştur">${icon('file-plus')}</button><button type="button" id="vscNewFolderBtn" class="icon-btn" title="Yeni klasör oluştur" aria-label="Yeni klasör oluştur">${icon('folder-plus')}</button><button type="button" id="vscRefreshTreeBtn" class="icon-btn" title="Ağacı yenile" aria-label="Ağacı yenile">${icon('refresh-cw')}</button>${btn('parent','','arrow-up','icon-btn','aria-label="Üst klasör" title="Üst klasör"')}</div></div><div class="vsc-target-bar" id="vscTargetBar"><span>Hedef: <code class="mono">${esc(fileState.selectedDir||'Proje kökü')}</code></span>${fileState.selectedDir?'<button type="button" id="vscClearTarget" class="vsc-clear-target" title="Kök klasöre dön">×</button>':''}</div><div class="file-list vsc-tree" id="fileStructure"></div></section><section class="panel vsc-editor-panel"><div class="panel-head vsc-editor-head" id="fileHead"><b id="fileName" class="mono">Önizleme</b></div><div class="file-preview vsc-editor-body" id="fileContent"></div></section></div>`;
+  $('#vscNewFileBtn').onclick=()=>openNewFileModal(fileState.selectedDir);
+  $('#vscNewFolderBtn').onclick=()=>openNewFolderModal(fileState.selectedDir);
+  $('#vscRefreshTreeBtn').onclick=()=>void loadTree('',{keepOpen:true});
+  if($('#vscClearTarget'))$('#vscClearTarget').onclick=()=>{fileState.selectedDir='';updateSelectedDirUi()};
+  renderEditorArea();
+  void loadTree(treeRel);
+}
+function updateSelectedDirUi(){
+  const bar=$('#vscTargetBar');
+  if(bar){
+    bar.innerHTML=`<span>Hedef: <code class="mono">${esc(fileState.selectedDir||'Proje kökü')}</code></span>${fileState.selectedDir?'<button type="button" id="vscClearTarget" class="vsc-clear-target" title="Kök klasöre dön">×</button>':''}`;
+    if($('#vscClearTarget'))$('#vscClearTarget').onclick=()=>{fileState.selectedDir='';updateSelectedDirUi()};
+  }
+  for(const d of document.querySelectorAll('#fileStructure details.treebranch'))d.classList.toggle('is-dir-selected',d.dataset.rel===fileState.selectedDir);
+}
+async function loadTree(rel,{keepOpen=false}={}){
+  const host=$('#fileStructure');if(!host)return;treeRel='';
+  const openSet=keepOpen?new Set([...host.querySelectorAll('details.treebranch[open]')].map(d=>d.dataset.rel)):new Set();
+  if(fileState.selectedDir){
+    const parts=fileState.selectedDir.replace(/\\/g,'/').split('/');
+    for(let i=1;i<=parts.length;i++)openSet.add(parts.slice(0,i).join('/'));
+  }
+  const root=document.createElement('div');host.replaceChildren(root);
+  async function expand(parent,folder){
+    const list=await api('tree',{rel:folder});if(!parent.isConnected)return;
+    if(!list.length&&folder){
+      parent.insertAdjacentHTML('beforeend',`<div class="vsc-empty-dir"><span>Boş klasör</span><button type="button" class="vsc-empty-act" data-dir-add-file="${esc(folder)}">+ Dosya</button></div>`);
+      return;
+    }
+    for(const x of list){
+      const normRel=String(x.rel||'').replace(/\\/g,'/');
+      if(!x.dir){
+        parent.insertAdjacentHTML('beforeend',`<button type="button" data-action="file" class="listbtn vsc-file-row${normRel===fileState.rel?' active':''}" data-rel="${esc(normRel)}">${fileBadgeHtml(x.name)}<span class="clip">${esc(x.name)}</span></button>`);
+        continue;
+      }
+      const node=document.createElement('details');
+      node.className='treebranch'+(normRel===fileState.selectedDir?' is-dir-selected':'');
+      node.dataset.rel=normRel;
+      node.innerHTML=`<summary><span class="vsc-dir-label">${icon('folder')}<span class="clip">${esc(x.name)}</span></span><span class="vsc-dir-acts"><button type="button" class="vsc-dir-btn" data-dir-add-file="${esc(normRel)}" title="Bu klasöre yeni dosya ekle">${icon('file-plus')}</button><button type="button" class="vsc-dir-btn" data-dir-add-folder="${esc(normRel)}" title="Bu klasöre alt klasör ekle">${icon('folder-plus')}</button></span></summary><div></div>`;
+      parent.append(node);
+      node.querySelector('summary').addEventListener('click',ev=>{
+        const addFile=ev.target.closest('[data-dir-add-file]');
+        if(addFile){ev.preventDefault();ev.stopPropagation();fileState.selectedDir=addFile.dataset.dirAddFile;updateSelectedDirUi();openNewFileModal(addFile.dataset.dirAddFile);return}
+        const addFold=ev.target.closest('[data-dir-add-folder]');
+        if(addFold){ev.preventDefault();ev.stopPropagation();fileState.selectedDir=addFold.dataset.dirAddFolder;updateSelectedDirUi();openNewFolderModal(addFold.dataset.dirAddFolder);return}
+        fileState.selectedDir=normRel;updateSelectedDirUi();
+      });
+      node.ontoggle=()=>{const sub=node.lastElementChild;if(node.open&&!node.dataset.loaded){node.dataset.loaded='1';expand(sub,normRel).catch(e=>{delete node.dataset.loaded;toast(errorMsg(e))})}};
+      if(openSet.has(normRel)){node.open=true}
+    }
+  }
+  host.onclick=ev=>{
+    const addFile=ev.target.closest('.vsc-empty-dir [data-dir-add-file]');
+    if(addFile){ev.stopPropagation();fileState.selectedDir=addFile.dataset.dirAddFile;updateSelectedDirUi();openNewFileModal(addFile.dataset.dirAddFile)}
+  };
+  try{await expand(root,'')}catch(e){toast(errorMsg(e))}
+}
+document.addEventListener('contextmenu',async e=>{
+  const entry=e.target.closest('#fileStructure [data-rel]');
+  if(!entry)return;
+  e.preventDefault();
+  const rel=entry.dataset.rel,project=s.project;
+  try{
+    const mode=await api('fileMenu',{rel});
+    if(!mode)return;
+    if(mode==='newFile'){fileState.selectedDir=rel;updateSelectedDirUi();return openNewFileModal(rel)}
+    if(mode==='newFolder'){fileState.selectedDir=rel;updateSelectedDirUi();return openNewFolderModal(rel)}
+    const name=rel.split(/[\\/]/).at(-1);
+    const rename=mode==='rename';
+    const body=rename?'<label class="field">Yeni ad<input name="name" required maxlength="255" value="'+esc(name)+'"></label>':'<p>'+esc(name)+' Geri Dönüşüm Kutusu’na taşınacak.</p>';
+    modal(rename?'Yeniden adlandır':'Geri Dönüşüm Kutusu’na taşı',body,'<button class="'+(rename?'primary':'danger')+'">'+(rename?'Kaydet':'Taşı')+'</button>',async f=>{
+      await api('fileEdit',{project,rel,mode,name:f.get('name')});
+      if(fileState.rel===rel){fileState.rel='';fileState.text='';fileState.image='';fileState.editing=false}
+      files();
+    });
+  }catch(error){toast(errorMsg(error))}
+});
+async function file(rel,{startEditing=false}={}){
+  const normRel=String(rel||'').replace(/\\/g,'/');
+  const n=++fileReq,p=await api('file',{rel:normRel});if(page!=='files'||n!==fileReq)return;
+  fileState.rel=normRel;
+  fileState.image=p.image||'';
+  fileState.text=p.text??'';
+  fileState.draft=fileState.text;
+  fileState.editing=Boolean(startEditing&&!fileState.image);
+  fileState.cursor={line:1,col:1};
+  const dirPart=normRel.includes('/')?normRel.slice(0,normRel.lastIndexOf('/')):'';
+  fileState.selectedDir=dirPart;
+  updateSelectedDirUi();
+  for(const row of document.querySelectorAll('#fileStructure .vsc-file-row'))row.classList.toggle('active',row.dataset.rel===normRel);
+  renderEditorArea();
+  if(fileState.editing)$('#vscTextarea')?.focus();
+}
+async function showDiff(name,code,staged){
+  const output=code==='??'?(await api('file',{rel:name})).text||'Görsel dosya.':await api('diff',{name,staged});
+  gitPreview=`<pre class="code">${output.split('\n').map(line=>{const cls=line.startsWith('@@')?'is-hunk':line.startsWith('+')&&!line.startsWith('+++')?'is-add':line.startsWith('-')&&!line.startsWith('---')?'is-del':'';return `<span class="diff-line ${cls}">${esc(line)}</span>`}).join('')}</pre>`;
+  const box=$('#gitDiff');if(box)box.innerHTML=gitPreview;
+  const title=$('#gitDiffTitle');if(title)title.textContent=name;
+  document.querySelectorAll('#gitBox [data-action="diff"]').forEach(x=>x.classList.toggle('active',x.dataset.name===name&&x.dataset.staged===String(staged)));
+}
+async function openGitIdentityModal(pendingCommitMessage=''){
+  const id=repoInfo?.identity||await api('gitIdentity',{}).catch(()=>({name:'',email:'',githubConnected:false}));
+  const ghBanner=id.githubConnected
+    ?`<div class="vsc-smart-hint"><span>${icon('check-circle-2')}GitHub bağlı: <b>@${esc(id.githubLogin)}</b> (${esc(id.githubEmail)})</span><button type="button" id="gitFillGhBtn" class="mini primary">Hesaptan doldur</button></div>`
+    :`<div class="vsc-smart-hint"><span>${icon('github')}GitHub CLI bağlı değil. İstersen doğrudan ad/e-posta gir ya da GitHub hesabını bağla.</span>${command('github','login','GitHub’a bağlan','mini')}</div>`;
+  const initName=id.name||id.githubName||'';
+  const initEmail=id.email||id.githubEmail||'';
+  modal(pendingCommitMessage?'Commit için Git kimliği gerekli':'Git & GitHub Kimliği',
+    `<div class="fields">${ghBanner}
+      <label class="field"><span>Ad / Kullanıcı adı (user.name)</span><input id="gitUserName" name="name" required maxlength="120" autofocus value="${esc(initName)}" placeholder="Örn. Ahmet Yılmaz"></label>
+      <label class="field"><span>E-posta (user.email)</span><input id="gitUserEmail" name="email" type="email" required maxlength="200" value="${esc(initEmail)}" placeholder="ornek@email.com"></label>
+      <label class="checkrow"><input type="checkbox" name="global" checked><span>Tüm projelerde varsayılan Git kimliği yap (--global)</span></label>
+    </div>`,
+    btn('close','Vazgeç','','mini')+'<button type="submit" class="primary">'+icon('check')+(pendingCommitMessage?'Kaydet ve commit oluştur':'Kimliği kaydet')+'</button>',
+    async f=>{
+      const name=String(f.get('name')||'').trim(),email=String(f.get('email')||'').trim(),global=f.has('global');
+      repoInfo=await api('gitSetIdentity',{name,email,global});
+      if(pendingCommitMessage){
+        repoInfo=await api('commit',{message:pendingCommitMessage});
+        gitPreview='';
+        toast('Git kimliği kaydedildi ve commit oluşturuldu.');
+      }else{
+        toast('Git kimliği kaydedildi: '+name+' <'+email+'>');
+      }
+      if(page==='git')gitPage(false);
+    },{glyph:'user-check'});
+  const fillBtn=$('#gitFillGhBtn');
+  if(fillBtn&&id.githubConnected)fillBtn.onclick=()=>{
+    if($('#gitUserName'))$('#gitUserName').value=id.githubName||id.githubLogin;
+    if($('#gitUserEmail'))$('#gitUserEmail').value=id.githubEmail;
+  };
+}
+async function loadRepo(){const n=++gitReq;try{const r=await api('git');if(n!==gitReq)return;repoInfo=r;if(page==='git')gitPage(false)}catch(e){toast(errorMsg(e))}}
+function gitPage(reload=true){
+  const branchBadge=repoInfo?.branch?`<span class="page-pill is-live">${icon('git-branch')}${esc(repoInfo.branch)}</span>`:'';
+  const idInfo=repoInfo?.identity;
+  const idPill=idInfo?(idInfo.missing
+    ?`<button type="button" data-action="gitIdentity" class="page-pill is-warn" title="Commit yapabilmek için Git kullanıcı adı ve e-posta ayarla">${icon('triangle-alert')}Git kimliği ayarla</button>`
+    :`<button type="button" data-action="gitIdentity" class="page-pill" title="${esc(idInfo.name+' <'+idInfo.email+'>')}">${icon('user-check')}${esc(idInfo.githubLogin?'@'+idInfo.githubLogin:idInfo.name)}</button>`):'';
+  const tabs=repoInfo&&!repoInfo.noRepo&&!repoInfo.error?'<div class="page-seg">'+[['changes','Değişiklikler · '+repoInfo.files.length,'git-compare'],['history','Geçmiş','history'],['stash','Zula','archive']].map(([id,title,glyph])=>btn('gitTab',title,glyph,gitTab===id?'selected':'',idAttr(id))).join('')+'</div>':'';
+  const rightActions=(repoInfo&&!repoInfo.noRepo&&!repoInfo.error?command('github','push','Push')+command('github','publish','Özel depo yayımla'):'')+command('github','login','GitHub hesabı')+btn('gitRefresh','Yenile','refresh-cw','mini');
+  $('#main').innerHTML=`<div class="page-bar"><div class="page-bar-left">${branchBadge}${idPill}${tabs}</div><div class="page-bar-right">${rightActions}</div></div><div id="gitBox" style="flex:1;min-height:0;display:flex;flex-direction:column"></div>`;
+  if(reload){void loadRepo();return}
+  if(!repoInfo)return;
+  if(repoInfo.noRepo){$('#gitBox').innerHTML='<div class="panel card"><div class="engineHeader"><span class="channel-team">'+icon('git-branch')+'</span><div><h2>Bu klasörde Git deposu yok</h2><small>'+esc(s.project)+'</small></div></div><div class="row">'+btn('initGit','Yerel depo başlat','git-branch','primary')+btn('project','Projeleri yönet','folder-open')+'</div></div>';return}
+  if(repoInfo.error){$('#gitBox').innerHTML='<div class="panel card"><h2>Git deposu açılamadı</h2><p class="work-error">'+esc(repoInfo.error)+'</p>'+btn('gitRefresh','Tekrar dene','refresh-cw')+'</div>';return}
+  const codeCls=c=>c.includes('D')?'is-del':c.includes('M')?'is-mod':'is-add';
+  const rows=(title,list,staged)=>`<div class="navgroup">${title} · ${list.length}</div>${list.map(f=>`<div class="git-row"><button class="listbtn" data-action="diff" data-name="${esc(f.name)}" data-staged="${staged}" data-code="${esc(f.code)}"><span class="git-code-badge ${codeCls(f.code)}">${esc(f.code.trim())}</span><span class="clip">${esc(f.name)}</span></button>${btn(staged?'unstage':'stage','',staged?'minus':'plus','icon-btn',`data-name="${esc(f.name)}" aria-label="${staged?'Hazırlıktan çıkar':'Commit için hazırla'}"`)}</div>`).join('')}`;
+  const staged=repoInfo.files.filter(f=>![' ','?','!'].includes(f.code[0])),changes=repoInfo.files.filter(f=>f.code[1]!==' ');
+  if(gitTab!=='changes'){
+    const lines=(repoInfo[gitTab]||'').split('\n').filter(Boolean);
+    $('#gitBox').innerHTML='<section class="panel content-pad" style="overflow:auto;flex:1"><h3>'+esc(repoInfo.branch||'HEAD')+'</h3>'+(lines.map(line=>{const [id,...details]=line.split('\t');return '<div class="feedrow"><span class="badge mono">'+esc(id)+'</span><div>'+esc(details.join(' · '))+'</div></div>'}).join('')||'<p class="empty">Bu bölümde kayıt yok.</p>')+'</section>';return;
+  }
+  $('#gitBox').innerHTML=`<div class="studio-split"><section class="panel"><div class="panel-head"><h3 class="row">${icon('git-branch')}${esc(repoInfo.branch||'HEAD')}</h3>${changes.length?btn('stageAll','Tümünü hazırla','list-checks','mini'):''}</div><div class="file-list">${rows('HAZIRLANAN',staged,true)}${rows('DEĞİŞİKLİKLER',changes,false)}</div><form id="commitForm" class="git-commit-box"><textarea required name="message" rows="2" placeholder="Commit mesajını yaz…"></textarea><button class="primary" ${staged.length?'':'disabled'}>${icon('git-commit-horizontal')}Commit oluştur (${staged.length})</button></form></section><section class="panel"><div class="panel-head"><b id="gitDiffTitle" class="mono">Değişiklik önizlemesi</b></div><div class="file-preview" id="gitDiff">${gitPreview||empty('Dosya farkı','Değişen satırları incelemek için soldaki listeden bir dosya seç.','git-compare')}</div></section></div>`;
+  $('#commitForm').onsubmit=async e=>{
+    e.preventDefault();
+    const message=String(new FormData(e.target).get('message')||'').trim();
+    if(!message)return;
+    try{
+      repoInfo=await api('commit',{message});
+      gitPreview='';
+      gitPage(false);
+      toast('Commit oluşturuldu.');
+    }catch(x){
+      const msg=errorMsg(x);
+      if(msg.includes('GIT_IDENTITY_MISSING')||/Author identity unknown|user\.email|user\.name/i.test(msg)){
+        void openGitIdentityModal(message);
+        return;
+      }
+      toast(msg);
+    }
+  };
+}
+function endTermUI(){terminalWorkspace.reset()}
+window.katman.onTerminal(({id,data})=>{if(page==='operations'&&id.startsWith('op-'))refreshOperationLogs();terminalWorkspace.onData({id,data})});
+function engineUpdates(){return Object.entries(s.engines).filter(([,engine])=>engine.installed&&engine.availableUpdate)}
+const feedKey=e=>e?.id||`${e?.time||0}:${e?.type||''}:${e?.title||''}`;
+const selectedNotifs=new Set();
+const selectedInbox=new Set();
+function notifications(){
+  const updates=engineUpdates();
+  for(const [key,engine] of updates)localStorage.setItem('update:'+key,engine.availableUpdate);
+  localStorage.setItem('notices:'+s.project,Date.now());nav();
+  const notifTypes=['done','question','error'];
+  const allNotifs=s.feed.filter(e=>notifTypes.includes(e.type));
+  const shown=allNotifs.slice(-35).reverse();
+  const shownKeys=shown.map(feedKey);
+  const validSet=new Set(allNotifs.map(feedKey));
+  for(const k of [...selectedNotifs])if(!validSet.has(k))selectedNotifs.delete(k);
+  const allSel=shownKeys.length>0&&shownKeys.every(k=>selectedNotifs.has(k));
+  const someSel=shownKeys.some(k=>selectedNotifs.has(k))&&!allSel;
+  const cards=updates.map(([key,engine])=>'<div class="notif-card"><div class="feedrow">'+mark(key)+'<div class="grow"><b>'+esc(registry[key].name)+' güncellemesi</b><small class="mono">'+esc(engine.version)+' → '+esc(engine.availableUpdate)+'</small></div>'+command(key,'update','Güncelle','primary mini')+'</div></div>').join('');
+  const bulkBar=allNotifs.length?`<div class="feed-bulk-bar">
+    <label class="record-select-all"><input type="checkbox" id="notifSelectAll" ${allSel?'checked':''} aria-label="Tüm bildirimleri seç"><span>Tümünü seç</span></label>
+    <div class="feed-bulk-acts">
+      ${selectedNotifs.size?`<button type="button" class="mini danger" id="notifDeleteSel">${icon('trash-2')}Seçilileri sil (${selectedNotifs.size})</button>`:''}
+      <button type="button" class="mini subtle-danger" id="notifDeleteAll">${icon('trash-2')}Tümünü sil (${allNotifs.length})</button>
+    </div>
+  </div>`:'';
+  const activity=shown.map(e=>{
+    const key=feedKey(e);
+    const checked=selectedNotifs.has(key);
+    const task=s.tasks.find(t=>t.id===e.task);
+    const decision=e.type==='question'&&s.decisions.find(d=>d.task===e.task&&d.status==='Yanıt bekleniyor');
+    const report=e.type==='done'&&s.reports.find(r=>r.task===e.task);
+    const open=decision?btn('answer','Yanıtla','reply','mini primary',idAttr(decision.id)):report?btn('report','Raporu aç','notebook-text','mini',idAttr(report.id)):task?btn('task','Görevi aç','list-todo','mini',idAttr(task.id)):'';
+    return `<div class="notif-card${checked?' is-selected':''}" data-feed-key="${esc(key)}">
+      <div class="notif-card-row">
+        <label class="record-check" title="Toplu silme için seç"><input type="checkbox" class="notif-cb" value="${esc(key)}" ${checked?'checked':''} aria-label="${esc(e.title||'Bildirim')} seç"></label>
+        <div class="grow">${feedRows([e])}</div>
+        <button type="button" class="icon-btn feed-del-btn" data-notif-del="${esc(key)}" title="Bildirimi sil" aria-label="Bildirimi sil">${icon('trash-2')}</button>
+      </div>
+      ${open?'<div class="notif-card-foot">'+open+'</div>':''}
+    </div>`;
+  }).join('');
+  modal('Bildirimler',`<div class="fields">
+    <section class="notif-section"><div class="notif-section-head"><span>Motor güncellemeleri</span><span>${updates.length}</span></div>${cards||'<small class="muted">Yeni sürüm bildirimi yok.</small>'}</section>
+    <section class="notif-section"><div class="notif-section-head"><span>Proje bildirimleri</span><span>${allNotifs.length}</span></div>${bulkBar}${activity||'<small class="muted">Bu projede henüz bildirim yok.</small>'}</section>
+  </div>`,btn('close','Kapat'),null,{kind:'notifications',glyph:'bell'});
+  const body=$('#modalBody');
+  const selAll=body?.querySelector('#notifSelectAll');
+  if(selAll){
+    selAll.indeterminate=someSel;
+    selAll.onchange=()=>{if(selAll.checked)shownKeys.forEach(k=>selectedNotifs.add(k));else shownKeys.forEach(k=>selectedNotifs.delete(k));notifications()};
+  }
+  body?.querySelectorAll('.notif-cb').forEach(cb=>{
+    cb.onchange=()=>{if(cb.checked)selectedNotifs.add(cb.value);else selectedNotifs.delete(cb.value);notifications()};
+  });
+  body?.querySelectorAll('[data-notif-del]').forEach(b=>{
+    b.onclick=async()=>{
+      const key=b.dataset.notifDel;
+      try{apply(await api('deleteFeed',{ids:[key]}));selectedNotifs.delete(key);toast('Bildirim silindi.');notifications()}catch(err){toast(errorMsg(err))}
+    };
+  });
+  const delSel=body?.querySelector('#notifDeleteSel');
+  if(delSel)delSel.onclick=async()=>{
+    const ids=[...selectedNotifs];if(!ids.length)return;
+    try{apply(await api('deleteFeed',{ids}));selectedNotifs.clear();toast(ids.length+' bildirim silindi.');notifications()}catch(err){toast(errorMsg(err))}
+  };
+  const delAll=body?.querySelector('#notifDeleteAll');
+  if(delAll)delAll.onclick=async()=>{
+    try{apply(await api('deleteFeed',{all:true,types:notifTypes}));selectedNotifs.clear();toast('Tüm proje bildirimleri silindi.');notifications()}catch(err){toast(errorMsg(err))}
+  };
+}
+function displayInbox(){
+  feedSeen=Date.now();localStorage.setItem('seen',feedSeen);nav();
+  const total=s.feed.length;
+  const shown=s.feed.slice(-100).reverse();
+  const shownKeys=shown.map(feedKey);
+  const validSet=new Set(s.feed.map(feedKey));
+  for(const k of [...selectedInbox])if(!validSet.has(k))selectedInbox.delete(k);
+  const allSel=shownKeys.length>0&&shownKeys.every(k=>selectedInbox.has(k));
+  const someSel=shownKeys.some(k=>selectedInbox.has(k))&&!allSel;
+  const bulkBar=total?`<div class="feed-bulk-bar">
+    <label class="record-select-all"><input type="checkbox" id="inboxSelectAll" ${allSel?'checked':''} aria-label="Tüm çalışma akışını seç"><span>Tümünü seç</span></label>
+    <div class="feed-bulk-acts">
+      ${selectedInbox.size?`<button type="button" class="mini danger" id="inboxDeleteSel">${icon('trash-2')}Seçilileri sil (${selectedInbox.size})</button>`:''}
+      <button type="button" class="mini subtle-danger" id="inboxDeleteAll">${icon('trash-2')}Tümünü sil (${total})</button>
+    </div>
+  </div>`:'';
+  const rows=shown.length?`<div class="inbox-list">${shown.map(e=>{
+    const key=feedKey(e);
+    const checked=selectedInbox.has(key);
+    return `<div class="inbox-row${checked?' is-selected':''}" data-feed-key="${esc(key)}">
+      <label class="record-check" title="Toplu silme için seç"><input type="checkbox" class="inbox-cb" value="${esc(key)}" ${checked?'checked':''} aria-label="${esc(e.title||'Kayıt')} seç"></label>
+      <div class="grow">${feedRows([e])}</div>
+      <button type="button" class="icon-btn feed-del-btn" data-inbox-del="${esc(key)}" title="Kaydı sil" aria-label="Kaydı sil">${icon('trash-2')}</button>
+    </div>`;
+  }).join('')}</div>`:feedRows([]);
+  modal('Çalışma akışı',`<div class="fields">${bulkBar}${rows}</div>`,btn('close','Kapat'),null,{kind:'inbox',glyph:'activity'});
+  const body=$('#modalBody');
+  const selAll=body?.querySelector('#inboxSelectAll');
+  if(selAll){
+    selAll.indeterminate=someSel;
+    selAll.onchange=()=>{if(selAll.checked)shownKeys.forEach(k=>selectedInbox.add(k));else shownKeys.forEach(k=>selectedInbox.delete(k));displayInbox()};
+  }
+  body?.querySelectorAll('.inbox-cb').forEach(cb=>{
+    cb.onchange=()=>{if(cb.checked)selectedInbox.add(cb.value);else selectedInbox.delete(cb.value);displayInbox()};
+  });
+  body?.querySelectorAll('[data-inbox-del]').forEach(b=>{
+    b.onclick=async()=>{
+      const key=b.dataset.inboxDel;
+      try{apply(await api('deleteFeed',{ids:[key]}));selectedInbox.delete(key);toast('Akış kaydı silindi.');displayInbox()}catch(err){toast(errorMsg(err))}
+    };
+  });
+  const delSel=body?.querySelector('#inboxDeleteSel');
+  if(delSel)delSel.onclick=async()=>{
+    const ids=[...selectedInbox];if(!ids.length)return;
+    try{apply(await api('deleteFeed',{ids}));selectedInbox.clear();toast(ids.length+' akış kaydı silindi.');displayInbox()}catch(err){toast(errorMsg(err))}
+  };
+  const delAll=body?.querySelector('#inboxDeleteAll');
+  if(delAll)delAll.onclick=async()=>{
+    try{apply(await api('deleteFeed',{all:true}));selectedInbox.clear();toast('Tüm çalışma akışı silindi.');displayInbox()}catch(err){toast(errorMsg(err))}
+  };
+}
+function confirmPublish(k,kind){
+  const publish=kind==='publish';modal(publish?'Özel GitHub deposu yayımla':'Uzak depoya gönder',`<div class="bodytext">${publish?'Seçili proje için GitHub hesabında özel depo oluşturulacak ve commit’ler gönderilecek.':'Seçili dalın commit’leri yapılandırılmış uzak depoya gönderilecek.'}</div><p class="info-text" style="margin-top:10px">${esc(s.project)}</p>`,btn('close','Vazgeç')+btn('launchCommand',publish?'Depo yayımla':'Push','upload','primary',`data-engine="${k}" data-kind="${kind}"`));
+}
+async function dispatch(action,d){
+  const id=d.id;
+  if(action==='roomTeam'){selectedTeam=id;return office()}
+  if(action==='roomAdd'||action==='team'&&!id)return setupTeam(s,floor,apply);
+  if(action==='confirmDeleteAgent'||action==='confirmDeleteTeam'){
+    const isAgent=action==='confirmDeleteAgent';
+    const entry=(isAgent?s.agents:s.teams).find(item=>item.id===id);if(!entry)return;
+    const teams=isAgent?s.teams.filter(t=>t.members.includes(id)):[];
+    const assignments=teams.filter(t=>t.lead===id).map(t=>{
+      if(t.members.length===1)return '<label class="checkrow"><input type="checkbox" name="emptyTeam" value="'+esc(t.id)+'" required> '+esc(t.name)+' tek üyeli. Takımı da sil.</label>';
+      const candidates=s.agents.filter(a=>a.id!==id&&a.enabled&&t.members.includes(a.id));
+      return '<label class="field">'+esc(t.name)+' için yeni lider<select name="lead:'+esc(t.id)+'" required>'+option('','Lider seç')+candidates.map(a=>option(a.id,a.name)).join('')+'</select></label>';
+    }).join('');
+    const scope=entry.scope==='global'?' Tüm projeler etkilenir.':'';
+    const message=isAgent?'Ajan profili silinecek ve takım üyelikleri kaldırılacak.':'Takım silinecek. Ajan profilleri kullanılabilir kalacak.';
+    const affected=teams.length?'<small>Etkilenen takımlar · '+esc(teams.map(t=>t.name).join(', '))+'</small>':'';
+    modal(isAgent?'Ajanı sil':'Takımı sil',
+      '<div class="fields"><h3>'+esc(entry.name)+'</h3><p>'+message+scope+'</p>'+affected+assignments+'<small>Mevcut görev kartları ve raporlar saklanır.</small></div>',
+      btn(isAgent?'agent':'team','Vazgeç','','mini',idAttr(id))+'<button type="submit" class="danger">'+(isAgent?'Ajanı sil':'Takımı sil')+'</button>',
+      async data=>{
+        const leaders=Object.fromEntries([...data].filter(([key])=>key.startsWith('lead:')).map(([key,value])=>[key.slice(5),value]));
+        apply(await api(isAgent?'deleteAgent':'deleteTeam',{id,leaders,removeTeams:data.getAll('emptyTeam')}));
+      },{glyph:'trash-2'});
+    return;
+  }
+  if(action==='teamOverview'||(action==='team'&&id)){const team=s.teams.find(t=>t.id===id);if(team)return teamOverview(s,team,apply)}
+  if(action==='teamRebuild'){const team=s.teams.find(t=>t.id===id);if(team)return setupTeam(s,team.floor||floor,apply,team)}
+  if(action==='floorMenu'){modal('Ofis katları','<div class="fields">'+s.floors.map((n,i)=>'<div class="floor-row"><span class="floor-num">'+String(i+1).padStart(2,'0')+'</span><div class="grow"><b>'+esc(n)+'</b><small>'+s.agents.filter(a=>a.floor===i+1).length+' / 40 ajan</small></div>'+btn('chooseFloor','Aç','','mini','data-id="'+(i+1)+'"') +btn('renameFloor','','pencil','icon-btn','aria-label="Kat adını düzenle" '+idAttr(i+1))+(s.floors.length>1?btn('removeFloor','','trash-2','icon-btn danger','aria-label="Katı sil" data-id="'+(i+1)+'"'):'')+'</div>').join('')+'</div>',btn('floor','Kat ekle','plus'));return}
+  if(action==='renameFloor')return modal('Kat adını düzenle','<label class="field">Kat adı<input name="name" maxlength="40" required autofocus value="'+esc(s.floors[Number(id)-1])+'"></label>','<button class="primary">Kaydet</button>',async f=>apply(await api('renameFloor',{floor:Number(id),name:f.get('name')})));
+  if(action==='chooseFloor'){focusedAgent='';scene?.view(mode);floor=Number(id);$('#modal').close();return office()}
+  if(action==='removeFloor'){const n=Number(id),people=s.agents.filter(a=>a.floor===n);modal('Kat silinsin mi?',esc(s.floors[n-1])+' ofisten kaldırılacak.'+(people.length?'<label class="field">Bu kattaki ajanları taşı<select name="to" required>'+s.floors.flatMap((v,i)=>i+1!==n&&s.agents.filter(a=>a.floor===i+1).length+people.length<=40?[option(i+1,v)]:[]).join('')+'</select></label>':''),'<button class="danger" type="submit">Katı sil</button>',async f=>{apply(await api('removeFloor',{floor:n,to:Number(f.get('to'))}))});return}
+  if(action==='close')return $('#modal').close();
+  if(action==='planApprove'){const d=s.decisions.find(x=>x.id===id&&x.kind==='plan'&&x.status==='Onay bekliyor');if(d)apply(await api('planReview',{decision:d.id,task:d.task,action:'approve'}));return}
+  if(['agent','role','team','floor','task','report','answer','plan','planReject'].includes(action))return forms(action,s,id,floor,{after:()=>{floor=s.floors.length+1}});
+  if(action==='taskInLane')return forms('task',s,null,floor,{status:d.status});
+  if(action==='boardClearSearch'){boardQuery='';board();$('#boardSearch')?.focus();return}
+  if(action==='assignedTask'){if(s.teams.find(t=>t.id===id)?.workspace)apply(await api('openTeamProject',{id}));return forms('task',s,null,floor,{target:id})}
+  if(action==='inspect')return inspectAgent(id);
+  if(action==='notifications')return notifications();
+  if(action==='inbox')return displayInbox();
+  if(action==='scan'){await api('scan');toast('Yerel motorlar ve model listeleri taranıyor.');return}
+  if(action==='decisionFilter'){decisionFilter=id||'all';return records()}
+  if(action==='gitIdentity')return void openGitIdentityModal('');
+  if(action==='deleteRecord'){
+    const isReport=(d.kind||page)==='reports',bucket=isReport?'reports':'decisions';
+    const item=(isReport?s.reports:s.decisions).find(x=>x.id===id);
+    if(!item)return;
+    modal(isReport?'Raporu sil':'Kararı sil',
+      `<div class="fields"><h3>${esc(item.title||'Kayıt')}</h3><p>${isReport?'Bu rapor kalıcı olarak silinecek.':'Bu karar kaydı kalıcı olarak silinecek.'}</p></div>`,
+      btn('close','Vazgeç','','mini')+'<button type="submit" class="danger">'+icon('trash-2')+'Sil</button>',
+      async()=>{
+        try{
+          apply(await api(isReport?'deleteReports':'deleteDecisions',{ids:[id]}));
+          selectedRecords[bucket].delete(id);
+          toast(isReport?'Rapor silindi.':'Karar silindi.');
+        }catch(err){toast(errorMsg(err))}
+      },{glyph:'trash-2'});
+    return;
+  }
+  if(action==='deleteSelectedRecords'){
+    const isReport=(d.kind||page)==='reports',bucket=isReport?'reports':'decisions';
+    const ids=[...selectedRecords[bucket]];
+    if(!ids.length)return;
+    modal(isReport?'Seçili raporları sil':'Seçili kararları sil',
+      `<div class="fields"><p>Seçili <b>${ids.length}</b> ${isReport?'rapor':'karar'} kalıcı olarak silinecek.${!isReport?' Aktif görevde yanıt bekleyen kararlar korunur.':''}</p></div>`,
+      btn('close','Vazgeç','','mini')+'<button type="submit" class="danger">'+icon('trash-2')+'Seçilileri sil ('+ids.length+')</button>',
+      async()=>{
+        try{
+          apply(await api(isReport?'deleteReports':'deleteDecisions',{ids}));
+          for(const x of ids)selectedRecords[bucket].delete(x);
+          toast(ids.length+(isReport?' rapor silindi.':' karar silindi.'));
+        }catch(err){toast(errorMsg(err))}
+      },{glyph:'trash-2'});
+    return;
+  }
+  if(action==='deleteAllRecords'){
+    const isReport=(d.kind||page)==='reports',bucket=isReport?'reports':'decisions';
+    const {all,items}=recordItems(isReport);
+    const filtered=items.length!==all.length;
+    const ids=items.map(x=>x.id);
+    if(!ids.length)return;
+    const count=ids.length;
+    modal(isReport?(filtered?'Listelenen raporları sil':'Tüm raporları sil'):(filtered?'Listelenen kararları sil':'Tüm kararları sil'),
+      `<div class="fields"><p>${filtered?'Filtrelenen':'Tüm'} <b>${count}</b> ${isReport?'rapor':'karar'} kalıcı olarak silinecek.${!isReport?' Aktif görevde yanıt bekleyen kararlar korunur.':''}</p></div>`,
+      btn('close','Vazgeç','','mini')+'<button type="submit" class="danger">'+icon('trash-2')+'Tümünü sil ('+count+')</button>',
+      async()=>{
+        try{
+          apply(await api(isReport?'deleteReports':'deleteDecisions',filtered?{ids}:{all:true}));
+          selectedRecords[bucket].clear();
+          toast(count+(isReport?' rapor silindi.':' karar silindi.'));
+        }catch(err){toast(errorMsg(err))}
+      },{glyph:'trash-2'});
+    return;
+  }
+  if(action==='setup'){apply(await api('setup'));return}
+  if(action==='project')return go('projects');
+  if(['projectOpen','projectRemove','projectEdit','opStart','opStop','opRestart','opTerm'].includes(action))return projectAction(action,id,s,sid=>{pendingTermSession=sid;go('terminal')},apply);
+  if(action==='teamPause'){apply(await api('teamPause',{id,agent:d.agent}));return}
+  if(action==='toggle'){apply(await api('toggle',{id}));return}
+  if(action==='stop'){await api('stop',{id});$('#modal').close();return}
+  if(action==='unqueue'){await api('unqueue',{id});return}
+  if(action==='resume'){await api('resume',{id});return}
+  if(action==='quotaCancel'){await api('quotaCancel',{id});return}
+  if(action==='docs'){await api('docs',{id});return}
+  if(action==='teamsTab'||action==='peopleTab'||action==='rolesTab'){agentTab=action==='teamsTab'?'teams':action==='peopleTab'?'people':'roles';return agents()}
+  if(action==='teamExisting')return forms('team',s,null,floor);
+  if(action==='pickTeamMember'){
+    const key=chatKey();
+    if(d.member){soloMembers.set(key,d.member)}else{soloMembers.delete(key);soloConsultMap.delete(key)}
+    document.querySelector('.team-target-pick')?.removeAttribute('open');
+    lastChat='';chat(true);$('#chatInput')?.focus();return;
+  }
+  if(action==='continueSoloAgent'){
+    const key=chatKey();
+    if(d.member)soloMembers.set(key,d.member);
+    lastChat='';chat(true);$('#chatInput')?.focus();
+    const ag=getAgent(d.member);
+    if(ag)toast(ag.name+' ile tek ajan olarak devam ediliyor.');
+    return;
+  }
+  if(action==='openEscalateModal'){
+    const key=chatKey(),ctx=chatContext(s.project,key);
+    return escalateForm(s,{teamId:d.team||chatId,session:sessionId(),taskId:d.task,approval:ctx.approval||'',autoApprove:!!ctx.autoApprove},async()=>{
+      soloMembers.delete(key);soloConsultMap.delete(key);
+      s=await api('state');lastChat='';chat(true);
+      toast('Görev tüm geçmişi ve raporlarıyla takım liderine aktarıldı.');
+    });
+  }
+  if(action==='newNormalChat'){
+    try{
+      const res=await api('normalChatNew',{engine:d.engine||undefined});
+      s=await api('state');
+      const nextId=typeof res==='string'?res:(res?.chat?.id||res?.id||s.normalChats?.[0]?.id||'');
+      if(nextId){await openSession(NORMAL_TARGET,nextId);$('#chatInput')?.focus()}
+      return;
+    }catch(err){return toast(errorMsg(err))}
+  }
+  if(action==='normalChatStop'){await api('normalChatStop',{id});return}
+  if(action==='normalChatUnqueue'){await api('normalChatUnqueue',{id,queueId:d.queue});return}
+  if(action==='normalChatResume'){await api('normalChatResume',{id});return}
+  if(action==='normalChatFork'){
+    try{const res=await api('normalChatFork',{id,messageId:d.message});s=await api('state');const nextId=typeof res==='string'?res:(res?.chat?.id||res?.id||'');toast('Normal sohbet çatallandı.');if(nextId)return openSession(NORMAL_TARGET,nextId)}catch(err){return toast(errorMsg(err))}
+  }
+  if(action==='normalChatWorktree'){
+    const nc=(s.normalChats||[]).find(c=>c.id===id);if(!nc)return;
+    const wt=nc.worktree;
+    const run=async mode=>{try{apply(await api('normalChatWorktree',{id:nc.id,mode}));toast({worktree:'Normal CLI oturumu yalıtıldı.',merge:'Değişiklikler ana dala birleştirildi.',discard:'Çalışma ağacı silindi.'}[mode])}catch(err){toast(errorMsg(err))}};
+    if(!wt)return modal('Yalıtılmış CLI çalışması','<div class="bodytext">Bu normal CLI sohbeti <b>.katman/worktrees</b> altında ayrı bir git dalında çalışır; ana klasör etkilenmez.</div>','<button class="primary" type="submit">'+icon('git-branch')+'Yalıt</button>',async()=>run('worktree'),{glyph:'git-branch'});
+    modal('Yalıtılmış CLI çalışması','<div class="bodytext">Dal: <b>'+esc(wt.branch)+'</b> · temel: '+esc(wt.base||'')+'<br>Klasör: <code>'+esc(wt.path)+'</code></div>','<button class="danger" type="button" data-wt="discard">'+icon('trash-2')+'Sil</button><button class="primary" type="submit">'+icon('git-merge')+'Birleştir</button>',async()=>run('merge'),{glyph:'git-branch'});
+    $('#modalBody [data-wt=discard]')?.addEventListener('click',()=>{if(!confirm('Daldaki tüm değişiklikler silinsin mi?'))return;$('#modal').close();run('discard')});
+    return;
+  }
+  if(action==='normalChatInstruction'){
+    const nc=(s.normalChats||[]).find(c=>c.id===id);if(!nc)return;
+    return modal('CLI sohbet talimatı','<div class="bodytext">Bu normal CLI oturumundaki her mesaja eklenecek özel talimat.</div><label class="field"><span>Talimat</span><textarea name="text" rows="5" maxlength="4000" autofocus>'+esc(nc.instruction||'')+'</textarea></label>','<button class="primary" type="submit">'+icon('check')+'Kaydet</button>',async f=>{apply(await api('normalChatConfigure',{id:nc.id,instruction:String(f.get('text')||'')}))},{glyph:'scroll-text'});
+  }
+  if(action==='normalReplyCopy'){
+    const nc=(s.normalChats||[]).find(c=>c.id===id);
+    const m=nc?.messages?.find(x=>x.id===d.message);
+    if(!m?.text)return;
+    await navigator.clipboard.writeText(m.text);return toast('Yanıt kopyalandı.');
+  }
+  if(action==='resetOffice'){focusedAgent='';scene?.view(mode);return office()}
+  if(action==='iso'||action==='top'){focusedAgent='';mode=action;scene?.view(mode);return office()}
+  if(action==='zoomIn'||action==='zoomOut'){scene?.zoom(action==='zoomIn'?1:-1);return}
+  if(action==='rotate')return scene?.rotate();
+  if(action==='memoryInbox')return memoryWindow(s,'pending');
+  if(action==='notebook')return notebook(s);
+  if(action==='memory')return memoryWindow(s);
+  if(action==='replyCopy'||action==='replyMemory'){const m=s.messages.find(v=>v.id===id);if(!m)return;if(action==='replyMemory')return saveReply(s,id);await navigator.clipboard.writeText(m.text);return toast('Yanıt kopyalandı.')}
+  if(action==='sessions'&&!chatId)return toast('Önce bir ajan veya takım oluştur.');
+  if(action==='sessions')return manage(s,chatId,sessionId(),async(next,deleted)=>{
+    const input=$('#chatInput');
+    if(deleted===sessionId()&&input)input.value='';
+    draft.set(chatKey(),input?.value||'');
+    if(deleted!==null){const key=JSON.stringify([s.project,chatId,deleted]);draft.delete(key);Object.assign(chatContext(s.project,key),contextFor());}
+    selectedSessions.set(JSON.stringify([s.project,chatId]),next);s=await api('state');chat(true);return s
+  });
+  if(action==='chatMode'){
+    if(CHAT_MODES.includes(d.mode))setChatMode(d.mode);
+    if(d.mode==='normal'&&chatId!==NORMAL_TARGET){chatId=NORMAL_TARGET;selectedNormalId=s.normalChats?.[0]?.id||'';lastChat='';lastNormalStruct='';return chat(true)}
+    if(d.mode!=='normal'&&chatId===NORMAL_TARGET){
+      const nextTarget=d.mode==='team'?(s.teams[0]?.id||''):(s.agents.find(a=>!teamOf(s,a.id))?.id||s.agents[0]?.id||'');
+      if(nextTarget){chatId=nextTarget;lastChat='';lastNormalStruct='';return chat(true)}
+    }
+    return refreshDirectory();
+  }
+  if(action==='sessionFilter'){sessionUi.filter=d.filter;return refreshDirectory()}
+  if(action==='openSession')return openSession(d.target,d.session);
+  if(action==='newSession'){try{const next=await api('session',{mode:'new',target:d.target});s=await api('state');return openSession(d.target,next)}catch(err){return toast(errorMsg(err))}}
+  if(action==='sessionPin'){
+    try{
+      if(d.target===NORMAL_TARGET){
+        const nc=(s.normalChats||[]).find(c=>c.id===d.session);
+        if(nc)await api('normalChatConfigure',{id:nc.id,pinned:!nc.pinned});
+      }else await api('session',{mode:'pin',target:d.target,id:d.session});
+      s=await api('state');return chat(true);
+    }catch(err){return toast(errorMsg(err))}
+  }
+  if(action==='sessionRename'){sessionUi.editing=sessionKey(d.target,d.session);sessionUi.confirming='';return refreshDirectory()}
+  if(action==='sessionAskDelete'){sessionUi.confirming=sessionKey(d.target,d.session);sessionUi.editing='';return refreshDirectory()}
+  if(action==='sessionCancel'){sessionUi.confirming=sessionUi.editing='';return refreshDirectory()}
+  if(action==='sessionDelete'){
+    sessionUi.confirming='';
+    try{
+      if(d.target===NORMAL_TARGET){
+        await api('normalChatDelete',{id:d.session});
+        const key=JSON.stringify([s.project,NORMAL_TARGET,d.session]);draft.delete(key);Object.assign(chatContext(s.project,key),contextFor());
+        s=await api('state');
+        if(selectedNormalId===d.session)selectedNormalId=s.normalChats?.[0]?.id||'';
+        lastChat='';lastNormalStruct='';return chat(true);
+      }
+      await api('session',{mode:'delete',target:d.target,id:d.session});
+      const key=JSON.stringify([s.project,d.target,d.session]);draft.delete(key);Object.assign(chatContext(s.project,key),contextFor());
+      if(d.target===chatId&&d.session===sessionId())selectedSessions.set(JSON.stringify([s.project,chatId]),'');
+      s=await api('state');return chat(true);
+    }catch(err){return toast(errorMsg(err))}
+  }
+  if(action==='sessionFork'||action==='sessionCompact'){try{const next=await api('session',{mode:action==='sessionFork'?'fork':'compact',target:chatId,id:sessionId(),task:id});s=await api('state');toast(action==='sessionFork'?'Çatal oturum açıldı.':'Özetli yeni oturum açıldı.');return openSession(chatId,next)}catch(err){return toast(errorMsg(err))}}
+  if(action==='sessionWorktree'){
+    const entry=s.sessions.find(v=>v.id===sessionId()&&v.target===chatId),target=chatId,session=sessionId(),wt=entry?.worktree;
+    const run=async mode=>{try{await api('session',{mode,target,id:session});s=await api('state');chat(true);toast({worktree:'Oturum yalıtıldı: '+(s.sessions.find(v=>v.id===session&&v.target===target)?.worktree?.branch||''),merge:'Değişiklikler ana dala birleştirildi',discard:'Çalışma ağacı silindi'}[mode])}catch(err){toast(errorMsg(err))}};
+    if(!wt)return modal('Yalıtılmış çalışma','<div class="bodytext">Bu oturumun görevleri <b>.katman/worktrees</b> altında ayrı bir git dalında çalışır; ana klasör etkilenmez. İş bitince “Birleştir” ile ana dala alınır.</div>','<button class="primary" type="submit">'+icon('git-branch')+'Yalıt</button>',async()=>run('worktree'),{glyph:'git-branch'});
+    modal('Yalıtılmış çalışma','<div class="bodytext">Dal: <b>'+esc(wt.branch)+'</b> · temel: '+esc(wt.base||'')+'<br>Klasör: <code>'+esc(wt.path)+'</code><br>Birleştir: bekleyen değişiklikler commit edilir ve ana dala merge edilir; çakışma olursa geri alınır. Sil: dal ve değişiklikler atılır.</div>','<button class="danger" type="button" data-wt="discard">'+icon('trash-2')+'Sil</button><button class="primary" type="submit">'+icon('git-merge')+'Birleştir</button>',async()=>run('merge'),{glyph:'git-branch'});
+    $('#modalBody [data-wt=discard]')?.addEventListener('click',()=>{if(!confirm('Daldaki tüm değişiklikler silinsin mi?'))return;$('#modal').close();run('discard')});
+    return;
+  }
+  if(action==='sessionInstruction'){
+    const entry=s.sessions.find(v=>v.id===sessionId()&&v.target===chatId),target=chatId,session=sessionId();
+    return modal('Oturum talimatı','<div class="bodytext">Bu oturumdaki her göreve eklenir (ör. “yalnızca Türkçe yanıt ver”, “testleri çalıştırmadan bitirme”).</div><label class="field"><span>Talimat</span><textarea name="text" rows="5" maxlength="4000" autofocus>'+esc(entry?.instruction||'')+'</textarea></label>','<button class="primary" type="submit">'+icon('check')+'Kaydet</button>',async f=>{await api('session',{mode:'instruction',target,id:session,text:String(f.get('text')||'')});s=await api('state');chat(true)},{glyph:'scroll-text'});
+  }
+  if(action==='recoverAll'||action==='recoverDismiss'){try{await api('recover',{mode:action==='recoverAll'?'all':'dismiss'});s=await api('state');$('#recoverBar')?.remove();return chat(true)}catch(err){return toast(errorMsg(err))}}
+  if(action==='sessionUsage')return usage(scope(s,chatId,sessionId()));
+  if(action==='chatSettings')return chatSettings(s,chatId);
+  if(action==='panel')return void flipPanel(d.panel);
+  if(action==='chatPanel'){
+    if(($('.conversation-space')?.clientWidth||0)>NARROW_CHAT)return void flipPanel('insp');
+    const open=$('#chatInspector').classList.toggle('inspector-open');
+    $('[data-action="chatPanel"]').setAttribute('aria-expanded',String(open));
+    return;
+  }
+  if(action==='chatPrompt'){
+    const input=$('#chatInput');
+    if(!input)return;
+    input.focus();
+    input.setRangeText(d.prompt,input.selectionStart,input.selectionEnd,'end');
+    return;
+  }
+  if(action==='chatRecords'){const view=scope(s,chatId,sessionId());const owned=new Set(view.tasks.map(t=>t.id));const ds=s.decisions.filter(d=>owned.has(d.task)).reverse(),rs=s.reports.filter(r=>owned.has(r.task)).reverse();recordsModal(view,ds,rs,d.tab);return}
+  if(action==='pickResponder'){const key=chatKey();setResponder(key,id===chatId?'':id);document.querySelector('.chat-agent-pick')?.removeAttribute('open');lastChat='';return chat(true)}
+  if(action==='channel'||action==='openChat'){if($('#chatInput'))draft.set(chatKey(),$('#chatInput').value);if(s.teams.find(t=>t.id===id)?.workspace)apply(await api('openTeamProject',{id}));chatId=id||s.teams[0]?.id;if(chatId)setChatMode(modeOf(s,chatId));$('#modal').close();return go('chat')}
+  if(action==='file')return file(d.rel);
+  if(action==='dir')return loadTree(d.rel);
+  if(action==='parent')return loadTree(treeRel.split(/[\\/]/).slice(0,-1).join('/'));
+  if(action==='gitTab'){gitTab=id;return gitPage(false)}
+  if(action==='gitRefresh')return loadRepo();
+  if(action==='initGit'||action==='stage'||action==='unstage'||action==='stageAll'||action==='gitPull'){repoInfo=await api(action,{name:d.name});gitPreview='';return gitPage(false)}
+  if(action==='gitFile'){
+    if($('#modal').open)$('#modal').close();
+    gitTab='changes';go('git');
+    const n=++gitReq;repoInfo=await api('git');if(n!==gitReq||page!=='git')return;gitPage(false);
+    const f=findRepoFile(repoInfo.files,d.name);
+    if(!f)return toast(d.name+' için bekleyen değişiklik yok; dosya commit edilmiş olabilir.');
+    const staged=f.code[1]===' '&&f.code[0]!=='?';
+    return showDiff(f.name,f.code,staged);
+  }
+  if(action==='diff'){
+    return showDiff(d.name,d.code,d.staged==='true');
+  }
+  if(action==='engineCmd'&&['publish','push'].includes(d.kind))return confirmPublish(d.engine,d.kind);
+  if(action==='engineCmd'||action==='launchCommand'){
+    $('#modal').close();const sid=await api('engineCmd',{engine:d.engine,kind:d.kind});pendingTermSession=sid;go('terminal');return;
+  }
+  if(action==='watchTerminal'){pendingTermSession=id;$('#modal').close();go('terminal');return}
+  if(action==='closeTermAgent'){await api('termClose',{id});focusedAgent='';$('#modal').close();s=await api('state');return office()}
+}
+document.addEventListener('click',async e=>{
+  for(const pop of document.querySelectorAll('details[open].composer-permissions,details[open].chat-agent-pick,details[open].chat-recipient,details[open].team-target-pick,details[open].normal-model-picker,details[open].normal-cli-mode,details[open].session-new,details[open].term-profile-pop,#chatContext details[open]')){
+    if(!pop.contains(e.target))pop.open=false;
+  }
+  const b=e.target.closest('[data-action],[data-page]');if(!b||b.disabled)return;
+  b.closest('details.chat-agent-pick,details.team-target-pick,details.session-new,details.term-profile-pop')?.removeAttribute('open');
+  try{if(b.dataset.page)return go(b.dataset.page);await dispatch(b.dataset.action,b.dataset)}catch(err){toast(errorMsg(err))}
+});
+document.addEventListener('keydown',e=>{
+  if(e.key!=='Escape')return;
+  for(const pop of document.querySelectorAll('details[open].composer-permissions,details[open].chat-agent-pick,details[open].chat-recipient,details[open].team-target-pick,details[open].normal-model-picker,details[open].normal-cli-mode,details[open].session-new,#chatContext details[open]'))pop.open=false;
+});
+document.addEventListener('dragstart',e=>{
+  const c=e.target.closest('.taskcard');
+  if(!c?.draggable)return;
+  e.dataTransfer.effectAllowed='move';
+  e.dataTransfer.setData('text/plain',c.dataset.id);
+  requestAnimationFrame(()=>c.classList.add('is-dragging'));
+});
+document.addEventListener('dragend',()=>{
+  document.querySelectorAll('.taskcard.is-dragging').forEach(el=>el.classList.remove('is-dragging'));
+  document.querySelectorAll('.lane.dragover').forEach(el=>el.classList.remove('dragover'));
+});
+document.addEventListener('dragover',e=>{
+  const lane=e.target.closest('[data-lane]');
+  if(!lane)return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect='move';
+  document.querySelectorAll('.lane.dragover').forEach(el=>{if(el!==lane)el.classList.remove('dragover')});
+  lane.classList.add('dragover');
+});
+document.addEventListener('dragleave',e=>{
+  const lane=e.target.closest('[data-lane]');
+  if(lane&&!lane.contains(e.relatedTarget))lane.classList.remove('dragover');
+});
+document.addEventListener('drop',async e=>{
+  const lane=e.target.closest('[data-lane]');
+  if(!lane)return;
+  e.preventDefault();
+  lane.classList.remove('dragover');
+  const id=e.dataTransfer.getData('text/plain');
+  if(!id)return;
+  justDroppedId=id;
+  try{apply(await api('move',{id,status:lane.dataset.lane}))}catch(x){justDroppedId='';toast(errorMsg(x))}
+});
+applyPanels();
+for(const node of document.querySelectorAll('[data-ico]'))node.style.setProperty('--icon',`url('../node_modules/lucide/icons/${node.dataset.ico}.svg')`);
+initTools({api,toast,rerender:()=>{if(page==='motors')render(true)}});
+window.katman.onState(apply);apply(await api('state'));
+{ // Crash recovery: offer to resume tasks cut off when the app last closed.
+  const cut=(s.tasks||[]).filter(t=>t.interrupted&&t.status==='Beklemede');
+  if(cut.length){const bar=document.createElement('div');bar.id='recoverBar';bar.className='recover-bar';bar.setAttribute('role','alert');
+    bar.innerHTML='<span>'+icon('life-buoy')+cut.length+' görev uygulama kapanırken yarım kaldı.</span>'+btn('recoverAll','Hepsini sürdür','play','mini primary')+btn('recoverDismiss','Bekletmede bırak','x','mini');
+    document.body.append(bar)}
+}
+window.addEventListener('katman-toast',e=>{if(e?.detail)toast(String(e.detail))});
+window.katman.onFocusChat?.(id=>{if(id)dispatch('openChat',{id}).catch(e=>toast(e.message))});
+
+

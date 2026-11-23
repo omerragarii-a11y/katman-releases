@@ -53,3 +53,110 @@ test('Panel ilerlemeyi gösterir; çalışırken açık, bitince katlıdır',asy
   assert.equal(todoPanel(s,'a','baska-oturum'),'','başka oturumun listesi görünmez');
   assert.equal(todoTask({tasks:[],running:[]},'a',''),null);
 });
+
+test('Antigravity (gemini), Codex plan, Claude activeForm ve OpenCode canlı to-do + odak olaylarını yakalar',()=>{
+  // Antigravity update_steps + update_focus + thinking
+  const agySteps=decode('gemini',{event:'step_update',step_update:{step_type:'tool',state:'ACTIVE',tool_name:'update_steps',tool_info:{parameters:{steps:[
+    {title:'Kodu incele',status:'done'},
+    {title:'Arayüzü güncelle',status:'in_progress'},
+    {title:'Testleri çalıştır',status:'pending'}
+  ]}}}});
+  assert.deepEqual(agySteps.todos,[
+    {text:'Kodu incele',status:'completed'},
+    {text:'Arayüzü güncelle',status:'in_progress'},
+    {text:'Testleri çalıştır',status:'pending'}
+  ]);
+  assert.equal(agySteps.activity,'','update_steps ham araç satırı olarak spam yapmamalı');
+
+  const agyFocus=decode('gemini',{event:'step_update',step_update:{step_type:'tool',state:'ACTIVE',tool_name:'update_focus',tool_info:{parameters:{focus:'Win32 STA PNG+DIB pano motorunu hazırlıyorum'}}}});
+  assert.equal(agyFocus.focus,'Win32 STA PNG+DIB pano motorunu hazırlıyorum');
+
+  const agyThink=decode('gemini',{event:'step_update',step_update:{step_type:'thinking',state:'ACTIVE'}});
+  assert.equal(agyThink.activity,'Yanıt hazırlanıyor');
+
+  // Codex turn/plan/updated
+  const codexPlan=decode('codex',{type:'turn/plan/updated',explanation:'Plan güncelleniyor',plan:[
+    {step:'API kontrolü',status:'completed'},
+    {step:'UI bileşeni',status:'inProgress'}
+  ]});
+  assert.deepEqual(codexPlan.todos,[{text:'API kontrolü',status:'completed'},{text:'UI bileşeni',status:'in_progress'}]);
+  assert.equal(codexPlan.focus,'Plan güncelleniyor');
+
+  // Claude TodoWrite activeForm -> focus
+  const claudeF=decode('claude',{type:'assistant',message:{content:[{type:'tool_use',name:'TodoWrite',input:{todos:[
+    {content:'Test yaz',status:'in_progress',activeForm:'Birim testleri yazılıyor'}
+  ]}}]}});
+  assert.equal(claudeF.focus,'Birim testleri yazılıyor');
+});
+
+test('Ekip modunda liderin planı canlı yapılacaklar listesini otomatik oluşturur ve adımları günceller',async()=>{
+  const s=fresh(process.cwd());
+  const team=s.teams[0];
+  const leadId=team.lead;
+  const workerId=team.members.find(id=>id!==leadId);
+  const snapshots=[];
+  const office=new Office(s,()=>{},async(agent,prompt,project,signal,onActivity)=>{
+    if(agent.id===leadId&&prompt.includes('Create a small executable plan')){
+      return {text:JSON.stringify({plan:'İki adımlı teslimat',reply:'',jobs:[{id:'j1',agent:workerId,task:'Arayüz kodunu düzenle ve doğrula',after:[]}],question:''})};
+    }
+    if(agent.id===workerId){
+      snapshots.push(JSON.parse(JSON.stringify(office.s.tasks[0].todos.items)));
+      // Alt ajanın kendi yerel listesi liderin ana listesini ezmemeli
+      onActivity({todos:[{text:'Alt ajan yerel adımı',status:'in_progress'}]});
+      return {text:'Arayüz güncellendi.'};
+    }
+    snapshots.push(JSON.parse(JSON.stringify(office.s.tasks[0].todos.items)));
+    return {text:JSON.stringify({approved:true,report:'Onaylandı',decisions:[],lessons:[],revise:[],question:''})};
+  });
+  const saved={id:'team-t1',title:'Ekip görevi',description:'Özelliği uygula',files:[],status:'Yapılacak',target:team.id};
+  office.s.tasks.push(saved);
+  await office.start(saved,team.id);
+
+  assert.equal(snapshots[0][0].status,'in_progress','Üye çalışırken ilgili adım in_progress olmalı');
+  assert.equal(snapshots[0][1].status,'pending','Henüz gelmeyen lider inceleme adımı pending olmalı');
+  assert.equal(snapshots[1][0].status,'completed','Üye bitince ilk adım completed olmalı');
+  assert.equal(snapshots[1][1].status,'in_progress','Lider incelerken son adım in_progress olmalı');
+  assert.equal(saved.todos.owner,'leader');
+  assert.deepEqual(saved.todos.items.map(x=>x.status),['completed','completed']);
+});
+
+test('Özet modda (summaryLiveHtml ve normalSummaryLiveHtml) canlı checklist kartı ve odak metni birlikte görünür',async()=>{
+  const {summaryLiveHtml}=await import('../ui/step-cards.js');
+  const {normalSummaryLiveHtml}=await import('../ui/normal-chat-view.js');
+  const s={
+    roles:[{id:'dev',name:'Geliştirici'}],
+    agents:[{id:'a1',name:'Ömer',role:'dev',engine:'gemini',enabled:true}],
+    teams:[],
+    tasks:[{
+      id:'tk1',target:'a1',session:'',created:Date.now()-5000,
+      todos:{agent:'a1',time:Date.now(),items:[
+        {text:'Kodu incele',status:'completed'},
+        {text:'Yeni bileşeni ekle',status:'in_progress'},
+        {text:'Testlerle doğrula',status:'pending'}
+      ]}
+    }],
+    running:['tk1'],
+    busy:{a1:{task:'tk1',since:Date.now()-5000,stage:'Çalışıyor'}},
+    live:{a1:{task:'tk1',kind:'yazıyor',text:'Edit · ui/todos.js',focus:'Checklist kartını tasarlıyorum',time:Date.now()}},
+    feed:[]
+  };
+  const sumHtml=summaryLiveHtml(s,'a1','');
+  assert.match(sumHtml,/todo-panel is-running is-summary-card/);
+  assert.match(sumHtml,/todo-ico-work/,'Çalışan adımda 4 noktalı animasyon olmalı');
+  assert.match(sumHtml,/Checklist kartını tasarlıyorum/,'Canlı odak metni görünmeli');
+  assert.match(sumHtml,/data-activity-view="detayli"/,'Detaylı görünüm geçiş oku olmalı');
+
+  const nHtml=normalSummaryLiveHtml(s,{
+    id:'nc1',engine:'gemini',title:'CLI Test',
+    messages:[{
+      id:'m1',role:'assistant',running:true,engine:'gemini',time:Date.now()-3000,
+      liveStatus:{kind:'düşünüyor',text:'Düşünüyor',since:Date.now()-3000},
+      liveFocus:{text:'Normal CLI adımlarını yürütüyorum',time:Date.now()},
+      todos:{time:Date.now(),items:[{text:'Analiz et',status:'in_progress'},{text:'Doğrula',status:'pending'}]},
+      steps:[]
+    }]
+  });
+  assert.match(nHtml,/todo-panel is-running is-summary-card/);
+  assert.match(nHtml,/Normal CLI adımlarını yürütüyorum/);
+  assert.match(nHtml,/todo-ico-work/);
+});

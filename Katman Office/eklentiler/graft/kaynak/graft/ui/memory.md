@@ -1,0 +1,31 @@
+# ui/memory.js
+
+- api · function · L5-L5 — api=(op,p)
+- action · function · L10-L10 — action=(key,title,glyph='',extra='')
+- lower · function · L11-L11 — lower=v
+- summary · function · L12-L12 — summary=n
+- tagList · function · L13-L13 — tagList=v
+- ago · function · L15-L15 — function ago(t)
+- isToday · function · L16-L16 — isToday=t
+- scopeOf · function · L17-L17 — scopeOf=n
+- run · function · L19-L19 — run=(src,op,p={})
+- header · function · L21-L36 — function header(m,counts)
+- gardenDue · function · L23-L23 — function gardenDue(m,active)
+- row · function · L38-L45 — function row(n,tab)
+- notesView · function · L47-L54 — function notesView(list,pending,opts)
+- inboxView · function · L56-L60 — function inboxView(list)
+- archiveView · function · L62-L65 — function archiveView(list)
+- memoryWindow · function · L67-L125 — async function memoryWindow(s,tab='active',opts={})
+- by · function · L78-L78 — by=st
+- find · function · L87-L87 — find=el
+- fail · function · L88-L88 — fail=err
+- reopen · function · L89-L89 — reopen=(t=tab,o=opts)
+- filter · function · L92-L92 — filter=()
+- picks · function · L98-L98 — picks=()
+- sync · function · L99-L99 — sync=()
+- toggle · function · L103-L103 — toggle=(id,b)
+- bySrc · function · L120-L120 — bySrc=src
+- noteDrawer · function · L128-L149 — function noteDrawer(s,n,from,back)
+- addNote · function · L151-L157 — function addNote(s,back)
+- openToolsPage · function · L160-L164 — function openToolsPage()
+- saveReply · function · L166-L170 — async function saveReply(s,id)

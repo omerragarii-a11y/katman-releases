@@ -1,5 +1,6 @@
 import {$,esc,btn,option,label,icon,mark,registry,avatar,idAttr,suggestName,memberDisplay,teamOf,teamsOf,modelsForEngine,effortLabel,wordCount,roleLabel,roleEnOf,renderModelPicker,bindModelPicker} from './shared.js';
 import {modal,forms,PERM_MODES,permModeOf,agentUsageMetrics} from './forms.js';
+import {hydrateFigureStages} from './appearance.js';
 const api=(op,p)=>window.katman.do(op,p);
 
 const recipes=[
@@ -30,49 +31,55 @@ export function setupTeam(state,floor,apply,team){
    draw();
  }
 
- modal(team?'Takımı yeniden kur':'Takım kurulum alanı',
-  '<div class="team-studio"><aside><h3>Kadro düzeni</h3><div class="team-recipes"></div>'+
-  (state.agents.length&&!team?'<button type="button" data-existing>Mevcut ajanlarla kur</button>':'')+
-  '</aside><section class="fields"><div class="two-fields">'+label('Takım adı','<input name="name" required maxlength="60" value="'+esc(team?.name||'')+'" placeholder="Takımın adı">')+
-  label('Kapsam','<select name="scope">'+option('project','Bu proje',team?.scope||'project')+option('global','Global · Tüm projeler',team?.scope)+'</select>')+'</div>'+
-  '<div class="team-draft"></div><div class="row"><select aria-label="Eklenecek rol" data-extra-role>'+roles.filter(r=>r.kind!=='lead').map(r=>option(r.id,r.name)).join('')+'</select><button type="button" data-add-role>Üye ekle</button></div><div class="row"><button type="button" data-analyze>Proje komutlarını incele</button><small class="team-analysis" role="status"></small></div></section></div>',
-  '<button type="button" data-action="close">Vazgeç</button><button class="primary" type="submit">'+(team?'Yeni kadroyu uygula':'Takımı oluştur')+'</button>',
-  async data=>apply(await api('setupTeam',{id:team?.id,floor,name:data.get('name'),scope:data.get('scope'),roster:draft})),
-  {kind:'team-studio',glyph:'users-round'});
+  modal(team?'Takımı yeniden kur':'Takım kurulum stüdyosu',
+   '<div class="tis-setup-shell"><div class="tis-ambient" aria-hidden="true"></div><div class="team-studio"><aside><div class="tis-setup-aside-head"><h3>Kadro düzeni</h3><small>Hazır şablon seç veya üyeleri özelleştir</small></div><div class="team-recipes"></div>'+
+   (state.agents.length&&!team?'<button type="button" class="tis-rebuild-btn" data-existing>'+icon('users')+'<span>Mevcut ajanlarla kur</span></button>':'')+
+   '</aside><section class="fields tis-setup-main"><div class="ast-panel-card"><div class="two-fields">'+label('Takım adı','<input name="name" required maxlength="60" value="'+esc(team?.name||'')+'" placeholder="Örn. Ürün Çekirdek Ekibi">')+
+   label('Kapsam','<select name="scope">'+option('project','Bu proje',team?.scope||'project')+option('global','Global · Tüm projeler',team?.scope)+'</select>')+'</div></div>'+
+   '<div class="team-draft"></div><div class="tis-setup-addbar"><select aria-label="Eklenecek rol" data-extra-role>'+roles.filter(r=>r.kind!=='lead').map(r=>option(r.id,r.name)).join('')+'</select><button type="button" class="mini" data-add-role>'+icon('plus')+'Üye ekle</button><button type="button" class="mini subtle" data-analyze style="margin-left:auto">'+icon('terminal')+'Proje komutlarını incele</button></div><small class="team-analysis" role="status"></small></section></div></div>',
+   '<button type="button" data-action="close">Vazgeç</button><button class="primary" type="submit">'+icon('check')+(team?'Yeni kadroyu uygula':'Takımı oluştur')+'</button>',
+   async data=>apply(await api('setupTeam',{id:team?.id,floor,name:data.get('name'),scope:data.get('scope'),roster:draft})),
+   {kind:'team-studio',glyph:'users-round'});
 
- const form=document.querySelector('#form');
+  const form=document.querySelector('#form');
 
- function draw(){
-  form.querySelector('.team-recipes').innerHTML=recipes.map(r=>'<button type="button" data-recipe="'+r.id+'" aria-pressed="'+(r===preset)+'"><b>'+r.title+'</b><small>'+r.description+'</small></button>').join('');
-  const pickedIds=new Set(draft.map(m=>m.agentId).filter(Boolean));
-  form.querySelector('.team-draft').innerHTML=draft.map((m,index)=>{
-   const role=roles.find(r=>r.id===m.role);
-   const chosenAgent=m.agentId?state.agents.find(a=>a.id===m.agentId):null;
-   const selectableAgents=(state.agents||[]).filter(a=>a.id===m.agentId||!pickedIds.has(a.id));
-   const agentOptions=option('','Yeni ajan oluştur',m.agentId)+selectableAgents.map(a=>{
-     const ownerTeam=teamOf(state,a.id);
-     const d=memberDisplay(state,a);
-     const tag=ownerTeam?' · '+ownerTeam.name:' · Bağımsız';
-     return option(a.id,d.independentLabel+tag,m.agentId);
+  function draw(){
+   form.querySelector('.team-recipes').innerHTML=recipes.map(r=>'<button type="button" data-recipe="'+r.id+'" aria-pressed="'+(r===preset)+'"><b>'+r.title+'</b><small>'+r.description+'</small></button>').join('');
+   const pickedIds=new Set(draft.map(m=>m.agentId).filter(Boolean));
+   form.querySelector('.team-draft').innerHTML=draft.map((m,index)=>{
+    const role=roles.find(r=>r.id===m.role);
+    const chosenAgent=m.agentId?state.agents.find(a=>a.id===m.agentId):null;
+    const chosenDisp=chosenAgent?memberDisplay(state,chosenAgent):null;
+    const isLeadSlot=index===0;
+    const displayRoleTop=chosenAgent
+      ?(isLeadSlot?'Takım lideri (Lead)':(chosenDisp.roleWithEn||chosenDisp.roleTitle))
+      :(role?.name||'Rol');
+    const selectableAgents=(state.agents||[]).filter(a=>a.id===m.agentId||!pickedIds.has(a.id));
+    const agentOptions=option('','Yeni ajan oluştur',m.agentId)+selectableAgents.map(a=>{
+      const ownerTeam=teamOf(state,a.id);
+      const d=memberDisplay(state,a);
+      const tag=ownerTeam?' · '+ownerTeam.name:' · Bağımsız';
+      return option(a.id,d.independentLabel+tag,m.agentId);
+    }).join('');
+    const models=modelsForEngine(state,m.engine);
+    const activeModel=models.find(x=>x.id===m.model);
+    const efforts=activeModel?.efforts?.length?activeModel.efforts:(!m.model?[...new Set(models.flatMap(x=>x.efforts||[]))]:[]);
+    return '<article class="team-draft-member'+(isLeadSlot?' is-lead':'')+'" data-member="'+index+'"><div class="row">'+(chosenAgent?avatar(chosenAgent):avatar({look:index}))+'<div class="member-stack"><small class="member-role-top">'+(isLeadSlot?icon('crown')+' ':'')+esc(displayRoleTop)+'</small><b>'+esc(chosenAgent?chosenAgent.name:(m.name||'Yeni ajan'))+'</b></div>'+
+     (chosenAgent?'<span class="tis-role-chip">'+(isLeadSlot&&chosenAgent.role!=='lead'?'Lider olarak atanır':'Kendi rolü korunur')+'</span>':'')+
+     (index?'<button type="button" class="icon-btn" data-remove aria-label="Üyeyi çıkar">'+icon('x')+'</button>':'')+'</div>'+
+     (state.agents.length?'<div style="margin-top:10px">'+label(isLeadSlot?'Takım lideri (mevcut veya yeni)':'Ajan kaynağı (mevcut ajan kendi rolünü korur)','<select data-part="agentId">'+agentOptions+'</select>')+'</div>':'')+
+     (chosenAgent?'<div class="tis-existing-preserved">'+icon('shield-check')+'<span><b>'+esc(chosenAgent.name)+'</b> mevcut <b>'+esc(chosenDisp.roleTitle)+'</b> rolü ve motoru ('+esc(registry[chosenAgent.engine]?.name||chosenAgent.engine)+(chosenAgent.model?' · '+esc(chosenAgent.model):'')+') ile takıma dahil edilir.</span></div>'
+      :'<div class="team-member-fields">'+
+       label('Ajan adı','<input data-part="name" required maxlength="48" value="'+esc(m.name)+'">')+
+       label('Motor','<select data-part="engine">'+engines.map(([key,value])=>option(key,value.name,m.engine)).join('')+'</select>')+
+       label('Model','<select data-part="model">'+option('','Motor varsayılanı',m.model)+models.map(x=>option(x.id,x.name||x.id,m.model)).join('')+'</select>')+
+       label('Efor','<select data-part="effort">'+option('','Otomatik',m.effort)+efforts.map(e=>option(e,effortLabel(e),m.effort)).join('')+'</select>')+
+      '</div>')+
+     '</article>';
    }).join('');
-   const models=modelsForEngine(state,m.engine);
-   const activeModel=models.find(x=>x.id===m.model);
-   const efforts=activeModel?.efforts?.length?activeModel.efforts:(!m.model?[...new Set(models.flatMap(x=>x.efforts||[]))]:[]);
-   return '<article class="team-draft-member" data-member="'+index+'"><div class="row">'+(chosenAgent?avatar(chosenAgent):avatar({look:index}))+'<div class="member-stack"><small class="member-role-top">'+esc(role?.name||'Rol')+'</small><b>'+esc(chosenAgent?chosenAgent.name:(m.name||'Yeni ajan'))+'</b></div>'+
-    (index?'<button type="button" class="icon-btn" data-remove aria-label="Üyeyi çıkar">'+icon('x')+'</button>':'')+'</div>'+
-    (state.agents.length?'<div style="margin-top:8px">'+label('Atanacak ajan (tek kimlik)','<select data-part="agentId">'+agentOptions+'</select>')+'</div>':'')+
-    (chosenAgent?'<small class="team-existing-note">Mevcut ajan profili tek kimlikle bu takıma eklenecek ('+esc(registry[chosenAgent.engine]?.name||chosenAgent.engine)+(chosenAgent.model?' · '+esc(chosenAgent.model):'')+').</small>'
-     :'<div class="team-member-fields">'+
-      label('Ajan adı','<input data-part="name" required maxlength="48" value="'+esc(m.name)+'">')+
-      label('Motor','<select data-part="engine">'+engines.map(([key,value])=>option(key,value.name,m.engine)).join('')+'</select>')+
-      label('Model','<select data-part="model">'+option('','Motor varsayılanı',m.model)+models.map(x=>option(x.id,x.name||x.id,m.model)).join('')+'</select>')+
-      label('Efor','<select data-part="effort">'+option('','Otomatik',m.effort)+efforts.map(e=>option(e,effortLabel(e),m.effort)).join('')+'</select>')+
-     '</div>')+
-    '</article>';
-  }).join('');
-  form.querySelector('[data-add-role]').disabled=draft.length>=10;
-  form.querySelector('.team-analysis').textContent=review;
- }
+   form.querySelector('[data-add-role]').disabled=draft.length>=10;
+   form.querySelector('.team-analysis').textContent=review;
+  }
 
  form.onclick=async e=>{
   const button=e.target.closest('button');if(!button)return;
@@ -108,12 +115,14 @@ export function teamOverview(state,team,apply,initialView='overview'){
   const allRoles=()=>[...s.roles,...(s.profileTemplates?.roles||[]).filter(r=>!s.roles.some(saved=>saved.id===r.id))];
 
   const shellHtml=`<div class="team-inspector-studio">
+    <div class="tis-ambient" aria-hidden="true"></div>
     <header class="tis-topbar">
       <div class="tis-team-switcher">
         <span class="tis-avatar-stack" id="tisTopAvatars"></span>
         <select id="teamStudioSelect" aria-label="Takım seç"></select>
+        <span class="ast-lime-pill" id="tisScopePill"></span>
       </div>
-      <span class="tis-top-sub" id="tisTopSub"></span>
+      <div class="tis-top-pills" id="tisTopPills"></div>
     </header>
     <div class="tis-grid">
       <aside class="tis-sidebar" id="tisSidebar"></aside>
@@ -123,9 +132,9 @@ export function teamOverview(state,team,apply,initialView='overview'){
 
   const renderFoot=()=>
     btn('confirmDeleteTeam','Takımı sil','trash-2','danger delete-profile',idAttr(curTeam.id))+
-    `<span class="tis-foot-status"><i class="dot ok"></i>Değişiklikler her oturuma anında uygulanır</span>`+
+    `<span class="tis-foot-status"><i class="dot ok"></i>Değişiklikler anında kaydedilir</span>`+
     btn('openChat','Takım sohbeti','messages-square','subtle',idAttr(curTeam.id))+
-    `<button type="button" class="primary tis-done-btn" data-action="close">Tamam</button>`;
+    `<button type="button" class="primary tis-done-btn" data-action="close">${icon('check')}Tamam</button>`;
 
   modal(curTeam.name+' · Takım ayarları',shellHtml,renderFoot(),null,{kind:'team-studio',glyph:'users-round'});
 
@@ -160,36 +169,43 @@ export function teamOverview(state,team,apply,initialView='overview'){
         if(nextTeam){curTeam=nextTeam;activeView='overview';draw()}
       };
     }
-    const topSub=$('#tisTopSub');
-    if(topSub)topSub.textContent=(curTeam.scope==='global'?'Global ortak takım':'Proje takımı')+' · düzenlemeler onu kullanan her oturuma anında uygulanır.';
+    const scopePill=$('#tisScopePill');
+    if(scopePill)scopePill.textContent=curTeam.scope==='global'?'Global':'Bu proje';
+    const topPills=$('#tisTopPills');
+    const lim=curTeam.limits||{};
+    if(topPills){
+      topPills.innerHTML=`<span class="tis-meta-pill">${icon('users')}${members.length} / 10 üye</span><span class="tis-meta-pill">${icon('layers')}${lim.parallel===false?'Sıralı':'Paralel'}</span><span class="tis-meta-pill">${icon('git-commit-horizontal')}${lim.steps||12} adım</span>`;
+    }
 
     // Sidebar
     const sidebar=$('#tisSidebar');
     if(sidebar){
       const memberNav=members.map(a=>{
         const md=memberDisplay(s,a,curTeam);
+        const isTeamLead=curTeam.lead===a.id;
         const isPaused=Boolean(curTeam.paused?.includes(a.id)||!a.enabled);
         const busy=s.busy?.[a.id];
         const statusLabel=busy?(busy.stage||'çalışıyor'):(isPaused?'duraklatıldı':'boşta');
         const isSel=activeView==='member:'+a.id;
-        return `<button type="button" class="tis-nav-agent${isSel?' is-active':''}" data-tis-view="member:${esc(a.id)}">
-          ${avatar(a)}
+        return `<button type="button" class="tis-nav-agent${isSel?' is-active':''}${isTeamLead?' is-lead':''}" data-tis-view="member:${esc(a.id)}">
+          <span class="tis-nav-avatar-wrap">${avatar(a)}<i class="dot ${busy?'warm':isPaused?'off':'ok'}"></i></span>
           <span class="tis-nav-agent-copy">
-            <strong>${esc(md.roleEn||md.roleTop)} · ${esc(md.nameBottom)}</strong>
-            <small><i class="dot ${busy?'warm':isPaused?'off':'ok'}"></i>${esc(statusLabel)}</small>
+            <strong><span class="clip">${esc(a.name)}</span>${isTeamLead?`<span class="tis-crown-tag" title="Takım lideri">${icon('crown')}</span>`:''}</strong>
+            <span class="tis-nav-agent-sub"><span class="tis-nav-role-pill">${esc(md.roleTop)}</span><small>${esc(registry[a.engine]?.name||a.engine)}</small></span>
+            <small class="tis-nav-status-line">${esc(statusLabel)}</small>
           </span>
         </button>`;
       }).join('');
 
       sidebar.innerHTML=`
         <div class="tis-nav-group">
-          <button type="button" class="tis-nav-item${activeView==='overview'?' is-active':''}" data-tis-view="overview">${icon('network')}<span>Genel bakış</span></button>
-          <button type="button" class="tis-nav-item${activeView==='routing'?' is-active':''}" data-tis-view="routing">${icon('sliders-horizontal')}<span>Yönlendirme ve bütçe</span></button>
+          <button type="button" class="tis-nav-item${activeView==='overview'?' is-active':''}" data-tis-view="overview"><span class="tis-nav-ico">${icon('network')}</span><span>Genel bakış</span></button>
+          <button type="button" class="tis-nav-item${activeView==='routing'?' is-active':''}" data-tis-view="routing"><span class="tis-nav-ico">${icon('sliders-horizontal')}</span><span>Yönlendirme ve bütçe</span></button>
         </div>
-        <div class="tis-nav-head"><span>AJANLAR · ${members.length}</span></div>
+        <div class="tis-nav-head"><span>AJANLAR</span><em>${members.length} / 10</em></div>
         <div class="tis-nav-agents">${memberNav}</div>
         <div class="tis-nav-actions">
-          <button type="button" class="tis-add-agent-btn${activeView==='add-member'?' is-active':''}" data-tis-view="add-member">+ Yeni ajan</button>
+          <button type="button" class="tis-add-agent-btn${activeView==='add-member'?' is-active':''}" data-tis-view="add-member">${icon('user-plus')}<span>Ajan ekle</span></button>
           <button type="button" class="tis-rebuild-btn" data-action="teamRebuild" ${idAttr(curTeam.id)}>${icon('rotate-ccw')}<span>Takımı yeniden kur</span></button>
         </div>
       `;
@@ -221,53 +237,66 @@ export function teamOverview(state,team,apply,initialView='overview'){
   }
 
   function renderOverviewInspector(main,members,lead,roles){
-    const memberCard=a=>{
+    const memberCard=(a,isLeadCard=false)=>{
       const disp=memberDisplay(s,a,curTeam);
-      return `<button type="button" class="team-map-person" data-tis-member="${esc(a.id)}" ${idAttr(a.id)}>
-        ${avatar(a)}
-        <span class="member-stack">
-          <small class="member-role-top">${esc(disp.roleWithEn||disp.roleTop)}</small>
-          <b>${esc(disp.nameBottom)}</b>
+      const isPaused=Boolean(curTeam.paused?.includes(a.id)||!a.enabled);
+      const busy=s.busy?.[a.id];
+      const accent=isLeadCard?'#fde047':(registry[a.engine]?.color||'#d2f87c');
+      const fw=isLeadCard?68:60,fh=isLeadCard?80:72;
+      return `<button type="button" class="team-map-person${isLeadCard?' is-lead':''}${isPaused?' is-paused':''}" data-tis-member="${esc(a.id)}" data-figure-hover ${idAttr(a.id)}>
+        <span class="tis-map-avatar">${avatar(a)}<i class="dot ${busy?'warm':isPaused?'off':'ok'}"></i></span>
+        <span class="member-stack grow">
+          <span class="tis-map-role-row"><span class="tis-role-chip${isLeadCard?' is-lead':''}">${isLeadCard?icon('crown'):''}${esc(disp.roleTop)}</span></span>
+          <b>${esc(a.name)}</b>
           <small class="member-engine-sub">${esc(registry[a.engine]?.name||a.engine)}${a.model?' · '+esc(a.model):''}</small>
+        </span>
+        <span class="tis-map-figure${isLeadCard?' is-lead':''}" style="--ag-accent:${esc(accent)}">
+          <canvas class="voxel-figure-stage" data-figure-agent="${esc(a.id)}" data-figure-accent="${esc(accent)}" data-fig-w="${fw}" data-fig-h="${fh}" width="${fw}" height="${fh}"></canvas>
         </span>
       </button>`;
     };
     const limits=curTeam.limits||{};
+    const workers=members.filter(a=>a.id!==curTeam.lead);
     main.innerHTML=`<div class="tis-pane fields">
       <div class="tis-pane-head">
         <div>
           <h3>Genel bakış ve takım akışı</h3>
-          <small>Takım kimliğini düzenle veya sol listeden / aşağıdaki şemadan bir ajana tıklayarak yetki, devir ve talimatlarını ayarla.</small>
+          <small>Takım kimliğini düzenle veya bir ajana tıklayarak yetki, devir ve talimatlarını özelleştir.</small>
         </div>
         ${lead?`<button type="button" class="mini primary" data-tis-member="${esc(lead.id)}">${icon('crown')}Lideri düzenle (${esc(lead.name)})</button>`:''}
       </div>
       <div class="team-flow">
-        ${lead?memberCard(lead):''}
-        <div class="team-flow-branches">${members.filter(a=>a.id!==curTeam.lead).map(memberCard).join('')}</div>
+        ${lead?`<div class="team-flow-lead-wrap">${memberCard(lead,true)}</div>`:''}
+        ${workers.length?`<div class="team-flow-branches">${workers.map(a=>memberCard(a,false)).join('')}</div>`:`<div class="team-flow-empty"><span>Takımda henüz başka üye yok.</span><button type="button" class="mini" id="tisFlowAddBtn">${icon('user-plus')}Ajan ekle</button></div>`}
       </div>
-      <div class="form-card fields">
+      <div class="ast-panel-card fields">
+        <div class="tis-card-head"><span class="ast-card-label">${icon('settings-2')}Takım Kimliği</span><small>${esc((limits.parallel===false?'Sıralı':'Paralel')+' · '+(limits.steps||12)+' adım · '+(limits.turns||'Sınırsız')+' tur · '+(limits.reviews??2)+' QA')}</small></div>
         <div class="two-fields">
           ${label('Takım adı',`<input id="tisTeamName" value="${esc(curTeam.name)}" maxlength="60">`)}
           ${label('Kapsam',`<select id="tisTeamScope">${option('project','Bu proje',curTeam.scope||'project')}${option('global','Global · Tüm projeler',curTeam.scope)}</select>`)}
         </div>
         <div class="two-fields">
           ${label('Ofis katı',`<select id="tisTeamFloor">${s.floors.map((name,i)=>option(i+1,(i+1)+'. kat · '+name,curTeam.floor||lead?.floor||1)).join('')}</select>`)}
-          ${label('Takım lideri (Lead)',`<select id="tisTeamLead">${members.map(a=>option(a.id,memberDisplay(s,a,curTeam).roleWithEn+' — '+a.name,curTeam.lead)).join('')}</select>`)}
+          ${label('Takım lideri (Lead)',`<select id="tisTeamLead">${members.map(a=>option(a.id,a.name+' · '+memberDisplay(s,a,curTeam).roleTop,curTeam.lead)).join('')}</select>`)}
         </div>
         ${label('Takım açıklaması',`<textarea id="tisTeamDesc" rows="2" maxlength="4000" placeholder="Ekibin çalışma amacı">${esc(curTeam.description||'')}</textarea>`)}
-        <div class="row" style="justify-content:space-between">
-          <small>${esc((limits.parallel===false?'Sıralı':'Paralel')+' çalışma · '+(limits.steps||12)+' adım · '+(limits.turns||'Sınırsız')+' tur · '+(limits.reviews??2)+' QA düzeltmesi')}</small>
+        <div class="row" style="justify-content:flex-end">
           <button type="button" class="primary mini" id="tisSaveOverviewBtn">${icon('check')}Takım bilgilerini kaydet</button>
         </div>
       </div>
     </div>`;
 
     main.querySelectorAll('[data-tis-member]').forEach(b=>b.onclick=()=>{activeView='member:'+b.dataset.tisMember;draw()});
+    hydrateFigureStages(main,members);
+    if($('#tisFlowAddBtn'))$('#tisFlowAddBtn').onclick=()=>{activeView='add-member';draw()};
     const saveTeamMeta=async()=>{
       const nextLead=$('#tisTeamLead').value;
       const nextMembers=[...new Set([nextLead,...curTeam.members])];
       const nextOverrides={...(curTeam.roleOverrides||{})};
-      if(nextLead)nextOverrides[nextLead]='lead';
+      if(curTeam.lead&&curTeam.lead!==nextLead&&nextOverrides[curTeam.lead]==='lead')delete nextOverrides[curTeam.lead];
+      const leadAgent=s.agents.find(x=>x.id===nextLead);
+      if(nextLead&&leadAgent&&leadAgent.role!=='lead')nextOverrides[nextLead]='lead';
+      else if(nextLead)delete nextOverrides[nextLead];
       const nextState=await api('team',{
         id:curTeam.id,
         name:$('#tisTeamName').value.trim()||curTeam.name,
@@ -329,20 +358,51 @@ export function teamOverview(state,team,apply,initialView='overview'){
     };
   }
 
+  let addMemberMode='existing';
   function renderAddMemberInspector(main,members,roles){
     const nonMemberAgents=s.agents.filter(a=>!curTeam.members.includes(a.id));
+    if(!nonMemberAgents.length)addMemberMode='new';
     const workerRoles=roles.filter(r=>r.id!=='lead'&&r.kind!=='lead');
     const defaultEngine=Object.keys(s.engines).find(k=>s.engines[k]?.installed)||'codex';
     const suggested=suggestName('dev',s.agents.map(a=>a.name),0);
+    const full=members.length>=10;
+    const existingCards=nonMemberAgents.map(a=>{
+      const md=memberDisplay(s,a);
+      const otherTeams=teamsOf(s,a.id).filter(t=>t.id!==curTeam.id);
+      const teamTag=otherTeams.length?otherTeams.map(t=>t.name).join(', '):'Bağımsız ajan';
+      return `<div class="tis-existing-card" data-search="${esc((a.name+' '+md.roleTitle+' '+(registry[a.engine]?.name||a.engine)).toLocaleLowerCase('tr'))}">
+        ${avatar(a)}
+        <div class="tis-existing-copy">
+          <strong>${esc(a.name)}</strong>
+          <div class="tis-existing-badges">
+            <span class="tis-role-chip">${esc(md.roleTitle)}</span>
+            <span class="tis-eng-chip">${esc(registry[a.engine]?.name||a.engine)}${a.model?' · '+esc(a.model):''}</span>
+          </div>
+          <small>${esc(teamTag)} · kendi tanımlı rolüyle katılır</small>
+        </div>
+        <button type="button" class="mini primary tis-attach-btn" data-attach-agent="${esc(a.id)}" ${full?'disabled':''}>${icon('plus')}Takıma ekle</button>
+      </div>`;
+    }).join('');
+
     main.innerHTML=`<div class="tis-pane fields">
       <div class="tis-pane-head">
         <div>
-          <h3>Takıma ajan ekle (${members.length} / 10)</h3>
-          <small>Yeni bir takım üyesi oluştur veya mevcut bir ajanı bu takıma bağla.</small>
+          <h3>Takıma ajan ekle</h3>
+          <small>Mevcut bir ajanı tanımlı rolünü bozmadan takıma bağla ya da yeni bir takım ajanı oluştur (${members.length} / 10).</small>
+        </div>
+        <div class="tis-mode-tabs" role="tablist">
+          <button type="button" role="tab" class="tis-mode-tab${addMemberMode==='existing'?' is-active':''}" data-add-mode="existing" ${nonMemberAgents.length?'':'disabled'}>${icon('users')}Mevcut ajanlar <em>${nonMemberAgents.length}</em></button>
+          <button type="button" role="tab" class="tis-mode-tab${addMemberMode==='new'?' is-active':''}" data-add-mode="new">${icon('user-plus')}Yeni ajan oluştur</button>
         </div>
       </div>
-      <div class="form-card fields">
-        <h4>Yeni takım ajanı oluştur</h4>
+      ${addMemberMode==='existing'&&nonMemberAgents.length?`<div class="ast-panel-card fields">
+        <div class="tis-card-head">
+          <span class="ast-card-label">${icon('shield-check')}Mevcut ajanı kendi rolüyle takıma bağla</span>
+          ${nonMemberAgents.length>4?`<div class="ast-cap-search" style="max-width:250px;min-width:170px">${icon('search')}<input id="tisExistingSearch" type="search" placeholder="Ajan veya rol ara…"></div>`:''}
+        </div>
+        <div class="tis-existing-grid" id="tisExistingGrid">${existingCards}</div>
+      </div>`:`<div class="ast-panel-card fields">
+        <div class="tis-card-head"><span class="ast-card-label">${icon('sparkles')}Yeni takım ajanı oluştur</span></div>
         <div class="two-fields">
           ${label('Rol',`<select id="tisNewRole">${workerRoles.map(r=>option(r.id,roleLabel(r),'dev')).join('')}</select>`)}
           ${label('Ajan adı',`<input id="tisNewName" value="${esc(suggested)}" maxlength="48">`)}
@@ -352,25 +412,41 @@ export function teamOverview(state,team,apply,initialView='overview'){
           ${label('Yetki',`<select id="tisNewPerm">${PERM_MODES.map(m=>option(m.key,m.label,'write')).join('')}</select>`)}
         </div>
         <div class="row" style="justify-content:flex-end">
-          <button type="button" class="primary mini" id="tisCreateMemberBtn" ${members.length>=10?'disabled':''}>${icon('user-plus')}Oluştur ve takıma ekle</button>
+          <button type="button" class="primary mini" id="tisCreateMemberBtn" ${full?'disabled':''}>${icon('user-plus')}Oluştur ve takıma ekle</button>
         </div>
-      </div>
-      ${nonMemberAgents.length?`<div class="form-card fields">
-        <h4>Mevcut ajanı takıma dahil et</h4>
-        <div class="two-fields">
-          ${label('Ajan seç',`<select id="tisExistingAgent">${nonMemberAgents.map(a=>option(a.id,memberDisplay(s,a).independentLabel)).join('')}</select>`)}
-          ${label('Takım içi rolü',`<select id="tisExistingRole">${workerRoles.map(r=>option(r.id,roleLabel(r),'dev')).join('')}</select>`)}
-        </div>
-        <div class="row" style="justify-content:flex-end">
-          <button type="button" class="mini" id="tisAttachMemberBtn" ${members.length>=10?'disabled':''}>${icon('plus')}Takıma bağla</button>
-        </div>
-      </div>`:''}
+      </div>`}
     </div>`;
 
-    $('#tisNewRole').onchange=e=>{
+    main.querySelectorAll('[data-add-mode]').forEach(b=>b.onclick=()=>{addMemberMode=b.dataset.addMode;renderAddMemberInspector(main,members,roles)});
+    const searchEl=$('#tisExistingSearch');
+    if(searchEl){
+      searchEl.oninput=()=>{
+        const q=searchEl.value.trim().toLocaleLowerCase('tr');
+        main.querySelectorAll('.tis-existing-card').forEach(c=>{c.hidden=Boolean(q)&&!(c.dataset.search||'').includes(q)});
+      };
+    }
+    main.querySelectorAll('[data-attach-agent]').forEach(b=>b.onclick=async()=>{
+      const aid=b.dataset.attachAgent;
+      if(!aid)return;
+      b.disabled=true;
+      try{
+        // Mevcut ajanın kendi profil rolü korunur; çakışan roleOverrides eklenmez!
+        const nextOverrides={...(curTeam.roleOverrides||{})};
+        delete nextOverrides[aid];
+        const nextState=await api('team',{
+          ...curTeam,
+          members:[...new Set([...curTeam.members,aid])],
+          roleOverrides:nextOverrides
+        });
+        syncState(nextState);
+        activeView='member:'+aid;
+        draw();
+      }finally{if(b.isConnected)b.disabled=false}
+    });
+    if($('#tisNewRole'))$('#tisNewRole').onchange=e=>{
       $('#tisNewName').value=suggestName(e.target.value,s.agents.map(a=>a.name),0);
     };
-    $('#tisCreateMemberBtn').onclick=async()=>{
+    if($('#tisCreateMemberBtn'))$('#tisCreateMemberBtn').onclick=async()=>{
       const roleId=$('#tisNewRole').value;
       const roleObj=roles.find(r=>r.id===roleId);
       const permKey=$('#tisNewPerm').value;
@@ -393,28 +469,13 @@ export function teamOverview(state,team,apply,initialView='overview'){
       if(created){
         const nextState=await api('team',{
           ...curTeam,
-          members:[...curTeam.members,created.id],
-          roleOverrides:{...(curTeam.roleOverrides||{}),[created.id]:roleId}
+          members:[...curTeam.members,created.id]
         });
         syncState(nextState);
         activeView='member:'+created.id;
         draw();
       }
     };
-    if($('#tisAttachMemberBtn')){
-      $('#tisAttachMemberBtn').onclick=async()=>{
-        const aid=$('#tisExistingAgent').value;
-        const roleId=$('#tisExistingRole').value;
-        const nextState=await api('team',{
-          ...curTeam,
-          members:[...new Set([...curTeam.members,aid])],
-          roleOverrides:{...(curTeam.roleOverrides||{}),[aid]:roleId}
-        });
-        syncState(nextState);
-        activeView='member:'+aid;
-        draw();
-      };
-    }
   }
 
   function renderMemberInspector(main,a,members,roles){
@@ -465,6 +526,7 @@ export function teamOverview(state,team,apply,initialView='overview'){
           <button type="button" class="mini subtle" data-action="agent" ${idAttr(a.id)} title="Tam profil ve 3B görünüm ayarları">${icon('contact')}3B & Profil</button>
           ${!isLead?`<button type="button" class="mini subtle" id="tisMakeLeadBtn" title="Bu ajanı takım lideri yap">${icon('crown')}Lider yap</button>`:''}
           <button type="button" class="tis-pause-btn${isPaused?' is-paused':''}" id="tisPauseAgentBtn" ${isLead?'disabled title="Takım lideri duraklatılamaz"':''}>${isPaused?'Ajanı etkinleştir':'Ajanı duraklat'}</button>
+          ${!isLead?`<button type="button" class="mini subtle-danger" id="tisRemoveMemberBtn" title="Bu ajanı takımdan çıkar (profili silinmez)">${icon('user-minus')}Takımdan çıkar</button>`:''}
         </div>
       </header>
 
@@ -605,26 +667,43 @@ export function teamOverview(state,team,apply,initialView='overview'){
       },450);
     };
 
-    // Role change
+    // Role change (profil rolünü doğrudan günceller, çakışan override bırakmaz)
     $('#tisMemberRoleSelect').onchange=async e=>{
       const newRole=e.target.value;
       const rObj=roles.find(r=>r.id===newRole);
       await api('agent',{...a,floor:a.floor||curTeam.floor||1,role:newRole,template:newRole,roleDefinition:rObj?.instructions||a.roleDefinition});
-      const nextState=await api('team',{
-        ...curTeam,
-        roleOverrides:{...(curTeam.roleOverrides||{}),[a.id]:newRole}
-      });
+      const nextOverrides={...(curTeam.roleOverrides||{})};
+      delete nextOverrides[a.id];
+      const nextState=await api('team',{...curTeam,roleOverrides:nextOverrides});
       syncState(nextState);
       draw();
     };
 
-    // Make Lead
+    // Make Lead (eski lider kendi profil rolüne döner)
     if($('#tisMakeLeadBtn')){
       $('#tisMakeLeadBtn').onclick=async()=>{
-        const nextOverrides={...(curTeam.roleOverrides||{}),[a.id]:'lead'};
-        if(curTeam.lead&&curTeam.lead!==a.id&&nextOverrides[curTeam.lead]==='lead')nextOverrides[curTeam.lead]='dev';
+        const nextOverrides={...(curTeam.roleOverrides||{})};
+        if(curTeam.lead&&curTeam.lead!==a.id&&nextOverrides[curTeam.lead]==='lead')delete nextOverrides[curTeam.lead];
+        if(a.role!=='lead')nextOverrides[a.id]='lead'; else delete nextOverrides[a.id];
         const nextState=await api('team',{...curTeam,lead:a.id,roleOverrides:nextOverrides});
         syncState(nextState);
+        draw();
+      };
+    }
+
+    // Remove member from team (ajan profili korunur)
+    if($('#tisRemoveMemberBtn')){
+      $('#tisRemoveMemberBtn').onclick=async()=>{
+        if(isLead)return;
+        const nextOverrides={...(curTeam.roleOverrides||{})};
+        delete nextOverrides[a.id];
+        const nextState=await api('team',{
+          ...curTeam,
+          members:curTeam.members.filter(x=>x!==a.id),
+          roleOverrides:nextOverrides
+        });
+        syncState(nextState);
+        activeView='overview';
         draw();
       };
     }

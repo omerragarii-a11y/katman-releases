@@ -31,7 +31,7 @@ for(const e of fs.readdirSync(runtime)){
   if(e==='electron.exe'){fs.copyFileSync(path.join(runtime,e),path.join(out,'Katman.exe'));continue}
   copy(path.join(runtime,e),path.join(out,e),p=>path.basename(p)!=='default_app.asar');
 }
-for(const f of ['package.json','main.cjs','preload.cjs','office.cjs','normal-chat.cjs','worktree.cjs','engine.cjs','profiles.cjs','projects.cjs','term-dir.cjs','kanban-transfer.cjs','memory.cjs','memory-tools.cjs','gardener.cjs','secrets.cjs','quota.cjs','notify.cjs','ui','assets'])copy(path.join(base,f),path.join(dest,f));
+for(const f of ['package.json','main.cjs','preload.cjs','office.cjs','normal-chat.cjs','worktree.cjs','engine.cjs','profiles.cjs','projects.cjs','term-dir.cjs','kanban-transfer.cjs','project-stats.cjs','memory.cjs','memory-tools.cjs','gardener.cjs','secrets.cjs','quota.cjs','notify.cjs','ui','assets'])copy(path.join(base,f),path.join(dest,f));
 function dep(p){copy(path.join(base,'node_modules',p),path.join(dest,'node_modules',p),f=>!/\.(map|pdb)$/i.test(f)&&!f.endsWith('.test.js'))}
 for(const p of ['three/build/three.module.js','three/build/three.core.js','three/LICENSE','lucide/icons','lucide/LICENSE','@xterm/xterm/lib/xterm.js','@xterm/xterm/css','@xterm/xterm/LICENSE','node-pty/package.json','node-pty/lib','node-pty/prebuilds/win32-x64','node-pty/LICENSE','smol-toml/package.json','smol-toml/dist','smol-toml/LICENSE'])dep(p);
 console.log('Taşınabilir uygulama:',path.join(out,'Katman.exe'));

@@ -520,28 +520,75 @@ function activityKind(text){
   if(READ_TOOL.test(tool))return 'okuyor';
   return 'diğer';
 }
-// Live todo lists: Claude TodoWrite, Codex todo_list, OpenCode todowrite (Antigravity liste olayı yaymaz) → [{text,status}].
-const MAX_TODOS=30,TODO_STATUS={pending:'pending',in_progress:'in_progress',completed:'completed',cancelled:'cancelled'};
+// Live todo lists across all 4 engines: Claude TodoWrite, Codex todo_list/update_plan, Antigravity update_steps/write_todos, OpenCode todowrite → [{text,status}].
+const MAX_TODOS=30;
+const TODO_STATUS={
+  pending:'pending',todo:'pending',not_started:'pending',open:'pending',
+  in_progress:'in_progress',inprogress:'in_progress',active:'in_progress',running:'in_progress',working:'in_progress',
+  completed:'completed',done:'completed',finished:'completed',
+  cancelled:'cancelled',canceled:'cancelled',skipped:'cancelled',failed:'cancelled'
+};
+const TODO_TOOL_RE=/^(todowrite|todo_write|write_todos|update_steps|update_plan)$/i;
+const FOCUS_TOOL_RE=/^(update_focus|set_focus)$/i;
+function normalizeTodoStatus(raw,completedFlag){
+  if(completedFlag===true)return 'completed';
+  const k=String(raw||'').trim().toLowerCase().replace(/[\s-]+/g,'_');
+  return TODO_STATUS[k]||'pending';
+}
 function normalizeTodos(list){
   if(!Array.isArray(list))return undefined;
-  return list.slice(0,MAX_TODOS).map(t=>({text:String(t?.content??t?.text??t?.description??'').trim().slice(0,240),status:t?.completed===true?'completed':TODO_STATUS[t?.status]||'pending'})).filter(t=>t.text);
+  return list.slice(0,MAX_TODOS).map(t=>({
+    text:String(t?.content??t?.title??t?.text??t?.step??t?.description??'').trim().slice(0,240),
+    status:normalizeTodoStatus(t?.status,t?.completed)
+  })).filter(t=>t.text);
 }
-function claudeTodos(content){const call=Array.isArray(content)?content.filter(x=>x.type==='tool_use'&&x.name==='TodoWrite').pop():null;return call?normalizeTodos(call.input?.todos):undefined}
+function focusFromTodos(list){
+  if(!Array.isArray(list))return '';
+  const active=list.find(t=>normalizeTodoStatus(t?.status,t?.completed)==='in_progress');
+  return String(active?.activeForm||active?.active_form||'').trim().slice(0,140);
+}
+function claudeTodos(content){
+  const call=Array.isArray(content)?content.filter(x=>x.type==='tool_use'&&TODO_TOOL_RE.test(String(x.name||''))).pop():null;
+  if(!call)return {todos:undefined,focus:''};
+  const raw=call.input?.todos||call.input?.steps||call.input?.plan;
+  return {todos:normalizeTodos(raw),focus:focusFromTodos(raw)};
+}
+function claudeFocus(content){
+  const call=Array.isArray(content)?content.filter(x=>x.type==='tool_use'&&FOCUS_TOOL_RE.test(String(x.name||''))).pop():null;
+  return String(call?.input?.focus||'').trim().slice(0,140);
+}
 // Test command outcomes. `pending` maps tool-call ids to test commands for engines that report results separately.
 const isTest=cmd=>typeof cmd==='string'&&TEST_COMMAND.test(cmd);
 const SHELL_EXIT=/exit code:?\s*(-?\d+)/i;
 const AGY_EXIT=/exited with code\s*(-?\d+)/i;
-// Antigravity araç olayı → "araç · hedef" etkinlik satırı.
+// Antigravity araç/düşünme olayı → etkinlik, to-do listesi ve canlı odak satırı.
 function agyActivity(u){
+  if(u.state==='ACTIVE'&&(u.step_type==='thinking'||u.step_type==='reasoning'))return 'Yanıt hazırlanıyor';
   if(u.step_type!=='tool'||u.state!=='ACTIVE')return '';
+  const name=String(u.tool_name||'');
+  if(TODO_TOOL_RE.test(name)||FOCUS_TOOL_RE.test(name))return '';
   const p=u.tool_info?.parameters||{};
-  return [u.tool_name,p.Path||p.CommandLine||p.Query||p.Url].filter(Boolean).join(' · ');
+  return [name,p.Path||p.FilePath||p.TargetFile||p.AbsolutePath||p.DirectoryPath||p.SearchPath||p.CommandLine||p.Query||p.Pattern||p.Url].filter(Boolean).join(' · ');
+}
+function agyTodosAndFocus(u){
+  if(u.step_type!=='tool')return {todos:undefined,focus:''};
+  const name=String(u.tool_name||''),p=u.tool_info?.parameters||{};
+  if(TODO_TOOL_RE.test(name)){
+    const raw=p.steps||p.todos||p.plan;
+    return {todos:normalizeTodos(raw),focus:focusFromTodos(raw)};
+  }
+  if(FOCUS_TOOL_RE.test(name)){
+    return {todos:undefined,focus:String(p.focus||'').trim().slice(0,140)};
+  }
+  return {todos:undefined,focus:''};
 }
 function agyDecode(e){
   const r=e.event==='result'?e.result||{}:null;
+  const u=e.event==='step_update'?e.step_update||{}:{};
+  const {todos,focus}=e.event==='step_update'?agyTodosAndFocus(u):{todos:undefined,focus:''};
   const denied=r&&!r.response&&Array.isArray(r.denied_actions)&&r.denied_actions.length?'Antigravity izin verilmeyen işlemi atladı: '+r.denied_actions.map(x=>x.action||x.permission||JSON.stringify(x)).join(', ').slice(0,300):null;
   const error=r?(r.status!=='SUCCESS'?r.error||'Antigravity görevi tamamlayamadı.':denied):e.event==='error'?e.error?.message||e.message||'Antigravity hatası.':null;
-  return {response:r?.response||'',usage:r?.usage,activity:e.event==='step_update'?agyActivity(e.step_update||{}):'',error};
+  return {response:r?.response||'',usage:r?.usage,activity:e.event==='step_update'?agyActivity(u):'',todos,focus:focus||undefined,error};
 }
 function testResult(id,e,pending){
   if(id==='codex'){
@@ -573,11 +620,26 @@ function decode(id,e){
     const item=e.item||{}, response=item.type==='agent_message'&&e.type==='item.completed'?item.text:'';
     const label={command_execution:'Bash',file_change:'Edit',web_search:'WebSearch',mcp_tool_call:'MCP',image_view:'ImageView'}[item.type];
     const arg={command_execution:item.command,file_change:(item.changes||[]).map(x=>x.path).join(', '),web_search:item.query,mcp_tool_call:item.tool,image_view:item.path||item.url||'görsel'}[item.type];
-    return {response,usage:e.usage,activity:label&&arg?label+' · '+arg:undefined,todos:item.type==='todo_list'?normalizeTodos(item.items):undefined,error:e.type==='turn.failed'?e.error?.message:null};
+    const planRaw=e.type==='turn/plan/updated'?(e.plan||e.steps):item.type==='todo_list'?item.items:item.type==='plan'?(item.steps||item.items):TODO_TOOL_RE.test(String(item.tool||''))?(item.arguments?.plan||item.arguments?.todos||item.input?.plan||item.input?.todos):null;
+    const todos=planRaw?normalizeTodos(planRaw):undefined;
+    const focus=String((e.type==='turn/plan/updated'?e.explanation:'')||(item.type==='reasoning'?(Array.isArray(item.summary)?item.summary.map(x=>x?.text||x).join(' '):item.summary):'')||focusFromTodos(planRaw)||'').replace(/\s+/g,' ').trim().slice(0,140)||undefined;
+    const activity=label&&arg?label+' · '+arg:(item.type==='reasoning'&&e.type==='item.started'?'Yanıt hazırlanıyor':undefined);
+    return {response,usage:e.usage,activity,todos,focus,error:e.type==='turn.failed'?e.error?.message:null};
   }
-  if(id==='claude')return {response:e.type==='result'?(e.structured_output&&typeof e.structured_output==='object'?JSON.stringify(e.structured_output):e.result):'',usage:e.usage,todos:claudeTodos(e.message?.content),activity:Array.isArray(e.message?.content)?e.message.content.filter(x=>x.type==='tool_use').map(x=>[x.name,x.input?.file_path||x.input?.command||x.input?.query].filter(Boolean).join(' · ')).join('\n'):'',error:e.is_error?e.result||e.subtype:null};
+  if(id==='claude'){
+    const content=Array.isArray(e.message?.content)?e.message.content:[];
+    const {todos,focus:todoFocus}=claudeTodos(content);
+    const focus=claudeFocus(content)||todoFocus||undefined;
+    const activity=content.filter(x=>x.type==='tool_use'&&!TODO_TOOL_RE.test(String(x.name||''))&&!FOCUS_TOOL_RE.test(String(x.name||''))).map(x=>[x.name,x.input?.file_path||x.input?.path||x.input?.command||x.input?.query||x.input?.pattern||x.input?.url].filter(Boolean).join(' · ')).join('\n');
+    return {response:e.type==='result'?(e.structured_output&&typeof e.structured_output==='object'?JSON.stringify(e.structured_output):e.result):'',usage:e.usage,todos,focus,activity,error:e.is_error?e.result||e.subtype:null};
+  }
   if(id==='gemini')return agyDecode(e);
-  return {response:e.type==='text'?e.part?.text:'',usage:e.type==='step_finish'?e.part?.tokens:null,todos:e.type==='tool_use'&&e.part?.tool==='todowrite'?normalizeTodos(e.part?.state?.input?.todos):undefined,activity:e.type==='tool_use'?[e.part?.tool,e.part?.state?.title].filter(Boolean).join(' · '):'',error:e.type==='error'?e.error?.data?.message||e.error?.name:null};
+  const toolName=String(e.part?.tool||''),toolIn=e.part?.state?.input||{};
+  const openRaw=e.type==='tool_use'&&TODO_TOOL_RE.test(toolName)?(toolIn.todos||toolIn.steps||toolIn.plan):null;
+  const openTodos=openRaw?normalizeTodos(openRaw):undefined;
+  const openFocus=(e.type==='tool_use'&&FOCUS_TOOL_RE.test(toolName)?String(toolIn.focus||''):focusFromTodos(openRaw)).trim().slice(0,140)||undefined;
+  const openActivity=e.type==='tool_use'&&!TODO_TOOL_RE.test(toolName)&&!FOCUS_TOOL_RE.test(toolName)?[toolName,e.part?.state?.title||toolIn.filePath||toolIn.path||toolIn.command||toolIn.pattern].filter(Boolean).join(' · '):'';
+  return {response:e.type==='text'?e.part?.text:'',usage:e.type==='step_finish'?e.part?.tokens:null,todos:openTodos,focus:openFocus,activity:openActivity,error:e.type==='error'?e.error?.data?.message||e.error?.name:null};
 }
 // CLI yaşam döngüsü adımları (başlatıldı / yükledi / gerçek model / token / araç hatası). Yalnız bilgi amaçlı.
 const kTok=n=>{n=Number(n)||0;return n>=1000?(n/1000).toFixed(1)+'k':String(n)};
@@ -624,9 +686,48 @@ function cliInfo(agent,e,state){
   }
   return out;
 }
+const DEFAULT_TOOL_IDLE_MS=6*60*1000;
+const DEFAULT_THINK_IDLE_MS=8*60*1000;
+const DEFAULT_WARN_IDLE_MS=2*60*1000;
+const DEFAULT_RESULT_GRACE_MS=4000;
+const DEFAULT_EXIT_GRACE_MS=2500;
+const DEFAULT_APPROVAL_STALL_MS=20000;
+
+function isFinalEvent(engineId,e){
+  if(!e||typeof e!=='object')return false;
+  if(engineId==='gemini')return e.event==='result';
+  if(engineId==='claude')return e.type==='result';
+  if(engineId==='codex')return e.type==='turn.completed'||e.type==='turn.failed';
+  if(engineId==='opencode')return e.type==='session.execution.completed'||e.type==='session.execution.failed'||(e.type==='step_finish'&&['stop','end_turn','completed'].includes(String(e.part?.reason||'')));
+  return false;
+}
+
+function isHeadlessApprovalWait(engineId,e){
+  if(engineId==='gemini'&&e?.event==='step_update'){
+    const st=String(e.step_update?.state||'').toUpperCase();
+    return st==='WAITING'||st==='PENDING_APPROVAL'||st==='BLOCKED'||st==='NEEDS_APPROVAL';
+  }
+  if(e?.type==='permission.requested'||e?.type==='PermissionRequest')return true;
+  return false;
+}
+
+function formatIdleMinutes(ms){
+  const sec=Math.max(1,Math.round(ms/1000));
+  if(sec<60)return sec+' saniyedir';
+  return Math.max(1,Math.round(sec/60))+' dakikadır';
+}
+
 function runSingleProcess(agent,prompt,project,signal,onActivity,files=[]){
   const t=resolveTool(agent.engine);if(!t)throw Error(engines[agent.engine].name+' kurulu değil.');
   const {flags,extraEnv,policy,schema,prompt:input}=invocation(agent,prompt,project,files);
+  const cfg=agent._timeouts||{};
+  const toolIdleMs=Number(cfg.toolIdleMs)||DEFAULT_TOOL_IDLE_MS;
+  const thinkIdleMs=Number(cfg.thinkIdleMs)||DEFAULT_THINK_IDLE_MS;
+  const warnIdleMs=Number(cfg.warnIdleMs)||Math.min(DEFAULT_WARN_IDLE_MS,Math.floor(toolIdleMs/2));
+  const resultGraceMs=Number(cfg.resultGraceMs)||DEFAULT_RESULT_GRACE_MS;
+  const exitGraceMs=Number(cfg.exitGraceMs)||DEFAULT_EXIT_GRACE_MS;
+  const approvalStallMs=Number(cfg.approvalStallMs)||DEFAULT_APPROVAL_STALL_MS;
+
   return new Promise((resolve,reject)=>{
     signal.throwIfAborted();
     let policyDir;
@@ -637,11 +738,95 @@ function runSingleProcess(agent,prompt,project,signal,onActivity,files=[]){
     const p=spawn(t.file,[...t.args,...flags],{cwd:project,stdio:'pipe',windowsHide:true,env:{...process.env,...extraEnv}});
     const lifecycle={};
     onActivity({info:{title:'CLI başlatıldı',text:engines[agent.engine].name+' başlatıldı · model: '+(agent.model||'varsayılan')+' · effort: '+(agent.effort||'varsayılan')+(p.pid?' · PID '+p.pid:'')}});
-    let output='',err='',failure='',usage,sessionId,cost;const testCalls=new Map();
+    let output='',err='',failure='',usage,sessionId,cost;
+    let settled=false,hasFinalResult=false,activeToolLabel='',inTool=false,exitCodeSeen=null;
+    let idleTimer=null,warnTimer=null,graceTimer=null,exitTimer=null,approvalTimer=null;
+    const testCalls=new Map();
+
+    const clearTimers=()=>{
+      clearTimeout(idleTimer);clearTimeout(warnTimer);clearTimeout(graceTimer);clearTimeout(exitTimer);clearTimeout(approvalTimer);
+      idleTimer=warnTimer=graceTimer=exitTimer=approvalTimer=null;
+    };
+    const cleanup=()=>{
+      clearTimers();
+      signal.removeEventListener('abort',kill);
+      if(policyDir){try{fs.rmSync(policyDir,{recursive:true,force:true})}catch{} policyDir=null}
+    };
+    const finish=(ok,val)=>{
+      if(settled)return;
+      settled=true;
+      cleanup();
+      if(ok)resolve(val);else reject(val);
+    };
     const kill=()=>killTree(p);
+
+    const armIdleWatchdog=()=>{
+      clearTimeout(idleTimer);clearTimeout(warnTimer);
+      if(settled||hasFinalResult)return;
+      const limitMs=inTool?toolIdleMs:thinkIdleMs;
+      if(warnIdleMs>0&&warnIdleMs<limitMs){
+        warnTimer=setTimeout(()=>{
+          if(settled||hasFinalResult)return;
+          const what=inTool&&activeToolLabel?'Araç ('+activeToolLabel.slice(0,90)+')':'Model yanıtı';
+          onActivity({info:{title:'Uzun süren işlem',text:what+' '+formatIdleMinutes(warnIdleMs)+' sessiz; yanıt bekleniyor…',merge:true}});
+        },warnIdleMs);
+      }
+      idleTimer=setTimeout(()=>{
+        if(settled)return;
+        const what=inTool&&activeToolLabel?'"'+activeToolLabel.slice(0,120)+'" aracı':(engines[agent.engine]?.name||agent.engine)+' motoru';
+        onActivity({info:{title:'Zaman aşımı · süreç sonlandırıldı',text:what+' '+formatIdleMinutes(limitMs)+' yanıt vermediği için askıda kalan süreç kapatıldı.'}});
+        killTree(p);
+        finish(false,Error('Zaman aşımı: '+what+' '+formatIdleMinutes(limitMs)+' yanıt vermedi. Askıda kalan süreç durduruldu; "Kaldığı yerden devam" ile sürdürebilirsin.'));
+      },limitMs);
+    };
+
+    const scheduleResultGrace=()=>{
+      if(graceTimer||settled)return;
+      graceTimer=setTimeout(()=>{
+        if(settled)return;
+        onActivity({info:{title:'Askıda kalan alt süreç kapatıldı',text:'Motor final yanıtını iletti; kapanmayan alt süreç temizleniyor.'}});
+        killTree(p);
+        if(signal.aborted)return finish(false,Error('Çalışma durduruldu.'));
+        if(failure||!output.trim())return finish(false,Error((failure||err.trim()||'Motor yanıt üretmedi.').slice(-1400)));
+        finish(true,{text:output.trim(),usage,sessionId,cost});
+      },resultGraceMs);
+    };
+
+    const trackToolLifecycle=e=>{
+      if(agent.engine==='gemini'&&e?.event==='step_update'){
+        const u=e.step_update||{};
+        if(u.step_type==='tool'){
+          if(u.state==='ACTIVE'){inTool=true;activeToolLabel=agyActivity(u)||u.tool_name||'araç'}
+          else if(['DONE','ERROR','CANCELLED','DENIED'].includes(u.state)){inTool=false;activeToolLabel=''}
+        }else if(u.step_type==='thinking'||u.step_type==='reasoning'){inTool=false;activeToolLabel=''}
+      }else if(agent.engine==='claude'){
+        const content=Array.isArray(e?.message?.content)?e.message.content:[];
+        const toolCall=content.filter(x=>x.type==='tool_use'&&!TODO_TOOL_RE.test(String(x.name||''))&&!FOCUS_TOOL_RE.test(String(x.name||''))).pop();
+        if(toolCall){inTool=true;activeToolLabel=[toolCall.name,toolCall.input?.file_path||toolCall.input?.command||toolCall.input?.query].filter(Boolean).join(' · ')}
+        else if(e?.type==='user'&&content.some(x=>x.type==='tool_result')){inTool=false;activeToolLabel=''}
+      }else if(agent.engine==='codex'){
+        const item=e?.item||{};
+        if(e?.type==='item.started'&&['command_execution','file_change','web_search','mcp_tool_call'].includes(item.type)){
+          inTool=true;activeToolLabel=item.command||item.tool||item.query||item.type;
+        }else if(e?.type==='item.completed'){inTool=false;activeToolLabel=''}
+      }else if(agent.engine==='opencode'){
+        if(e?.type==='tool_use'){
+          const st=String(e.part?.state?.status||'');
+          if(st==='completed'||st==='error'){inTool=false;activeToolLabel=''}
+          else{inTool=true;activeToolLabel=e.part?.state?.title||e.part?.tool||'araç'}
+        }
+      }
+    };
+
     signal.addEventListener('abort',kill,{once:true});
-    createInterface({input:p.stdout}).on('line',line=>{
-      let e;try{e=JSON.parse(line)}catch{return}
+    armIdleWatchdog();
+
+    const rl=createInterface({input:p.stdout});
+    rl.on('line',line=>{
+      if(settled)return;
+      let e;try{e=JSON.parse(line)}catch{armIdleWatchdog();return}
+      clearTimeout(approvalTimer);approvalTimer=null;
+      trackToolLifecycle(e);
       if(agent.engine==='claude'&&e.type==='rate_limit_event'){
         const quota=parseClaudeLimits(e);
         if(Object.keys(quota).length)observedQuotas.set('claude',{...observedQuota('claude'),...quota});
@@ -653,18 +838,53 @@ function runSingleProcess(agent,prompt,project,signal,onActivity,files=[]){
       const d=decode(agent.engine,e);
       if(d.response)output=((agent.engine==='opencode'?output:'')+d.response).slice(-240000);
       if(agent.engine==='opencode'&&e.type==='step_start')output='';
-      if(d.usage){if(agent.engine==='opencode'){const t=d.usage;usage={total:(usage?.total||0)+(t.total??((t.input||0)+(t.output||0)+(t.reasoning||0)+(t.cache?.read||0)+(t.cache?.write||0)))}}else usage=d.usage}if(d.activity)onActivity(String(d.activity).slice(0,1600));if(d.todos)onActivity({todos:d.todos});
+      if(d.usage){if(agent.engine==='opencode'){const tu=d.usage;usage={total:(usage?.total||0)+(tu.total??((tu.input||0)+(tu.output||0)+(tu.reasoning||0)+(tu.cache?.read||0)+(tu.cache?.write||0)))}}else usage=d.usage}
+      if(d.activity)onActivity(String(d.activity).slice(0,1600));
+      if(d.todos)onActivity({todos:d.todos});
+      if(d.focus)onActivity({focus:String(d.focus).slice(0,140)});
       const tested=testResult(agent.engine,e,testCalls);if(tested)onActivity({test:{command:String(tested.command).slice(0,300),passed:tested.passed}});
       if(d.error)failure=String(d.error);
+
+      if(isHeadlessApprovalWait(agent.engine,e)){
+        onActivity({info:{title:'İzin bekleniyor',text:'Headless oturumda etkileşimli onay bekliyor; yanıt gelmezse otomatik kurtarılacak.',merge:true}});
+        approvalTimer=setTimeout(()=>{
+          if(settled||hasFinalResult)return;
+          killTree(p);
+          finish(false,Error('Antigravity izin verilmeyen işlemi atladı: headless oturumda etkileşimli onay zaman aşımına uğradı.'));
+        },approvalStallMs);
+      }
+      if(isFinalEvent(agent.engine,e)){
+        hasFinalResult=true;
+        clearTimeout(idleTimer);clearTimeout(warnTimer);
+        scheduleResultGrace();
+      }else{
+        armIdleWatchdog();
+      }
     });
-    p.stderr.on('data',b=>{err=(err+b).slice(-4000)});
+    p.stderr.on('data',b=>{
+      if(settled)return;
+      err=(err+b).slice(-4000);
+      armIdleWatchdog();
+    });
     p.stdin.on('error',()=>{});p.stdin.end(input);
-    p.on('error',reject);p.on('close',code=>{
-      signal.removeEventListener('abort',kill);
-      if(policyDir){try{fs.rmSync(policyDir,{recursive:true,force:true})}catch{}}
-      if(signal.aborted)return reject(Error('Çalışma durduruldu.'));
-      if(code || failure || !output.trim())return reject(Error((failure||err.trim()||'Motor yanıt üretmedi.').slice(-1400)));
-      resolve({text:output.trim(),usage,sessionId,cost});
+    p.on('error',e=>finish(false,e));
+    p.on('exit',code=>{
+      exitCodeSeen=code;
+      if(settled||exitTimer)return;
+      // Ana CLI süreci çıktı ama yetim alt süreç stdout/stderr borusunu açık tutuyorsa sonsuza kadar bekleme.
+      exitTimer=setTimeout(()=>{
+        if(settled)return;
+        killTree(p);
+        if(signal.aborted)return finish(false,Error('Çalışma durduruldu.'));
+        if((exitCodeSeen&&!hasFinalResult)||failure||!output.trim())return finish(false,Error((failure||err.trim()||'Motor yanıt üretmedi.').slice(-1400)));
+        finish(true,{text:output.trim(),usage,sessionId,cost});
+      },exitGraceMs);
+    });
+    p.on('close',code=>{
+      if(settled)return;
+      if(signal.aborted)return finish(false,Error('Çalışma durduruldu.'));
+      if((code&&!hasFinalResult)||failure||!output.trim())return finish(false,Error((failure||err.trim()||'Motor yanıt üretmedi.').slice(-1400)));
+      finish(true,{text:output.trim(),usage,sessionId,cost});
     });
   });
 }

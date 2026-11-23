@@ -1,0 +1,31 @@
+# ui/composer.js
+
+- api · function · L2-L2 — api=(op,p)
+- contextFor · function · L3-L5 — function contextFor(t={})
+- chatContext · function · L7-L7 — function chatContext(project,id)
+- readAsDataUrl · function · L9-L9 — readAsDataUrl=file
+- pasteIntoContext · function · L11-L60 — async function pasteIntoContext(e,ctx,onUpdate,fail=()=>{})
+- drawStroke · function · L65-L96 — function drawStroke(ctx2d,stroke,scaleX=1,scaleY=1)
+- openImageAnnotator · function · L98-L234 — function openImageAnnotator(item,dataUri,onSaved,fail)
+- syncButtons · function · L147-L150 — syncButtons=()
+- redraw · function · L151-L158 — redraw=()
+- canvasPt · function · L169-L172 — canvasPt=ev
+- finishStroke · function · L186-L189 — finishStroke=()
+- onKey · function · L225-L229 — onKey=ev
+- bindContext · function · L236-L274 — function bindContext(host,ctx,fail,dropHost=host,opts={})
+- draw · function · L237-L267 — draw=()
+- preview · function · L252-L252 — preview=()
+- duration · function · L275-L275 — duration=ms
+- trace · function · L276-L286 — function trace(s,target)
+- names · function · L280-L280 — names=id
+- activityView · function · L288-L288 — activityView=()
+- setActivityView · function · L289-L289 — setActivityView=v
+- viewToggle · function · L290-L293 — function viewToggle()
+- b · function · L291-L291 — b=(id,label)
+- progress · function · L294-L299 — function progress(s,id)
+- n · function · L297-L297 — n=st
+- roster · function · L300-L317 — function roster(s,id,expanded=new Set(),mode=activityView())
+- compactDuration · function · L318-L318 — compactDuration=ms
+- thumbnail · function · L321-L324 — function thumbnail(path)
+- hydrateMessageImages · function · L325-L329 — function hydrateMessageImages(root)
+- messageContext · function · L330-L335 — function messageContext(task)

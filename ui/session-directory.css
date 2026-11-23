@@ -75,7 +75,20 @@
 .badge-done{background:#273d2b;color:#9fd3a8}
 .badge-error{background:#4a2723;color:#f0a198}
 .session-actions{display:none;gap:1px;padding-right:4px}
-.chat-directory .session-row:hover .session-actions,.chat-directory .session-row:focus-within .session-actions{display:flex}
+.chat-directory .session-row:hover .session-actions,.chat-directory .session-row:focus-within .session-actions,.chat-directory .session-row.active .session-actions{display:flex}
+.chat-directory .session-row.active:not(:hover):not(:focus-within) .session-actions .icon-btn:not(.session-del-btn){display:none}
+.chat-directory .session-row.active .session-del-btn{opacity:.62}
+.chat-directory .session-row.active:hover .session-del-btn,.chat-directory .session-del-btn:hover{opacity:1;color:#fca5a5}
+.chat-directory .session-row.is-selected{background:rgba(210,244,122,.09);box-shadow:inset 0 0 0 1px rgba(210,244,122,.3)}
+.session-row-check{margin-left:7px;flex:none}
+.session-dir-manage{margin-left:auto;display:inline-flex;align-items:center;gap:4px}
+.session-manage-btn{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 7px;border-radius:7px;border:1px solid #333d33;background:transparent;color:var(--muted);font:inherit;font-size:11px;cursor:pointer;transition:background .14s,color .14s,border-color .14s}
+.session-manage-btn .ico{width:12px;height:12px}
+.session-manage-btn:hover{background:#263027;color:var(--ink);border-color:#4b5d4c}
+.session-manage-btn.active{background:#2b3526;border-color:#56693f;color:var(--lime)}
+.session-manage-btn.is-danger:hover{background:rgba(239,68,68,.16);border-color:rgba(239,68,68,.4);color:#fca5a5}
+.session-bulk-bar{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 8px;border-radius:9px;background:#141a15;border:1px solid rgba(210,244,122,.2)}
+.session-bulk-acts{display:inline-flex;align-items:center;gap:4px}
 .session-actions .icon-btn{width:24px;height:24px;padding:4px}
 .session-actions .icon-btn .ico{width:13px;height:13px}
 .session-confirm{display:flex;align-items:center;gap:4px;padding-right:5px}
@@ -85,7 +98,7 @@
 .session-rename input{flex:1;min-width:0;padding:5px 8px;border-radius:7px;border:1px solid #56693f;background:#161b17;color:var(--ink);font:inherit;font-size:12px}
 @keyframes session-pulse{50%{opacity:.35;transform:scale(.8)}}
 @keyframes session-pop{from{opacity:0;transform:translateY(-4px)}}
-@media (prefers-reduced-motion:reduce){.session-dot.status-running,.session-new-menu{animation:none}}
+/* Aktif oturum noktası her sistemde canlı kalır */
 @container (max-width:640px){.session-mode{font-size:0;gap:3px}.session-mode small{font-size:10px}.session-text small{display:none}}
 
 /* Crash recovery banner */

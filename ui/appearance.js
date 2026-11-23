@@ -1270,7 +1270,7 @@ function renderPortraitFrame(boxes,angle,scaleMul=1.34,cy=1.48){
 const livingPortraits=new Map();
 // Canlı sohbet avatarı: 'work' (bilgisayar başında kod yazma + göz kırpma), 'wave' (raporda göz kırpma + periyodik el sallama).
 export function livingAvatar(agent={},mode='wave'){
-  if(typeof document==='undefined')return '<span class="living-avatar is-'+mode+'" aria-hidden="true"></span>';
+  if(typeof document==='undefined'||typeof document.createElement!=='function')return '<span class="living-avatar is-'+mode+'" aria-hidden="true"></span>';
   const data=appearanceOf(agent),key=mode+':'+JSON.stringify(data);
   if(!livingPortraits.has(key)){
     let frames;
@@ -1433,4 +1433,125 @@ export function appearanceEditor(container,agent={}){
   container.innerHTML='';container.append(canvas);
   const preview=createLivePreview(canvas,()=>({state,accent:'#d2f87c'}));
   return ()=>{preview.dispose();return {...state,details:{...state.details}}};
+}
+
+// Tek paylaşımlı offscreen Three.js WebGLRenderer ile tüm Ajan/Takım kartlarında
+// sınırsız sayıda 3B tam boy karakter vitrini (WebGL bağlam sınırı olmadan, hover'da canlı dönüş!)
+let sharedStage=null;
+const figureSnapCache=new Map();
+function ensureSharedStage(){
+  if(sharedStage!==null)return sharedStage;
+  try{
+    const off=document.createElement('canvas');
+    off.width=200;off.height=230;
+    const renderer=new THREE.WebGLRenderer({canvas:off,alpha:true,antialias:true,preserveDrawingBuffer:true,powerPreference:'high-performance'});
+    renderer.setPixelRatio(1);
+    renderer.setSize(200,230,false);
+    renderer.setClearColor(0x000000,0);
+    renderer.outputColorSpace=THREE.SRGBColorSpace;
+    renderer.toneMapping=THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure=1.14;
+    const scene=new THREE.Scene();
+    const camera=new THREE.PerspectiveCamera(31,200/230,0.1,40);
+    camera.position.set(0,1.24,4.25);
+    camera.lookAt(0,0.96,0);
+    scene.add(new THREE.HemisphereLight('#fff5e6','#6f8472',2.25));
+    const key=new THREE.DirectionalLight('#fff2da',2.05);key.position.set(2.4,4.2,3.4);scene.add(key);
+    const rim=new THREE.DirectionalLight('#d2f87c',0.95);rim.position.set(-2.6,2.2,-2.4);scene.add(rim);
+    const mat=new THREE.MeshStandardMaterial({roughness:0.86,metalness:0.05});
+    const sh=new THREE.Mesh(new THREE.CircleGeometry(0.68,28),new THREE.MeshBasicMaterial({color:0x000000,transparent:true,opacity:0.36,depthWrite:false}));
+    sh.rotation.x=-Math.PI/2;sh.position.y=0.005;
+    const ring=new THREE.Mesh(new THREE.RingGeometry(0.58,0.63,40),new THREE.MeshBasicMaterial({color:0xd2f87c,transparent:true,opacity:0.42,side:THREE.DoubleSide,depthWrite:false}));
+    ring.rotation.x=-Math.PI/2;ring.position.y=0.012;
+    scene.add(sh,ring);
+    sharedStage={off,renderer,scene,camera,mat,ring,rig:null,rigSig:''};
+  }catch{
+    sharedStage=false;
+  }
+  return sharedStage;
+}
+
+function renderSharedFigure(agent,angle=-0.34,tSec=0.4,accent='#d2f87c'){
+  const st=ensureSharedStage();
+  const state=appearanceOf(agent||{});
+  if(!st)return null;
+  const sig=JSON.stringify(state);
+  if(st.rigSig!==sig){
+    if(st.rig){st.scene.remove(st.rig.group);st.rig.group.traverse(o=>{if(o.isInstancedMesh)o.dispose()})}
+    st.rig=buildCharacterRig(state,st.mat);
+    st.scene.add(st.rig.group);
+    st.rigSig=sig;
+  }
+  st.ring.material.color.set(accent||'#d2f87c');
+  const pose=characterPose(tSec,{seed:state.look||0,mode:'preview',deskAction:''});
+  st.rig.group.rotation.y=angle;
+  st.rig.group.position.y=0;
+  applyRigPose(st.rig,pose,false,0.03);
+  st.renderer.render(st.scene,st.camera);
+  return st.off;
+}
+
+function drawFigureToCanvas(canvas,agent,angle=-0.34,tSec=0.4,accent='#d2f87c',useCache=true){
+  const w=Number(canvas.dataset.figW)||canvas.clientWidth||120;
+  const h=Number(canvas.dataset.figH)||canvas.clientHeight||138;
+  const dpr=Math.min(window.devicePixelRatio||1,2);
+  const pw=Math.max(60,Math.round(w*dpr)),ph=Math.max(70,Math.round(h*dpr));
+  if(canvas.width!==pw||canvas.height!==ph){canvas.width=pw;canvas.height=ph}
+  const ctx=canvas.getContext('2d');
+  if(!ctx)return;
+  const state=appearanceOf(agent||{});
+  const cacheKey=useCache?JSON.stringify([state,accent,angle.toFixed(2)]):'';
+  if(cacheKey&&figureSnapCache.has(cacheKey)){
+    ctx.clearRect(0,0,pw,ph);
+    ctx.drawImage(figureSnapCache.get(cacheKey),0,0,pw,ph);
+    return;
+  }
+  const off=renderSharedFigure(agent,angle,tSec,accent);
+  if(off){
+    ctx.clearRect(0,0,pw,ph);
+    ctx.drawImage(off,0,0,pw,ph);
+    if(cacheKey){
+      const snap=document.createElement('canvas');
+      snap.width=off.width;snap.height=off.height;
+      snap.getContext('2d').drawImage(off,0,0);
+      if(figureSnapCache.size>80)figureSnapCache.delete(figureSnapCache.keys().next().value);
+      figureSnapCache.set(cacheKey,snap);
+    }
+  }else{
+    renderCharacterCanvas(canvas,avatarParts(state,false),angle);
+  }
+}
+
+export function hydrateFigureStages(rootEl,agentsList=[]){
+  if(!rootEl)return;
+  const byId=new Map((agentsList||[]).map(a=>[a.id,a]));
+  const canvases=[...rootEl.querySelectorAll('canvas[data-figure-agent]')];
+  for(const cv of canvases){
+    const agent=byId.get(cv.dataset.figureAgent);
+    if(!agent)continue;
+    const accent=cv.dataset.figureAccent||'#d2f87c';
+    const baseAngle=cv.dataset.figureAngle!=null?Number(cv.dataset.figureAngle):-0.34;
+    drawFigureToCanvas(cv,agent,baseAngle,0.5,accent,true);
+    const hoverHost=cv.closest('[data-figure-hover]')||cv.parentElement;
+    if(!hoverHost||hoverHost._figBound)continue;
+    hoverHost._figBound=true;
+    let raf=0,hovering=false,startT=0;
+    const tick=now=>{
+      if(!hovering||!cv.isConnected){raf=0;return}
+      const sec=(now-startT)/1000;
+      const spinAngle=baseAngle+Math.sin(sec*1.55)*0.58;
+      drawFigureToCanvas(cv,agent,spinAngle,0.5+sec,accent,false);
+      raf=requestAnimationFrame(tick);
+    };
+    hoverHost.addEventListener('pointerenter',()=>{
+      if(hovering)return;
+      hovering=true;startT=performance.now();
+      if(!raf)raf=requestAnimationFrame(tick);
+    });
+    hoverHost.addEventListener('pointerleave',()=>{
+      hovering=false;
+      if(raf){cancelAnimationFrame(raf);raf=0}
+      if(cv.isConnected)drawFigureToCanvas(cv,agent,baseAngle,0.5,accent,true);
+    });
+  }
 }

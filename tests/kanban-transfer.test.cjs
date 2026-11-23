@@ -62,3 +62,134 @@ test('buildDeliveryPayload görev metni, Markdown yolu ve ekleri eksiksiz birle�
   assert.match(text, /ekran\.png/);
   assert.match(text, /ui/);
 });
+
+test('matchWarpFrames çoklu pencereleri DPI ölçeği ve başlıkla doğru eşler; sendToWarp yeni pencere açmaz', async () => {
+  const frames = [
+    { handle: '101', title: 'Proje A — Warp', x: 150, y: 150, width: 1500, height: 900, scale: 1.5, iconic: false },
+    { handle: '202', title: 'Proje B — Warp', x: 1800, y: 150, width: 1200, height: 900, scale: 1.5, iconic: true }
+  ];
+  const state = {
+    windows: [
+      { id: 1, active_tab_index: 0, origin_x: 100, origin_y: 100, window_width: 1000, window_height: 600 },
+      { id: 2, active_tab_index: 0, origin_x: 1200, origin_y: 100, window_width: 800, window_height: 600 }
+    ],
+    tabs: [
+      { id: 10, window_id: 1, title: 'Proje A' },
+      { id: 20, window_id: 2, title: 'Proje B' }
+    ],
+    panes: []
+  };
+  const matched = kt.matchWarpFrames(frames, state);
+  assert.equal(matched.get(1)?.handle, '101');
+  assert.equal(matched.get(2)?.handle, '202');
+
+  let openedUrl = false;
+  await assert.rejects(
+    () => kt.sendToWarp({ targetId: '', text: 'Test görevi', writeClipboard: () => {}, openExternal: () => { openedUrl = true; } }),
+    /açık bir Warp penceresi/i
+  );
+  assert.equal(openedUrl, false, 'sendToWarp asla yeni Warp penceresi/sekmesi açmamalı');
+});
+
+test('deliverImagesAndText görselleri doğrudan resim olarak yapıştırır, diğer dosyaları dosya yolu olarak metne ekler', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'katman-img-paste-'));
+  try {
+    const imgPath = path.join(tmp, 'ekran.png');
+    const pdfPath = path.join(tmp, 'dokuman.pdf');
+    fs.writeFileSync(imgPath, Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+    fs.writeFileSync(pdfPath, 'PDF');
+
+    const pastedImgs = [];
+    const pastedTexts = [];
+    const calls = [];
+    const res = await kt.deliverImagesAndText({
+      handle: '999',
+      digit: 2,
+      newChat: true,
+      text: 'Bu görseldeki hatayı düzelt',
+      files: [
+        { name: 'ekran.png', path: imgPath },
+        { name: 'dokuman.pdf', path: pdfPath }
+      ],
+      submit: true,
+      writeImageClipboard: p => { pastedImgs.push(p); return true; },
+      writeClipboard: t => { pastedTexts.push(t); },
+      runDeliver: async cmd => { calls.push(cmd); },
+      wait: async () => {}
+    });
+
+    assert.equal(res.pastedImages, 1);
+    assert.equal(res.pastedText, true);
+    assert.equal(res.pathFilesCount, 1);
+    assert.deepEqual(pastedImgs, [imgPath]);
+    assert.equal(pastedTexts.length, 1);
+    assert.doesNotMatch(pastedTexts[0], /ekran\.png/, 'Doğrudan yapıştırılan görselin dosya yolu metne yazılmamalı');
+    assert.match(pastedTexts[0], /dokuman\.pdf/, 'Görsel olmayan dosyanın yolu metne eklenmeli');
+    assert.equal(calls.length, 2, '1. çağrı görseli yapıştırır (sekme+yeni sohbet), 2. çağrı metni yapıştırıp gönderir');
+    assert.match(calls[0], /FocusAndDeliver\(999, 2, \$true, \$true, \$false, \$false\)/);
+    assert.match(calls[1], /FocusAndDeliver\(999, 0, \$false, \$true, \$true, \$false\)/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('splitAttachments ve deliverImagesAndText görselleri asla dosya yolu olarak metne yazmaz (webp/gif/avif dahil)', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'katman-img-nopath-'));
+  try {
+    const webpPath = path.join(tmp, 'ekran.webp');
+    const missingImg = path.join(tmp, 'eksik.png');
+    const txtPath = path.join(tmp, 'not.txt');
+    fs.writeFileSync(webpPath, Buffer.from([82, 73, 70, 70]));
+    fs.writeFileSync(txtPath, 'merhaba');
+
+    const { images, others } = kt.splitAttachments([
+      { name: 'ekran.webp', path: webpPath },
+      { name: 'eksik.png', path: missingImg },
+      { name: 'not.txt', path: txtPath }
+    ]);
+    assert.equal(images.length, 1);
+    assert.equal(images[0].path, webpPath);
+    assert.equal(others.length, 1);
+    assert.equal(others[0].path, txtPath);
+
+    await assert.rejects(
+      () => kt.deliverImagesAndText({
+        handle: '555',
+        text: 'Kontrol et',
+        files: [{ name: 'ekran.webp', path: webpPath }],
+        writeImageClipboard: () => false,
+        writeClipboard: () => {},
+        runDeliver: async () => {},
+        wait: async () => {}
+      }),
+      /panoya kopyalanamadı/i
+    );
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('Antigravity algılama ve Win32 STA PNG+DIB pano yazıcı derlenip çalışır', async () => {
+  const apps = await kt.detectDesktopApps();
+  assert.ok(apps && typeof apps.antigravity === 'object', 'detectDesktopApps antigravity alanı içermeli');
+
+  const agyList = await kt.listAntigravityTargets(process.cwd());
+  assert.ok(Array.isArray(agyList.targets), 'listAntigravityTargets targets dizisi dönmeli');
+
+  if (process.platform === 'win32') {
+    // 1x1 şeffaf PNG dosyası oluşturup Win32 STA SetImageFromFile derlemesini ve çalışmasını doğrula
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'katman-png-clip-'));
+    try {
+      const pngPath = path.join(tmp, 'pixel.png');
+      const tinyPng = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=',
+        'base64'
+      );
+      fs.writeFileSync(pngPath, tinyPng);
+      const ok = await kt.writeImageToClipboardWin32(pngPath);
+      assert.equal(ok, true, 'Win32 STA PNG+Bitmap pano yazımı başarılı olmalı');
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+});

@@ -1,0 +1,29 @@
+# gardener.cjs
+
+- lower · function · L7-L7 — lower=v
+- activeNotes · function · L8-L8 — activeNotes=m
+- mentionedPaths · function · L13-L16 — function mentionedPaths(text)
+- stalePaths · function · L17-L17 — function stalePaths(note,project)
+- words · function · L19-L19 — words=n
+- similarity · function · L20-L20 — function similarity(a,b)
+- duplicates · function · L22-L26 — function duplicates(notes,threshold=DUPE_THRESHOLD)
+- due · function · L28-L31 — function due(m,now=Date.now())
+- stats · function · L33-L39 — function stats(root,project=root)
+- notesForPrompt · function · L42-L42 — function notesForPrompt(notes)
+- analysisPrompt · function · L44-L50 — function analysisPrompt(notes)
+- summaryPrompt · function · L52-L56 — function summaryPrompt(notes)
+- unpackJson · function · L59-L64 — function unpackJson(text)
+- str · function · L66-L66 — str=(v,max)
+- validateGardenPlan · function · L71-L81 — function validateGardenPlan(raw,notes)
+- claim · function · L73-L73 — claim=ids
+- list · function · L74-L74 — list=k
+- agentOf · function · L83-L86 — function agentOf(opts)
+- analyze · function · L88-L94 — async function analyze(root,project,runner,opts,signal)
+- summarize · function · L96-L106 — async function summarize(root,project,runner,opts,signal)
+- backupDir · function · L109-L109 — function backupDir(root)
+- backups · function · L110-L110 — function backups(root)
+- backup · function · L111-L117 — function backup(root)
+- apply · function · L120-L140 — function apply(root,rawPlan)
+- archive · function · L126-L126 — archive=(n,reason)
+- undo · function · L143-L149 — function undo(root)
+- superseded · function · L152-L155 — function superseded(root)

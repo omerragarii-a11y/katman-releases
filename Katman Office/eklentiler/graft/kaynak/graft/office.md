@@ -1,0 +1,58 @@
+# office.cjs
+
+- editedPath · function · L6-L14 — function editedPath(text,root)
+- roleHash · function · L16-L16 — roleHash=text
+- buildSoloHandoffPackage · function · L17-L85 — function buildSoloHandoffPackage(s,teamId,session,taskId)
+- fresh · function · L86-L89 — function fresh(project,{empty=false}={})
+- ledgerKey · function · L92-L92 — ledgerKey=(target,task)
+- sessionScope · function · L94-L103 — function sessionScope(s,target,session)
+- sessionInstruction · function · L104-L104 — sessionInstruction=(s,target,session)
+- fileMentions · function · L107-L107 — fileMentions=text
+- splitConflicts · function · L109-L118 — function splitConflicts(ready,canWrite=()=>true)
+- buildLedger · function · L119-L136 — function buildLedger(s,target,task,budget=LEDGER_BUDGET)
+- size · function · L131-L131 — size=()
+- ledger · function · L137-L137 — ledger=(...args)
+- unpack · function · L138-L141 — function unpack(text)
+- validatePlan · function · L142-L164 — function validatePlan(jobs,members,leader)
+- directReply · function · L169-L169 — directReply=plan
+- strictObject · function · L170-L170 — strictObject=properties
+- reviseTargets · function · L177-L185 — reviseTargets=(verdict,jobs)
+- resumePrompt · function · L187-L187 — resumePrompt=reason
+- parseHandoff · function · L191-L196 — function parseHandoff(text,members)
+- planDetail · function · L198-L198 — planDetail=(jobs,byId)
+- Office · class · L199-L565 — class Office
+- constructor · method · L200-L200 — constructor(state,changed,runner=execute)
+- event · method · L201-L203 — event(type,title,agent,task,detail='',fields={},quiet=false)
+- liveChanged · method · L204-L207 — liveChanged()
+- todos · method · L209-L213 — todos(agent,task,list)
+- verify · method · L215-L221 — verify(agent,task,{passed,command='',source='command'})
+- workdir · method · L223-L227 — workdir(task)
+- activity · method · L228-L241 — activity(agent,task,text)
+- message · method · L242-L244 — message(target,who,text,task)
+- answer · method · L245-L248 — answer(key,text)
+- leadAnswer · method · L249-L252 — async leadAnswer(team,task,agent,question,signal)
+- compactLedger · method · L253-L263 — async compactLedger(lead,target,task,signal)
+- askLead · method · L264-L274 — async askLead(lead,team,task,agent,question,signal)
+- question · method · L275-L282 — async question(task,agent,question,signal)
+- abort · function · L279-L279 — abort=()
+- planReview · method · L283-L291 — planReview(key,action,jobs,note='')
+- reviewPlan · method · L292-L301 — async reviewPlan(task,lead,plan,jobs,byId,maxSteps,signal)
+- abort · function · L296-L296 — abort=()
+- turn · method · L302-L379 — async turn(agent,task,input,stage,signal,target,link={})
+- team · method · L380-L488 — async team(task,team,signal,target)
+- link · function · L385-L385 — link=(job,parents=[])
+- draft · function · L412-L418 — draft=async(extra,stage,parents)
+- handoff · function · L432-L435 — handoff=key
+- perform · function · L436-L443 — perform=async(j,feedback='',rework=[])
+- canWrite · function · L447-L447 — canWrite=j
+- review · function · L473-L473 — review=async stage
+- mentionRun · method · L489-L517 — async mentionRun(task,team,signal,target)
+- others · function · L505-L505 — others=()
+- guide · function · L506-L506 — guide=()
+- history · method · L518-L518 — history(target,task,receiver)
+- participants · method · L520-L531 — participants(task,target)
+- isBusy · method · L532-L535 — isBusy(task,target)
+- nativeSeen · method · L537-L540 — nativeSeen(key,agentId,task,sessionId)
+- resumable · method · L541-L541 — resumable(task)
+- start · method · L542-L564 — start(task,target,{resume=false}={})
+- finish · function · L554-L563 — finish=async()

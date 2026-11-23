@@ -3,10 +3,10 @@ import {btn,esc,icon,idAttr,mark,registry,stamp,modelsForEngine,effortLabel,team
 import {activityView,messageContext} from './composer.js';
 import {collectSteps,parseTool,STEP_META} from './step-cards.js';
 import {shortFileHint,statusFor,statusGlyphHtml,statusHtml} from './live-status.js';
-import {TODO_META,todoProgress} from './todos.js';
+import {renderTodoCard} from './todos.js';
 import {verifyBadge} from './verify.js';
 import {fileLink,projectRel} from './file-link.js';
-import {liveDiff,formatRichReport,extractSummary} from './chat-view.js';
+import {liveDiff,changesDockHtml,collectSessionChanges,formatRichReport,extractSummary} from './chat-view.js';
 
 const stampClock=t=>new Date(t).toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
 const duration=ms=>{const sec=Math.max(0,Math.floor((ms||0)/1000));return sec<60?sec+' sn':Math.floor(sec/60)+' dk '+String(sec%60).padStart(2,'0')+' sn'};
@@ -62,14 +62,10 @@ function renderNormalTrace(s,m,providerName,isDetailed){
   </details>`;
 }
 
-function renderNormalTodos(todos,running){
+function renderNormalTodos(todos,running,{compact=false}={}){
   const items=todos?.items||[];
   if(!items.length)return '';
-  const {done,total}=todoProgress(items);
-  const pct=total?Math.round(done/total*100):0;
-  const head=`<span>${icon('list-checks')}Yapılacaklar</span><span class="todo-bar" aria-hidden="true"><i style="width:${pct}%"></i></span><small>${done}/${total}</small>`;
-  const rows=items.map(t=>{const [ico,lbl]=TODO_META[t.status]||TODO_META.pending;return `<li class="todo-item todo-${esc(t.status)}" title="${esc(lbl)}">${icon(ico)}<span>${esc(t.text)}</span></li>`}).join('');
-  return running?`<section class="todo-panel is-running" aria-label="Yapılacaklar"><header>${head}</header><ol class="todo-list">${rows}</ol></section>`:`<details class="todo-panel"><summary>${head}</summary><ol class="todo-list">${rows}</ol></details>`;
+  return renderTodoCard({items,title:'Yapılacaklar',running,compact});
 }
 
 export function normalStepsHtml(s,chat){
@@ -118,11 +114,15 @@ export function normalSummaryLiveHtml(s,chat){
   }
   const st=statusFor(bestStep,{live:true});
   const fileHint=shortFileHint(bestStep);
+  const focusText=String(liveMsg.liveFocus?.text||'').trim();
+  const statusLabelText=focusText||st.text;
   const eng=liveMsg.engine||chat.engine;
   const provider=registry[eng]?.name||eng;
   const since=liveMsg.liveStatus?.since||liveMsg.time||Date.now();
   const clockStr=new Date(since).toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit'});
+  const checklistHtml=renderNormalTodos(liveMsg.todos,true,{compact:true});
   return `<div class="summary-live-stack is-normal-summary-live" role="status" aria-live="polite" aria-label="Canlı CLI durumu">`
+    +checklistHtml
     +`<div class="summary-live-row is-normal" data-status="${st.id}" data-anim="${esc(st.anim)}">`
       +`<div class="summary-live-avatar is-normal-mark">${mark(eng)}</div>`
       +`<div class="summary-live-body">`
@@ -132,10 +132,11 @@ export function normalSummaryLiveHtml(s,chat){
         +`</div>`
         +`<div class="summary-live-status">`
           +statusGlyphHtml(st,{live:true})
-          +`<span class="summary-live-text">${esc(st.text)}</span>`
+          +`<span class="summary-live-text${focusText?' is-focus':''}" title="${esc(statusLabelText)}">${esc(statusLabelText)}</span>`
           +(fileHint?`<code class="summary-live-file" title="${esc(fileHint)}">${esc(fileHint)}</code>`:'')
           +`<span class="summary-live-dot" aria-hidden="true">·</span>`
           +`<time class="summary-live-elapsed" data-since="${since}" data-compact-time="1">${duration(Date.now()-since)}</time>`
+          +`<button type="button" class="summary-live-peek" data-activity-view="detayli" title="Detaylı adımları aç" aria-label="Detaylı adımları aç">${icon('chevron-right')}</button>`
         +`</div>`
       +`</div>`
     +`</div>`
@@ -330,6 +331,7 @@ export function normalChatView(s,chat,draft,ctx,directory){
           </div>
           ${running?btn('normalChatStop','Durdur','square','mini danger',idAttr(chat.id)):''}
           <div class="chat-toolbar-icons">
+            ${btn('deleteCurrentSession','','trash-2','icon-btn','title="'+(running?'Çalışmayı durdur ve oturumu sil':'Bu oturumu sil')+'" aria-label="'+(running?'Çalışmayı durdur ve oturumu sil':'Bu oturumu sil')+'"')}
             ${btn('chatPanel','','panel-right','icon-btn chat-panel-toggle','title="CLI oturum ayrıntıları" aria-label="CLI oturum ayrıntıları" aria-controls="chatInspector" aria-expanded="false"')}
           </div>
         </div>
@@ -341,6 +343,7 @@ export function normalChatView(s,chat,draft,ctx,directory){
             ${history||welcome}
             <div id="normalSummaryLive">${normalSummaryLiveHtml(s,chat)}</div>
             <div id="normalSteps">${normalStepsHtml(s,chat)}</div>
+            <div id="chatChangesDock">${changesDockHtml(s,{running,items:collectSessionChanges(msgs,s.project),open:ctx?.changesOpen!==false})}</div>
             ${errorBar}
             <div id="normalQueue">${queueHtml}</div>
           </div>

@@ -67,13 +67,16 @@ function modelsForProvider(engineData,provider){
 }
 
 class NormalChatManager{
-  constructor(getState,changed,runner=execute,{getEngineData=()=>({}),onDefaults=()=>{},onWrite=()=>{}}={}){
+  constructor(getState,changed,runner=execute,{getEngineData=()=>({}),onDefaults=()=>{},onWrite=()=>{},onTurnStart=()=>{},onTurnProgress=()=>{},onTurnEnd=()=>{}}={}){
     this.getState=getState;
     this.changed=changed;
     this.runner=runner;
     this.getEngineData=getEngineData;
     this.onDefaults=onDefaults;
     this.onWrite=onWrite;
+    this.onTurnStart=onTurnStart;
+    this.onTurnProgress=onTurnProgress;
+    this.onTurnEnd=onTurnEnd;
     this.runs=new Map();
     this.liveTimer=null;
   }
@@ -213,9 +216,12 @@ class NormalChatManager{
     for(const run of this.runs.values())run.ctl.abort();
   }
 
-  delete(chatId){
+  delete(chatId,{force=false}={}){
     const chat=this.find(chatId);
-    if(this.runs.has(chat.id))throw Error('Yanıt sürerken sohbet silinemez. Önce durdur.');
+    if(this.runs.has(chat.id)){
+      if(!force)throw Error('Yanıt sürerken sohbet silinemez. Önce durdur.');
+      this.stop(chat.id);
+    }
     const s=this.getState();
     s.normalChats=this.list().filter(c=>c.id!==chat.id);
     this.changed();
@@ -342,13 +348,17 @@ class NormalChatManager{
     chat.updatedAt=now;
     const ctl=new AbortController();
     this.runs.set(chat.id,{ctl,replyId:reply.id,startedAt:now});
+    this.onTurnStart?.(reply,this.workdir(chat));
+    this.onWrite?.();
     this.changed();
 
     const workdir=this.workdir(chat);
     const buildPrompt=(useHistory)=> {
       const history=useHistory?compactHistory(chat.messages,Math.max(0,chat.messages.length-2)):'';
+      const todoHint=!resuming&&String(text||'').trim().length>35?'For multi-step coding or analysis tasks, if you have a native todo/checklist tool (TodoWrite, update_steps, todo_list, todowrite), create 3-6 concise Turkish steps and update each step (in_progress -> completed) as you work; skip for simple questions.':'';
       return [
         chat.instruction?'Session instruction from the user (always apply): '+chat.instruction:'',
+        todoHint,
         plan?'PLAN MODE. Inspect in read-only mode. Deliver a clear step-by-step plan without editing files.':'',
         folders.length?'Project folders selected by the user: '+folders.join(', '):'',
         history,
@@ -380,6 +390,11 @@ class NormalChatManager{
       }
       if(detail?.todos){
         reply.todos={time:t,items:detail.todos.slice(0,30).map(x=>({text:String(x.text||'').slice(0,240),status:String(x.status||'pending')}))};
+        this.liveChanged();
+        return;
+      }
+      if(detail?.focus){
+        reply.liveFocus={text:String(detail.focus).trim().slice(0,140),time:t};
         this.liveChanged();
         return;
       }
@@ -438,6 +453,7 @@ class NormalChatManager{
           reply.durationMs=Date.now()-now;
           reply.running=false;
           reply.liveStatus=null;
+          reply.liveFocus=null;
           reply.error='';
           pushStep({id:id(),time:Date.now(),type:'done',title:'Tamamlandı',detail:''});
           chat.updatedAt=Date.now();
@@ -447,12 +463,15 @@ class NormalChatManager{
         const cancelled=ctl.signal.aborted;
         reply.running=false;
         reply.liveStatus=null;
+        reply.liveFocus=null;
         reply.durationMs=Date.now()-now;
         reply.error=cancelled?'Çalışma durduruldu.':String(e?.message||e);
         pushStep({id:id(),time:Date.now(),type:'error',title:cancelled?'Durduruldu':'Hata',detail:reply.error.slice(0,400)});
         chat.updatedAt=Date.now();
       }finally{
+        await this.onTurnEnd?.(reply,chat);
         this.runs.delete(chat.id);
+        this.onWrite?.(true);
         this.changed();
         if(!ctl.signal.aborted)this.drainQueue(chat);
       }

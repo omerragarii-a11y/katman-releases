@@ -1,0 +1,45 @@
+# ui/appearance.js
+
+- genderAppearanceOptions · function · L44-L46 — function genderAppearanceOptions(gender='female')
+- part · function · L49-L49 — part=(x,y,z,w,h,d,color,ry=0,rz=0,rx=0)
+- shadeHex · function · L51-L59 — function shadeHex(hex,delta)
+- clamp · function · L54-L54 — clamp=v
+- appearanceOf · function · L61-L72 — function appearanceOf(agent={})
+- resolvedAppearance · function · L74-L92 — function resolvedAppearance(agent={})
+- randInt · function · L94-L99 — function randInt(max)
+- randomizeAppearance · function · L102-L123 — function randomizeAppearance(current={},options={})
+- avatarParts · function · L141-L716 — function avatarParts(agent,seated=false)
+- add · function · L173-L173 — add=(arr,...args)
+- makeArm · function · L661-L666 — makeArm=s
+- makeLeg · function · L682-L709 — makeLeg=s
+- smoothstep · function · L724-L727 — function smoothstep(a,b,x)
+- characterPose · function · L735-L971 — function characterPose(tSec,{seed=0,mode='idle',deskAction='',forceGesture=''}={})
+- makeInstanced · function · L980-L996 — function makeInstanced(boxes,material)
+- makePivoted · function · L998-L1007 — function makePivoted(boxes,material,pivot,parentPivot=[0,0,0])
+- makeHandProps · function · L1009-L1038 — function makeHandProps(material)
+- buildCharacterRig · function · L1040-L1075 — function buildCharacterRig(agent,material)
+- lerpVal · function · L1077-L1077 — lerpVal=(a,b,k)
+- applyRigPose · function · L1078-L1109 — function applyRigPose(rig,pose,seated=false,dt=0)
+- rotPoint · function · L1124-L1130 — function rotPoint(x,y,z,rx,ry,rz)
+- renderCharacterCanvas · function · L1132-L1174 — function renderCharacterCanvas(canvas,partsObj,angle,{headOnly=false}={})
+- tri · function · L1142-L1153 — function tri(a,b,d,col)
+- ch · function · L1167-L1167 — ch=n
+- avatar · function · L1177-L1187 — function avatar(agent={})
+- xformBox · function · L1189-L1197 — function xformBox(box,pivot,rx=0,ry=0,rz=0,dx=0,dy=0,dz=0)
+- buildPosedPortraitBoxes · function · L1199-L1225 — function buildPosedPortraitBoxes(data,{headRx=0,headRy=0,headRz=0,armLRx=0,armLRz=0,armRRx=0,armRRz=0,blink=false,laptop=false,codeFrame=0}={})
+- renderPortraitFrame · function · L1227-L1268 — function renderPortraitFrame(boxes,angle,scaleMul=1.34,cy=1.48)
+- tri · function · L1237-L1248 — function tri(a,b,d,col)
+- ch · function · L1260-L1260 — ch=n
+- livingAvatar · function · L1272-L1299 — function livingAvatar(agent={},mode='wave')
+- createLivePreview · function · L1304-L1428 — function createLivePreview(canvas,getConfig)
+- resize · function · L1341-L1354 — function resize()
+- rebuildRig · function · L1356-L1363 — function rebuildRig(state)
+- frame · function · L1365-L1397 — function frame(now)
+- onDown · function · L1399-L1399 — onDown=e
+- onMove · function · L1400-L1400 — onMove=e
+- onUp · function · L1401-L1401 — onUp=()
+- rotateBy · method · L1410-L1410 — rotateBy(delta)
+- resetAngle · method · L1411-L1411 — resetAngle()
+- setMode · method · L1412-L1415 — setMode(m)
+- dispose · method · L1416-L1426 — dispose()
+- appearanceEditor · function · L1430-L1436 — function appearanceEditor(container,agent={})

@@ -42,7 +42,7 @@
 @keyframes step-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 @keyframes step-pulse{50%{opacity:.35}}
 @keyframes handoff-travel{0%,100%{opacity:.25;transform:translateX(0)}50%{opacity:1;transform:translateX(3px)}}
-@media (prefers-reduced-motion:reduce){.step-cards,.step-card,.step-card.is-live>.ico,.handoff-dots i{animation:none}}
+/* Canlı durum ve adım animasyonları her Windows yapılandırmasında kesintisiz çalışır */
 /* Doğrulama rozeti */
 .verify-badge{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:999px;font-size:11px;font-weight:600;line-height:1.4;white-space:nowrap;border:1px solid transparent}
 .verify-badge svg{width:12px;height:12px;flex-shrink:0}
@@ -74,6 +74,10 @@
 .summary-live-file{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11.5px;color:#d8ef9c;background:rgba(210,244,122,.09);border:1px solid rgba(210,244,122,.2);padding:1px 7px;border-radius:6px;max-width:190px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex-shrink:0}
 .summary-live-dot{color:#6f7f6b;font-weight:600;flex-shrink:0}
 .summary-live-elapsed{font-size:12.5px;font-variant-numeric:tabular-nums;color:#8e9f89;flex-shrink:0}
+.summary-live-text.is-focus{color:#dde8d7;font-weight:480}
+.summary-live-peek{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;margin-left:1px;border:0;border-radius:6px;background:transparent;color:#7e9079;cursor:pointer;flex-shrink:0;transition:color .14s,background .14s,transform .14s}
+.summary-live-peek .ico{width:13px;height:13px}
+.summary-live-peek:hover{color:#d2f47a;background:rgba(210,244,122,.1);transform:translateX(1px)}
 
 /* 285 durum için tatlı, sade kategori mikro animasyonları */
 .st-anim{--st-c:#d2f47a;position:relative;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;flex-shrink:0;color:var(--st-c)}
@@ -142,6 +146,4 @@
 @keyframes st-plan-dot{0%,100%{opacity:.28;transform:scale(.78)}45%{opacity:1;transform:scale(1.12)}}
 @keyframes st-warn-core{0%,100%{opacity:.55;transform:scale(.9)}50%{opacity:1;transform:scale(1.08)}}
 
-@media (prefers-reduced-motion:reduce){
-  .summary-live-row,.st-anim,.st-anim *,.st-anim-ring .st-arc,.st-anim-gear .st-arc{animation:none !important}
-}
+/* Görev 3 mikro-animasyonları her bilgisayarda aktif */

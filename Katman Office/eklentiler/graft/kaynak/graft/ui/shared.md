@@ -1,0 +1,32 @@
+# ui/shared.js
+
+- $ · function · L1-L1 — $=s
+- esc · function · L2-L2 — esc=s
+- icon · function · L3-L3 — icon=k
+- btn · function · L4-L4 — btn=(action,text,k='',cls='',data='')
+- idAttr · function · L5-L5 — idAttr=id
+- teamsOf · function · L6-L6 — teamsOf=(s,id)
+- teamOf · function · L7-L7 — teamOf=(s,id)
+- heading · function · L8-L8 — heading=(tag,title,controls='')
+- empty · function · L9-L9 — empty=(title,detail='',k='inbox')
+- option · function · L10-L10 — option=(v,name,val)
+- label · function · L11-L11 — label=(title,control)
+- stamp · function · L12-L12 — stamp=t
+- mark · function · L15-L15 — mark=k
+- roleEnOf · function · L40-L44 — function roleEnOf(roleOrId)
+- roleLabel · function · L45-L51 — function roleLabel(role)
+- suggestName · function · L53-L66 — function suggestName(roleId='',existingNames=[],seed=0)
+- wordCount · function · L68-L71 — function wordCount(text)
+- normTr · function · L73-L73 — normTr=v
+- memberDisplay · function · L77-L92 — function memberDisplay(s,agent,team=null)
+- modelsForEngine · function · L94-L98 — function modelsForEngine(s,engineId)
+- effortLabel · function · L108-L108 — effortLabel=e
+- renderModelPicker · function · L111-L154 — function renderModelPicker({id='modelPicker',name='model',value='',models=[],engine='',placeholder='Motor varsayılanı'}={})
+- bindModelPicker · function · L156-L224 — function bindModelPicker(root,models=[],onChange)
+- setOpen · function · L169-L174 — setOpen=open
+- select · function · L175-L194 — select=val
+- filter · function · L195-L208 — filter=raw
+- onDocClick · function · L222-L222 — onDocClick=e
+- describe · function · L226-L228 — function describe(text)
+- terminalAgentsOf · function · L232-L255 — function terminalAgentsOf(s)
+- terminalBusyOf · function · L256-L269 — function terminalBusyOf(s)

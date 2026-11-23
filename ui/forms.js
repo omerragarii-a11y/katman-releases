@@ -1041,34 +1041,198 @@ export function forms(action,s,id,floor,extra={}){
   if(action==='role'){
     const r=s.roles.find(x=>x.id===id)||{};
     const templates=s.profileTemplates?.roles||[];
-    const initCount=wordCount(r.instructions||'');
-    modal(r.id?'Rolü düzenle':'Rol oluştur',`<div class="fields">${label('Hazır rol temelinden başla',select('template',option('','Özel rol')+templates.map(v=>option(v.id,roleLabel(v),r.template)).join('')))}
-      ${label('Rol adı',input('name',r.name,'required maxlength="60" autofocus'))}
-      ${label('İşlev adı',input('functionName',r.functionName,'maxlength="80" placeholder="Örn. Erişilebilirlik denetimi"'))}
-      ${label('İşlev davranışı',select('kind',[['work','Uygulayıcı (Worker) · iş üretir ve devreder'],['lead','Lider (Lead) · takım lideri seçildiğinde planlar ve onaylar'],['qa','Kalite kapısı (QA) · doğrular veya düzeltmeye gönderir']].map(([k,n])=>option(k,n,r.kind)).join('')))}
-      <div class="field role-def-field">
-        <div class="role-def-head"><span>Rol tanımı / görev talimatı <small>Önerilen ~300–400 kelime</small></span><span class="role-word-count" id="roleModalWordCount">${initCount} kelime</span></div>
-        ${area('instructions',r.instructions,'required rows="10" maxlength="16000"')}
-      </div></div>`,saveButton(),f=>api('role',{id:r.id,...Object.fromEntries(f)}),{glyph:'badge-check'});
-    const fields=$('#form').elements;
-    const syncWords=()=>{const el=$('#roleModalWordCount');if(el)el.textContent=wordCount(fields.instructions.value)+' kelime'};
-    fields.instructions.oninput=syncWords;
-    fields.template.onchange=()=>{const tpl=templates.find(v=>v.id===fields.template.value);if(tpl){for(const k of ['name','functionName','kind','instructions'])fields[k].value=tpl[k];syncWords()}};
+    const initKind=r.kind||'work';
+    const initTpl=r.template||'';
+    const usedCount=r.id?s.agents.filter(a=>a.role===r.id).length:0;
+    const KIND_CARDS=[
+      {id:'work',ico:'zap',title:'Uygulayıcı',tag:'Worker',desc:'İş üretir, kod veya içerik geliştirir ve tamamlanan çıktıyı devreder.'},
+      {id:'lead',ico:'crown',title:'Lider',tag:'Lead',desc:'Takım lideri seçildiğinde işi planlar, görev dağıtır ve teslimi onaylar.'},
+      {id:'qa',ico:'shield-check',title:'Kalite Kapısı',tag:'QA',desc:'Üretilen işi doğrular, testleri denetler veya düzeltme notuyla geri gönderir.'}
+    ];
+    const ROLE_CHIPS=[
+      {label:'+ Görev sınırları',text:'\n\n## Çalışma Sınırları\n- Yalnızca verilen kapsam dahilinde değişiklik yap; ilgisiz dosyaları ve çalışan davranışları bozma.\n- Varsayım yapmadan önce mevcut kodu ve proje belgelerini oku.'},
+      {label:'+ Doğrulama ve test',text:'\n\n## Doğrulama Disiplini\n- Her değişiklikten sonra ilgili birim/entegrasyon testlerini çalıştır ve sonucu kanıtla doğrula.\n- Test geçmeden "tamamlandı" raporu verme.'},
+      {label:'+ Temiz ve modüler kod',text:'\n\n## Kod Kalitesi\n- Gereksiz soyutlama ve şişkinlikten kaçın; okunabilir, modüler ve bakımı kolay çözümler üret.\n- Hata durumlarını sessizce yutma, açık ve anlaşılır mesajlar döndür.'},
+      {label:'+ Risk ve belirsizlik',text:'\n\n## Risk ve Şeffaflık\n- Eksik bilgi, çakışma veya mimari risk gördüğünde açıkça belirt ve somut alternatif sun.'},
+      {label:'+ Kısa ve kanıtlı rapor',text:'\n\n## Teslim Raporu\n- Değiştirilen dosyaları, yapılan temel kararları ve doğrulama çıktısını madde madde, gereksiz dolgu olmadan özetle.'},
+      {label:'+ Ekip devir notu',text:'\n\n## Ekip Devir Protokolü\n- İşi sonraki üyeye devrederken hangi dosyaların değiştiğini, açık kalan noktaları ve test komutunu netçe yaz.'}
+    ];
+    const tplCardsHtml=`<button type="button" class="rst-tpl-card${!initTpl?' is-active':''}" data-rst-tpl="">
+        <span class="rst-tpl-ico">${icon('sparkles')}</span>
+        <span class="rst-tpl-copy"><strong>Özel rol</strong><small>Sıfırdan özgün rol tasarla</small></span>
+      </button>`+templates.map(v=>{
+        const ico=ROLE_ICON_MAP[v.id]||(v.kind==='lead'?'crown':v.kind==='qa'?'shield-check':'briefcase-business');
+        const active=initTpl===v.id;
+        return `<button type="button" class="rst-tpl-card${active?' is-active':''}" data-rst-tpl="${esc(v.id)}">
+          <span class="rst-tpl-ico">${icon(ico)}</span>
+          <span class="rst-tpl-copy"><strong>${esc(v.name)}</strong><small>${esc(v.functionName||roleLabel(v))}</small></span>
+        </button>`;
+      }).join('');
+    const kindCardsHtml=KIND_CARDS.map(k=>`<label class="rst-kind-card${initKind===k.id?' is-active':''}" data-rst-kind="${k.id}">
+        <input type="radio" name="kind" value="${k.id}" ${initKind===k.id?'checked':''}>
+        <span class="rst-kind-top"><span class="rst-kind-ico">${icon(k.ico)}</span><strong>${esc(k.title)}</strong><em>${esc(k.tag)}</em></span>
+        <small>${esc(k.desc)}</small>
+      </label>`).join('');
+
+    const body=`<div class="rst-studio" id="roleStudio">
+      <input type="hidden" name="template" id="rstTplInput" value="${esc(initTpl)}">
+      <aside class="rst-sidebar">
+        <div class="rst-preview-card" id="rstPreviewCard" data-kind="${esc(initKind)}">
+          <div class="rst-prev-top">
+            <span class="rst-prev-emblem" id="rstPrevIcon">${icon(initKind==='lead'?'crown':initKind==='qa'?'shield-check':'zap')}</span>
+            <div class="rst-prev-copy">
+              <strong id="rstPrevName">${esc(r.name||'Yeni Rol')}</strong>
+              <small id="rstPrevFn">${esc(r.functionName||'İşlev alanı belirtilmedi')}</small>
+            </div>
+          </div>
+          <div class="rst-prev-badges">
+            <span class="rst-kind-badge" id="rstPrevKind">${initKind==='lead'?'Lider · Lead':initKind==='qa'?'Kalite Kapısı · QA':'Uygulayıcı · Worker'}</span>
+            <span class="rst-meta-badge mono" id="rstPrevUsed">${usedCount} ajan kullanıyor</span>
+          </div>
+          <div class="rst-depth-box">
+            <div class="rst-depth-head"><span>Talimat derinliği</span><strong id="rstDepthState" class="mono">0 kelime</strong></div>
+            <div class="rst-depth-track"><i id="rstDepthBar" style="width:0%"></i></div>
+            <small id="rstDepthHint">İdeal hedef: 250–400 kelime arası net görev tanımı</small>
+          </div>
+        </div>
+
+        <div class="rst-tpl-section">
+          <div class="rst-sec-label"><span>${icon('layers')}Hazır şablonlar</span><small>${templates.length} şablon</small></div>
+          <div class="rst-tpl-list">${tplCardsHtml}</div>
+        </div>
+      </aside>
+
+      <div class="rst-main">
+        <div class="rst-panel-card">
+          <div class="rst-sec-label"><span>${icon('id-card')}Rol kimliği</span><small>Takımlarda ve ajan kartlarında görünür</small></div>
+          <div class="rst-two-grid">
+            <label class="field"><span>Rol adı</span>${input('name',r.name,'required maxlength="60" autofocus placeholder="Örn. Güvenlik Uzmanı"')}</label>
+            <label class="field"><span>İşlev adı</span>${input('functionName',r.functionName,'maxlength="80" placeholder="Örn. Güvenlik ve Erişilebilirlik Denetimi"')}</label>
+          </div>
+        </div>
+
+        <div class="rst-panel-card">
+          <div class="rst-sec-label"><span>${icon('git-branch')}İşlev davranışı</span><small>Ekip içi planlama, üretim ve kalite akışını belirler</small></div>
+          <div class="rst-kind-grid" role="radiogroup" aria-label="İşlev davranışı">${kindCardsHtml}</div>
+        </div>
+
+        <div class="rst-panel-card rst-prompt-card">
+          <div class="rst-prompt-head">
+            <div>
+              <span class="rst-sec-title">${icon('scroll-text')}Rol tanımı / görev talimatı</span>
+              <small>Ajanın karar alma biçimi, sınırları ve teslim standardı</small>
+            </div>
+            <div class="rst-prompt-tools">
+              <span class="role-word-count" id="roleModalWordCount">${wordCount(r.instructions||'')} kelime</span>
+              <button type="button" id="rstExpandBtn" class="ast-mini-btn" title="Editörü büyüt / küçült">${icon('maximize-2')}</button>
+              <button type="button" id="rstResetBtn" class="ast-mini-btn" title="Seçili şablon metnini geri yükle">${icon('rotate-ccw')}</button>
+            </div>
+          </div>
+          <div class="rst-chip-row" aria-label="Hızlı talimat blokları">
+            ${ROLE_CHIPS.map((c,i)=>`<button type="button" class="rst-chip" data-rst-chip="${i}">${esc(c.label)}</button>`).join('')}
+          </div>
+          ${area('instructions',r.instructions,'id="rstInstructions" required rows="10" maxlength="16000" placeholder="Bu rolün sorumluluklarını, çalışma ilkelerini, kullanacağı araç önceliklerini ve teslim biçimini yaz…"')}
+        </div>
+      </div>
+    </div>`;
+
+    modal(r.id?'Rolü düzenle':'Rol oluştur',body,btn('close','Vazgeç','','mini')+saveButton(r.id?'Değişiklikleri kaydet':'Rolü oluştur'),f=>api('role',{id:r.id,...Object.fromEntries(f)}),{glyph:'badge-check',kind:'role-studio'});
+
+    const form=$('#form'),fields=form.elements;
+    let expanded=false;
+    const syncPreview=()=>{
+      const words=wordCount(fields.instructions.value);
+      const kind=fields.kind.value||'work';
+      const nameVal=fields.name.value.trim()||'Yeni Rol';
+      const fnVal=fields.functionName.value.trim()||'İşlev alanı belirtilmedi';
+      if($('#roleModalWordCount'))$('#roleModalWordCount').textContent=words+' kelime';
+      if($('#rstPrevName'))$('#rstPrevName').textContent=nameVal;
+      if($('#rstPrevFn'))$('#rstPrevFn').textContent=fnVal;
+      if($('#rstPrevKind'))$('#rstPrevKind').textContent=kind==='lead'?'Lider · Lead':kind==='qa'?'Kalite Kapısı · QA':'Uygulayıcı · Worker';
+      if($('#rstPrevIcon'))$('#rstPrevIcon').innerHTML=icon(kind==='lead'?'crown':kind==='qa'?'shield-check':'zap');
+      if($('#rstPreviewCard'))$('#rstPreviewCard').dataset.kind=kind;
+      const pct=Math.min(100,Math.round((words/400)*100));
+      const bar=$('#rstDepthBar'),st=$('#rstDepthState'),hint=$('#rstDepthHint');
+      if(bar){
+        bar.style.width=pct+'%';
+        bar.dataset.level=words===0?'empty':words<120?'low':words<=460?'good':'high';
+      }
+      if(st)st.textContent=words+' kelime';
+      if(hint){
+        hint.textContent=words===0?'Başlamak için soldan bir şablon seç veya talimat yaz'
+          :words<120?'Kısa tanım · Hızlı bloklarla detay ekleyebilirsin'
+          :words<=460?'İdeal derinlik · Ajan net sınırlarla yüksek verimle çalışır'
+          :'Uzun talimat · Gereksiz tekrarları sadeleştirebilirsin';
+      }
+      form.querySelectorAll('.rst-kind-card').forEach(c=>c.classList.toggle('is-active',c.dataset.rstKind===kind));
+    };
+
+    fields.instructions.oninput=syncPreview;
+    fields.name.oninput=syncPreview;
+    fields.functionName.oninput=syncPreview;
+    form.querySelectorAll('input[name="kind"]').forEach(rad=>rad.onchange=syncPreview);
+
+    form.querySelectorAll('[data-rst-tpl]').forEach(tb=>tb.onclick=()=>{
+      const tplId=tb.dataset.rstTpl||'';
+      fields.template.value=tplId;
+      form.querySelectorAll('[data-rst-tpl]').forEach(x=>x.classList.toggle('is-active',x===tb));
+      if(!tplId){
+        if(!r.id){fields.name.value='';fields.functionName.value='';fields.instructions.value=''}
+        syncPreview();
+        fields.name.focus();
+        return;
+      }
+      const tpl=templates.find(v=>v.id===tplId);
+      if(tpl){
+        fields.name.value=tpl.name||'';
+        fields.functionName.value=tpl.functionName||'';
+        const rad=form.querySelector(`input[name="kind"][value="${tpl.kind||'work'}"]`);
+        if(rad)rad.checked=true;
+        fields.instructions.value=tpl.instructions||'';
+        syncPreview();
+      }
+    });
+
+    form.querySelectorAll('[data-rst-chip]').forEach(ch=>ch.onclick=()=>{
+      const item=ROLE_CHIPS[Number(ch.dataset.rstChip)];
+      if(!item)return;
+      const cur=fields.instructions.value.trimEnd();
+      fields.instructions.value=(cur?cur+item.text:item.text.trimStart());
+      syncPreview();
+      fields.instructions.focus();
+      fields.instructions.scrollTop=fields.instructions.scrollHeight;
+    });
+
+    const expBtn=$('#rstExpandBtn');
+    if(expBtn)expBtn.onclick=()=>{
+      expanded=!expanded;
+      if($('#rstInstructions'))$('#rstInstructions').rows=expanded?16:10;
+      expBtn.innerHTML=icon(expanded?'minimize-2':'maximize-2');
+    };
+    const rstBtn=$('#rstResetBtn');
+    if(rstBtn)rstBtn.onclick=()=>{
+      const tpl=templates.find(v=>v.id===fields.template.value);
+      if(tpl){fields.instructions.value=tpl.instructions||'';syncPreview()}
+      else if(r.instructions){fields.instructions.value=r.instructions;syncPreview()}
+    };
+    syncPreview();
     return;
   }
   if(action==='team'){
     const t=s.teams.find(x=>x.id===id)||{members:[],lead:''};
-    modal(t.id?'Takımı düzenle':'Takım oluştur',`<div class="fields">${label('Takım adı',input('name',t.name,'required autofocus'))}${label('Takım açıklaması',area('description',t.description,'rows="2" maxlength="4000" placeholder="Ekibin çalışma amacı"'))}
-      ${label('Kapsam',select('scope',option('project','Bu proje',t.scope||'project')+option('global','Global · Üyeler ve ayarlar tüm projelerde',t.scope)))}
-      ${label('Ofis katı',select('teamFloor',s.floors.map((name,i)=>option(i+1,name,t.floor||s.agents.find(a=>a.id===t.lead)?.floor||floor||1)).join('')))}
-      ${label('Takım projesi',select('teamProject',option('','Aktif proje',t.workspace)+(s.projects||[]).map(p=>option(p.id,p.name,t.workspace)).join('')))}
-      ${label('Takım lideri',select('lead',s.agents.map(a=>option(a.id,memberDisplay(s,a).independentLabel,t.lead)).join('')))}<details class="caps"><summary>Yönlendirme ve bütçe</summary><div class="fields"><div class="two-fields">${label('En fazla görev adımı',input('steps',t.limits?.steps??12,'type="number" min="1" max="30"'))}${label('En fazla model turu',input('turns',t.limits?.turns??'','type="number" min="1" max="300" placeholder="Sınırsız"'))}</div><div class="two-fields">${label('QA düzeltme denemesi',input('reviews',t.limits?.reviews??2,'type="number" min="0" max="10"'))}${label('Bildirilen maliyet sınırı ($)',input('cost',t.limits?.cost??'','type="number" min="0.01" max="1000" step="0.01" placeholder="Sınırsız"'))}</div>${chk('parallel','Bağımsız işleri paralel çalıştır',t.limits?.parallel!==false)}<small>Maliyet sınırı sağlayıcı yanıtındaki tutar geldikten sonra uygulanır.</small></div></details><div class="field">Üyeler ve takım içindeki rolleri <small>Tek ajan kimliğiyle yönetilir</small></div>
-      ${s.agents.map(a=>{const otherTeams=teamsOf(s,a.id).filter(x=>x.id!==t.id);const md=memberDisplay(s,a);return `<div class="two-fields"><label class="checkrow"><input type="checkbox" name="member" value="${esc(a.id)}" ${t.members.includes(a.id)?'checked':''}>${avatar(a)}<span class="member-stack"><b>${esc(a.name)}</b><small>${esc(md.roleTitle+(otherTeams.length?' · '+otherTeams.map(x=>x.name).join(', '):' · Bağımsız'))}</small></span><small class="leader-mark" hidden>Lider</small></label><select aria-label="${esc(a.name)} için takım rolü" name="role:${esc(a.id)}">${option('','Profil rolü · '+md.roleTitle,t.roleOverrides?.[a.id])}${s.roles.map(r=>option(r.id,r.name,t.roleOverrides?.[a.id])).join('')}</select></div>`}).join('')}</div>`,(t.id?btn('confirmDeleteTeam','Takımı sil','trash-2','danger delete-profile','data-id="'+esc(t.id)+'"'):'')+saveButton(),f=>{
+    modal(t.id?'Takımı düzenle':'Mevcut ajanlarla takım kur',`<div class="fields">${label('Takım adı',input('name',t.name,'required autofocus placeholder="Takımın adı"'))}${label('Takım açıklaması',area('description',t.description,'rows="2" maxlength="4000" placeholder="Ekibin çalışma amacı"'))}
+      <div class="two-fields">${label('Kapsam',select('scope',option('project','Bu proje',t.scope||'project')+option('global','Global · Tüm projeler',t.scope)))}${label('Ofis katı',select('teamFloor',s.floors.map((name,i)=>option(i+1,name,t.floor||s.agents.find(a=>a.id===t.lead)?.floor||floor||1)).join('')))}</div>
+      <div class="two-fields">${label('Takım projesi',select('teamProject',option('','Aktif proje',t.workspace)+(s.projects||[]).map(p=>option(p.id,p.name,t.workspace)).join('')))}${label('Takım lideri',select('lead',s.agents.map(a=>option(a.id,memberDisplay(s,a).independentLabel,t.lead)).join('')))}</div>
+      <details class="caps"><summary>Yönlendirme ve bütçe</summary><div class="fields"><div class="two-fields">${label('En fazla görev adımı',input('steps',t.limits?.steps??12,'type="number" min="1" max="30"'))}${label('En fazla model turu',input('turns',t.limits?.turns??'','type="number" min="1" max="300" placeholder="Sınırsız"'))}</div><div class="two-fields">${label('QA düzeltme denemesi',input('reviews',t.limits?.reviews??2,'type="number" min="0" max="10"'))}${label('Bildirilen maliyet sınırı ($)',input('cost',t.limits?.cost??'','type="number" min="0.01" max="1000" step="0.01" placeholder="Sınırsız"'))}</div>${chk('parallel','Bağımsız işleri paralel çalıştır',t.limits?.parallel!==false)}<small>Maliyet sınırı sağlayıcı yanıtındaki tutar geldikten sonra uygulanır.</small></div></details>
+      <div class="field">Takım üyeleri <small>Her mevcut ajan kendi tanımlı rolüyle katılır</small></div>
+      <div class="tis-existing-grid">${s.agents.map(a=>{const otherTeams=teamsOf(s,a.id).filter(x=>x.id!==t.id);const md=memberDisplay(s,a);return `<label class="tis-existing-pick"><input type="checkbox" name="member" value="${esc(a.id)}" ${t.members.includes(a.id)?'checked':''}>${avatar(a)}<span class="tis-existing-copy"><strong>${esc(a.name)}</strong><span class="tis-existing-badges"><span class="tis-role-chip">${esc(md.roleTitle)}</span><span class="tis-eng-chip">${esc(registry[a.engine]?.name||a.engine)}</span></span><small>${esc(otherTeams.length?otherTeams.map(x=>x.name).join(', '):'Bağımsız ajan')}</small></span><span class="tis-lead-chip leader-mark" hidden>${icon('crown')}Lider</span></label>`}).join('')}</div></div>`,(t.id?btn('confirmDeleteTeam','Takımı sil','trash-2','danger delete-profile','data-id="'+esc(t.id)+'"'):'')+saveButton(),f=>{
         const lead=f.get('lead'),members=[...new Set([...f.getAll('member'),lead])];
-        return api('team',{id:t.id,name:f.get('name'),description:f.get('description'),floor:Number(f.get('teamFloor')),workspace:f.get('teamProject'),scope:f.get('scope'),limits:{steps:f.get('steps'),turns:f.get('turns'),reviews:f.get('reviews'),cost:f.get('cost'),parallel:f.has('parallel')},lead,members,roleOverrides:Object.fromEntries(members.map(k=>[k,f.get('role:'+k)]).filter(([,v])=>v))});
-      });
+        const leadAgent=s.agents.find(a=>a.id===lead);
+        const roleOverrides=leadAgent&&leadAgent.role!=='lead'?{[lead]:'lead'}:{};
+        return api('team',{id:t.id,name:f.get('name'),description:f.get('description'),floor:Number(f.get('teamFloor')),workspace:f.get('teamProject'),scope:f.get('scope'),limits:{steps:f.get('steps'),turns:f.get('turns'),reviews:f.get('reviews'),cost:f.get('cost'),parallel:f.has('parallel')},lead,members,roleOverrides});
+      },{kind:'team-studio',glyph:'users-round'});
     const form=$('#form'),members=[...form.querySelectorAll('input[name="member"]')];
-    const sync=()=>{for(const check of members){const lead=check.value===form.elements.lead.value;if(lead)check.checked=true;check.disabled=lead;check.parentNode.querySelector('.leader-mark').hidden=!lead;form.elements.namedItem('role:'+check.value).disabled=!check.checked}};
+    const sync=()=>{for(const check of members){const lead=check.value===form.elements.lead.value;if(lead)check.checked=true;check.disabled=lead;const card=check.closest('.tis-existing-pick');card?.classList.toggle('is-checked',check.checked);card?.classList.toggle('is-lead',lead);const markEl=card?.querySelector('.leader-mark');if(markEl)markEl.hidden=!lead}};
     form.elements.lead.onchange=sync;for(const check of members)check.onchange=sync;sync();return;
   }
   if(action==='task'){
@@ -1130,7 +1294,9 @@ export function forms(action,s,id,floor,extra={}){
       <div class="task-transfer-strip" role="toolbar" aria-label="Görev paylaşım ve dışa aktarma">
         <button type="button" id="taskCopyBtn" class="task-xfer-btn">${icon('copy')}<span>Kopyala</span></button>
         <button type="button" id="taskSaveMdBtn" class="task-xfer-btn">${icon('file-down')}<span>Markdown kaydet</span></button>
+        <button type="button" id="taskSendAntigravityBtn" class="task-xfer-btn is-antigravity">${icon('orbit')}<span>Antigravity’ye gönder</span></button>
         <button type="button" id="taskSendWarpBtn" class="task-xfer-btn">${icon('terminal')}<span>Warp’a gönder</span></button>
+        <button type="button" id="taskSendKatmanTermBtn" class="task-xfer-btn">${icon('square-terminal')}<span>Katman Terminal’e gönder</span></button>
         <button type="button" id="taskSendClaudeBtn" class="task-xfer-btn">${icon('sparkles')}<span>Claude Desktop’a gönder</span></button>
         <button type="button" id="taskSendCodexBtn" class="task-xfer-btn">${icon('cpu')}<span>Codex’e gönder</span></button>
         ${s.teams.length?`<button type="button" id="taskSendTeamBtn" class="task-xfer-btn">${icon('users')}<span>Agent takımına gönder</span></button>`:''}
@@ -1256,10 +1422,63 @@ export function forms(action,s,id,floor,extra={}){
       finally{if(saveMdBtn.isConnected)saveMdBtn.disabled=false}
     };
 
-    // Dış ve iç aktarım çekmecesi (Warp, Claude Desktop, Codex, Takım, Ajan)
+    // Dış ve iç aktarım çekmecesi (Antigravity, Warp, Katman Terminal, Claude Desktop, Codex, Takım, Ajan)
     const drawer=$('#taskTransferDrawer');
     let activeDrawer='';
     const closeDrawer=()=>{activeDrawer='';if(drawer){drawer.hidden=true;drawer.innerHTML=''}};
+    const imageCountInCtx=()=>ctx.files.filter(f=>/\.(png|jpe?g|webp|gif|bmp|ico|tiff?|avif)$/i.test(f.path||f.name||'')).length;
+    const attachHintHtml=()=>{
+      const imgs=imageCountInCtx();
+      const others=ctx.files.length-imgs;
+      if(!imgs&&!others)return '';
+      const bits=[];
+      if(imgs)bits.push(`${imgs} görsel doğrudan gerçek resim olarak yapıştırılacak (dosya yolu yazılmaz)`);
+      if(others)bits.push(`${others} diğer dosya yoluyla eklenecek`);
+      return `<p class="task-xfer-note" style="color:#d2f47a">${icon('image')}${esc(bits.join(' · '))}</p>`;
+    };
+
+    async function openAntigravityDrawer(){
+      if(activeDrawer==='antigravity'){closeDrawer();return}
+      activeDrawer='antigravity';drawer.hidden=false;
+      drawer.innerHTML='<div class="task-xfer-head"><strong>Antigravity’ye gönder</strong><button type="button" class="icon-btn mini" data-close-drawer>'+icon('x')+'</button></div><p class="task-xfer-note">Açık Antigravity pencereleri taranıyor…</p>';
+      drawer.querySelector('[data-close-drawer]').onclick=closeDrawer;
+      let info={installed:false,running:false,targets:[],message:''};
+      try{info=await api('antigravityTargets',{})}catch(err){info={installed:false,running:false,targets:[],message:String(err.message||err)}}
+      if(activeDrawer!=='antigravity'||!drawer.isConnected)return;
+      const list=info.targets||[];
+      const defTarget=list.find(x=>x.matchesProject)||list[0];
+      const canSend=list.length>0||Boolean(info.installed);
+      drawer.innerHTML=`<div class="task-xfer-head">
+          <div><strong>${icon('orbit')}Antigravity’ye gönder</strong><small>${esc(info.message||'Açık sohbetteki chat alanına görselleri doğrudan resim olarak yapıştırır.')}</small></div>
+          <div class="task-xfer-head-btns">
+            <button type="button" class="mini" id="agyRefreshBtn">${icon('refresh-cw')}Yenile</button>
+            <button type="button" class="icon-btn mini" data-close-drawer>${icon('x')}</button>
+          </div>
+        </div>
+        ${attachHintHtml()}
+        ${list.length
+          ? `<div class="task-xfer-targets">${list.map(w=>`<label class="task-xfer-opt"><input type="radio" name="agyTarget" value="${esc(w.id)}" ${defTarget?.id===w.id?'checked':''}><span><b>${esc(w.title)}</b><small class="mono">${esc(w.windowLabel)}${w.matchesProject?' · Bu proje':''}${w.iconic?' · Simge durumunda':''} · Açık sohbetteki chat</small></span></label>`).join('')}</div>`
+          : `<p class="task-xfer-note">${info.installed?'Açık Antigravity penceresi bulunamadı. Gönder dediğinde Antigravity otomatik başlatılır ya da pencereyi açıp <b>Yenile</b>ye bas.':'Antigravity kurulu görünmüyor.'}</p>`}
+        <div class="task-xfer-controls">
+          <label class="checkrow"><input type="checkbox" id="agyNewChatChk"><span>Yeni sohbet başlat (Ctrl+Shift+L)</span></label>
+          <label class="checkrow"><input type="checkbox" id="agySubmitChk"><span>Enter ile otomatik gönder</span></label>
+          <button type="button" class="primary mini" id="agyGoBtn" ${!canSend?'disabled':''}>${icon('send')}Antigravity’ye gönder</button>
+        </div>`;
+      drawer.querySelector('[data-close-drawer]').onclick=closeDrawer;
+      drawer.querySelector('#agyRefreshBtn').onclick=()=>{activeDrawer='';void openAntigravityDrawer()};
+      drawer.querySelector('#agyGoBtn').onclick=async()=>{
+        const text=descEl.value.trim();if(!text&&!ctx.files.length){notify('Gönderilecek metin veya ek boş.');return}
+        const picked=drawer.querySelector('input[name="agyTarget"]:checked')?.value||'';
+        const newChat=Boolean(drawer.querySelector('#agyNewChatChk')?.checked);
+        const submit=Boolean(drawer.querySelector('#agySubmitChk')?.checked);
+        const goBtn=drawer.querySelector('#agyGoBtn');goBtn.disabled=true;
+        try{
+          const res=await api('sendToAntigravity',{targetId:picked,title:text.split('\n')[0].slice(0,120),text,files:ctx.files,folders:ctx.folders,markdownPath:savedMdExists?(mdPathTxt?.title||savedMdRel):'',newChat,submit});
+          notify(res?.message||'Antigravity’ye gönderildi.');
+          closeDrawer();
+        }catch(err){formError(err)}finally{if(goBtn.isConnected)goBtn.disabled=false}
+      };
+    }
 
     async function openWarpDrawer(){
       if(activeDrawer==='warp'){closeDrawer();return}
@@ -1278,21 +1497,24 @@ export function forms(action,s,id,floor,extra={}){
             <button type="button" class="icon-btn mini" data-close-drawer>${icon('x')}</button>
           </div>
         </div>
-        ${list.length?`<div class="task-xfer-targets">${list.map(w=>`<label class="task-xfer-opt"><input type="radio" name="warpTarget" value="${esc(w.id)}" ${defTarget?.id===w.id?'checked':''}><span><b>${esc(w.windowLabel)} · Sekme ${w.tabIndex}: ${esc(w.title)}</b><small class="mono">${esc(w.cwd||'Açık sekme')}${w.matchesProject?' · Bu proje':''}${w.active?' · Aktif':''}</small></span></label>`).join('')}</div>`:''}
-        <label class="task-xfer-opt"><input type="radio" name="warpTarget" value="__new__" ${!list.length?'checked':''}><span><b>Yeni Warp sekmesi aç (Bu projede)</b><small class="mono">${esc(s.project)}</small></span></label>
+        ${attachHintHtml()}
+        ${list.length
+          ? `<div class="task-xfer-targets">${list.map(w=>`<label class="task-xfer-opt"><input type="radio" name="warpTarget" value="${esc(w.id)}" ${defTarget?.id===w.id?'checked':''}><span><b>${esc(w.windowLabel)} · Sekme ${w.tabIndex}: ${esc(w.title)}</b><small class="mono">${esc(w.cwd||'Açık pencere')}${w.matchesProject?' · Bu proje':''}${w.active?' · Aktif':''}${w.iconic?' · Simge durumunda':''}</small></span></label>`).join('')}</div>`
+          : `<p class="task-xfer-note">Yeni Warp penceresi açılmaz — açık bir Warp penceresi açıp yukarıdaki <b>Yenile</b> butonuna bas, ardından göndermek istediğin pencere/sekmeyi seç.</p>`}
         <div class="task-xfer-controls">
           <label class="checkrow"><input type="checkbox" id="warpSubmitChk"><span>Yapıştırdıktan sonra Enter ile başlat</span></label>
-          <button type="button" class="primary mini" id="warpGoBtn">${icon('send')}Warp’a gönder</button>
+          <button type="button" class="primary mini" id="warpGoBtn" ${!list.length?'disabled':''}>${icon('send')}Warp’a gönder</button>
         </div>`;
       drawer.querySelector('[data-close-drawer]').onclick=closeDrawer;
       drawer.querySelector('#warpRefreshBtn').onclick=()=>{activeDrawer='';void openWarpDrawer()};
       drawer.querySelector('#warpGoBtn').onclick=async()=>{
-        const text=descEl.value.trim();if(!text){notify('Gönderilecek metin boş.');return}
-        const picked=drawer.querySelector('input[name="warpTarget"]:checked')?.value||'__new__';
+        const text=descEl.value.trim();if(!text&&!ctx.files.length){notify('Gönderilecek metin veya ek boş.');return}
+        const picked=drawer.querySelector('input[name="warpTarget"]:checked')?.value||'';
+        if(!picked){notify('Önce açık bir Warp penceresi ve sekmesi seç.');return}
         const submit=Boolean(drawer.querySelector('#warpSubmitChk')?.checked);
         const goBtn=drawer.querySelector('#warpGoBtn');goBtn.disabled=true;
         try{
-          const res=await api('sendToWarp',{targetId:picked==='__new__'?'':picked,openNew:picked==='__new__',text,files:ctx.files,folders:ctx.folders,markdownPath:savedMdExists?(mdPathTxt?.title||savedMdRel):'',submit});
+          const res=await api('sendToWarp',{targetId:picked,text,files:ctx.files,folders:ctx.folders,markdownPath:savedMdExists?(mdPathTxt?.title||savedMdRel):'',submit});
           notify(res?.message||'Warp’a gönderildi.');
           closeDrawer();
         }catch(err){formError(err)}finally{if(goBtn.isConnected)goBtn.disabled=false}
@@ -1309,13 +1531,15 @@ export function forms(action,s,id,floor,extra={}){
       try{status=(await api('desktopAppsStatus',{}))[appKey]||{}}catch{}
       if(activeDrawer!==appKey||!drawer.isConnected)return;
       const stateText=status.running?'Açık ve hazır':status.installed||status.protocol?'Kurulu (otomatik açılacak)':'Kurulu değil (pano fallback)';
+      const hasImages=imageCountInCtx()>0;
       drawer.innerHTML=`<div class="task-xfer-head">
-          <div><strong>${icon(appKey==='claude'?'sparkles':'cpu')}${esc(appName)}’a gönder</strong><small>${esc(stateText)} · Tam metin panoya güvenle aktarılır</small></div>
+          <div><strong>${icon(appKey==='claude'?'sparkles':'cpu')}${esc(appName)}’a gönder</strong><small>${esc(stateText)} · Görseller doğrudan gerçek resim olarak yapıştırılır</small></div>
           <button type="button" class="icon-btn mini" data-close-drawer>${icon('x')}</button>
         </div>
+        ${attachHintHtml()}
         <div class="task-xfer-targets">
-          <label class="task-xfer-opt"><input type="radio" name="deskMode" value="paste" checked><span><b>Otomatik odakla ve yapıştır (Önerilen)</b><small>Uzun metin sınırı olmadan doğrudan ${esc(appName)} penceresine yapıştırır</small></span></label>
-          <label class="task-xfer-opt"><input type="radio" name="deskMode" value="deeplink"><span><b>Derin bağlantı (${appKey}://)</b><small>Yeni sohbet bağlantısı ile açar, tam metni ayrıca panoya kopyalar</small></span></label>
+          <label class="task-xfer-opt"><input type="radio" name="deskMode" value="paste" checked><span><b>Otomatik odakla ve yapıştır (Önerilen)</b><small>Görselleri doğrudan resim olarak (dosya yolu yazmadan) ve metni ${esc(appName)} penceresine yapıştırır</small></span></label>
+          <label class="task-xfer-opt"><input type="radio" name="deskMode" value="deeplink" ${hasImages?'disabled':''}><span><b>Derin bağlantı (${appKey}://)</b><small>${hasImages?'Görsel ekli görevlerde doğrudan resim yapıştırma kullanılır':'Yeni sohbet bağlantısı ile açar, tam metni ayrıca panoya kopyalar'}</small></span></label>
           ${appKey==='codex'?`<label class="task-xfer-opt"><input type="radio" name="deskMode" value="katman-cli"><span><b>Katman Normal Codex CLI Sohbeti</b><small>Uygulama içinden doğrudan Codex CLI oturumu başlatıp gönderir</small></span></label>`:''}
         </div>
         <div class="task-xfer-controls">
@@ -1325,7 +1549,7 @@ export function forms(action,s,id,floor,extra={}){
         </div>`;
       drawer.querySelector('[data-close-drawer]').onclick=closeDrawer;
       drawer.querySelector('#deskGoBtn').onclick=async()=>{
-        const text=descEl.value.trim();if(!text){notify('Gönderilecek metin boş.');return}
+        const text=descEl.value.trim();if(!text&&!ctx.files.length){notify('Gönderilecek metin veya ek boş.');return}
         const mode=drawer.querySelector('input[name="deskMode"]:checked')?.value||'paste';
         const newChat=Boolean(drawer.querySelector('#deskNewChatChk')?.checked);
         const submit=Boolean(drawer.querySelector('#deskSubmitChk')?.checked);
@@ -1365,7 +1589,54 @@ export function forms(action,s,id,floor,extra={}){
       };
     }
 
+    async function openKatmanTerminalDrawer(){
+      if(activeDrawer==='katman-term'){closeDrawer();return}
+      activeDrawer='katman-term';drawer.hidden=false;
+      drawer.innerHTML='<div class="task-xfer-head"><strong>Katman Terminal’e gönder</strong><button type="button" class="icon-btn mini" data-close-drawer>'+icon('x')+'</button></div><p class="task-xfer-note">Açık Katman terminalleri taranıyor…</p>';
+      drawer.querySelector('[data-close-drawer]').onclick=closeDrawer;
+      let terms=[];
+      try{
+        const fresh=await api('state');
+        terms=(fresh?.terminals||[]).filter(x=>!x.closed);
+      }catch{}
+      if(activeDrawer!=='katman-term'||!drawer.isConnected)return;
+      const defTerm=terms.find(x=>x.engine)||terms[0];
+      drawer.innerHTML=`<div class="task-xfer-head">
+          <div><strong>${icon('square-terminal')}Katman Terminal’e gönder</strong><small>${terms.length?`${terms.length} açık terminal hazır · Görseller doğrudan gerçek resim olarak yapıştırılır, dosya yolu yazılmaz`:'Açık Katman terminali yok'}</small></div>
+          <div class="task-xfer-head-btns">
+            <button type="button" class="mini" id="ktTermRefreshBtn">${icon('refresh-cw')}Yenile</button>
+            <button type="button" class="icon-btn mini" data-close-drawer>${icon('x')}</button>
+          </div>
+        </div>
+        ${attachHintHtml()}
+        ${terms.length
+          ? `<div class="task-xfer-targets">${terms.map(tm=>`<label class="task-xfer-opt"><input type="radio" name="ktTermTarget" value="${esc(tm.id)}" ${defTerm?.id===tm.id?'checked':''}><span><b>${esc(tm.label||tm.engine||'PowerShell')}${tm.model?' · '+esc(tm.model):''}</b><small class="mono">${esc(tm.cwd||s.project)}${tm.engine?' · AI CLI':' · Kabuk'}${tm.working?' · Çalışıyor':' · Hazır'}</small></span></label>`).join('')}</div>`
+          : `<p class="task-xfer-note">Şu anda açık Katman terminali yok. Önce <b>Terminal</b> sayfasından bir terminal veya ajan CLI oturumu açıp <b>Yenile</b>ye bas.</p>`}
+        <div class="task-xfer-controls">
+          <label class="checkrow"><input type="checkbox" id="ktTermSubmitChk"><span>Yapıştırdıktan sonra Enter ile başlat</span></label>
+          <button type="button" class="primary mini" id="ktTermGoBtn" ${!terms.length?'disabled':''}>${icon('send')}Katman Terminal’e gönder</button>
+        </div>`;
+      drawer.querySelector('[data-close-drawer]').onclick=closeDrawer;
+      drawer.querySelector('#ktTermRefreshBtn').onclick=()=>{activeDrawer='';void openKatmanTerminalDrawer()};
+      drawer.querySelector('#ktTermGoBtn').onclick=async()=>{
+        const text=descEl.value.trim();if(!text&&!ctx.files.length){notify('Gönderilecek metin veya ek boş.');return}
+        const picked=drawer.querySelector('input[name="ktTermTarget"]:checked')?.value||'';
+        if(!picked){notify('Önce açık bir Katman terminali seç.');return}
+        const submit=Boolean(drawer.querySelector('#ktTermSubmitChk')?.checked);
+        const goBtn=drawer.querySelector('#ktTermGoBtn');goBtn.disabled=true;
+        try{
+          const res=await api('sendToKatmanTerminal',{terminalId:picked,text,files:ctx.files,folders:ctx.folders,markdownPath:savedMdExists?(mdPathTxt?.title||savedMdRel):'',pasteImages:true,submit});
+          notify(res?.message||'Katman Terminal’e gönderildi.');
+          closeDrawer();
+          $('#modal')?.close();
+          window.dispatchEvent(new CustomEvent('katman-open-terminal',{detail:{id:picked}}));
+        }catch(err){formError(err)}finally{if(goBtn.isConnected)goBtn.disabled=false}
+      };
+    }
+
+    if($('#taskSendAntigravityBtn'))$('#taskSendAntigravityBtn').onclick=()=>void openAntigravityDrawer();
     if($('#taskSendWarpBtn'))$('#taskSendWarpBtn').onclick=()=>void openWarpDrawer();
+    if($('#taskSendKatmanTermBtn'))$('#taskSendKatmanTermBtn').onclick=()=>void openKatmanTerminalDrawer();
     if($('#taskSendClaudeBtn'))$('#taskSendClaudeBtn').onclick=()=>void openDesktopDrawer('claude');
     if($('#taskSendCodexBtn'))$('#taskSendCodexBtn').onclick=()=>void openDesktopDrawer('codex');
     if($('#taskSendTeamBtn'))$('#taskSendTeamBtn').onclick=()=>openInternalTargetDrawer('team');
