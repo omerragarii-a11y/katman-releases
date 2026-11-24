@@ -44,6 +44,7 @@
 
 /* Görev bazlı açılır-kapanır adım özeti ("4 dk çalıştı › · 2/3 adım") */
 .task-steps-pill{margin:0 0 8px}
+.message-content>.task-steps-pill{margin:8px 0 4px}
 .task-steps-pill>summary{list-style:none;display:inline-flex;align-items:center;gap:10px;padding:4px 0;cursor:pointer;user-select:none;font-size:12px;color:#8f9e90;transition:color .14s ease}
 .task-steps-pill>summary::-webkit-details-marker{display:none}
 .task-steps-pill>summary:hover{color:#dce8d8}
@@ -59,3 +60,75 @@
 .todo-panel.is-task-drawer .todo-list{padding:0;gap:7px}
 .todo-panel.is-task-drawer .todo-item{padding:2px 0;font-size:12.5px}
 .todo-panel.is-task-drawer .todo-item.todo-completed .todo-text{color:rgba(167,183,167,.6);text-decoration:none}
+
+/* Tamamlanan görev alt şeridi: adım özeti (sol) + görev öncesi -> sonrası kullanım hakları raporu (sağ) */
+.turn-meta-bar{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:8px 12px;margin:8px 0 4px}
+.turn-meta-bar>.task-steps-pill{margin:0;flex:0 1 auto}
+.turn-meta-bar>.task-steps-pill[open]{flex:1 0 100%}
+
+.turn-quota-pill{margin:0;flex:0 1 auto;max-width:100%}
+.turn-quota-pill[open]{flex:1 0 100%}
+.turn-quota-pill>summary{list-style:none;display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;padding:3px 9px 3px 8px;border-radius:999px;background:rgba(18,25,20,.88);border:1px solid rgba(190,224,132,.14);color:#b9cab6;font-size:11.5px;cursor:pointer;user-select:none;transition:background .15s ease,border-color .15s ease,color .15s ease;max-width:100%}
+.turn-quota-pill>summary::-webkit-details-marker{display:none}
+.turn-quota-pill>summary:hover,.turn-quota-pill[open]>summary{background:rgba(24,33,26,.96);border-color:rgba(210,244,122,.28);color:#e6f2df}
+.tqr-sum-eng,.tqr-sum-head{display:inline-flex;align-items:center;gap:5px;color:#dcead6;font-weight:600;white-space:nowrap}
+.tqr-sum-eng svg,.tqr-sum-head .ico{width:13px;height:13px;flex:none}
+.tqr-sum-head .ico{color:var(--lime,#c8f27b)}
+.tqr-sum-wins{display:inline-flex;flex-wrap:wrap;align-items:center;gap:5px}
+.tqr-sum-chip{display:inline-flex;align-items:center;gap:4px;padding:1.5px 7px;border-radius:999px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.07);font-size:11px;line-height:1.35;white-space:nowrap}
+.tqr-sum-chip svg{width:12px;height:12px;flex:none}
+.tqr-sum-chip b{font-weight:600;color:#d8e6d3}
+.tqr-sum-lbl{color:#8fa38e;font-weight:520}
+.tqr-sum-nums{color:#d3e2ce;font-variant-numeric:tabular-nums}
+.tqr-sum-delta{font-style:normal;font-weight:650;font-variant-numeric:tabular-nums;color:#93a792}
+.tqr-sum-chip.is-low{border-color:rgba(159,216,120,.24);background:rgba(159,216,120,.08)}
+.tqr-sum-chip.is-low .tqr-sum-delta{color:#b6ea7e}
+.tqr-sum-chip.is-med{border-color:rgba(240,195,109,.28);background:rgba(240,195,109,.09)}
+.tqr-sum-chip.is-med .tqr-sum-delta{color:#f3cb77}
+.tqr-sum-chip.is-high{border-color:rgba(240,138,108,.34);background:rgba(240,138,108,.11)}
+.tqr-sum-chip.is-high .tqr-sum-delta{color:#f69b7e}
+.tqr-sum-chip.is-reset{border-color:rgba(123,200,246,.3);background:rgba(123,200,246,.09)}
+.tqr-sum-chip.is-reset .tqr-sum-delta{color:#8ad2fa}
+.tqr-sum-chev{display:inline-flex;align-items:center;margin-left:1px;opacity:.68;transition:transform .16s ease}
+.tqr-sum-chev .ico{width:12px;height:12px}
+.turn-quota-pill[open] .tqr-sum-chev{transform:rotate(180deg);opacity:1}
+
+/* Genişletilmiş görev öncesi -> görev sonrası kullanım hakları kartı */
+.tqr-card{margin-top:8px;padding:12px 14px;border-radius:13px;border:1px solid rgba(200,233,114,.16);background:linear-gradient(180deg,rgba(17,24,19,.95) 0%,rgba(12,17,14,.98) 100%);animation:todo-in .16s ease}
+.tqr-card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding-bottom:9px;margin-bottom:10px;border-bottom:1px solid rgba(255,255,255,.07)}
+.tqr-card-title{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:620;color:#e4f0dc}
+.tqr-card-title .ico{width:14px;height:14px;color:var(--lime,#c8f27b)}
+.tqr-card-sub{font-size:11px;color:#8fa38e;white-space:nowrap}
+.tqr-engines{display:grid;gap:10px}
+.tqr-engine{display:grid;gap:7px}
+.tqr-eng-head{display:flex;align-items:center;gap:6px;font-size:12px;color:#d8e7d3}
+.tqr-eng-head svg{width:14px;height:14px;flex:none}
+.tqr-eng-head strong{font-weight:620}
+.tqr-win-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.tqr-win-grid.is-single{grid-template-columns:minmax(0,1fr)}
+.tqr-win{display:grid;gap:6px;padding:9px 11px;border-radius:10px;background:rgba(255,255,255,.028);border:1px solid rgba(255,255,255,.065)}
+.tqr-win.is-med{border-color:rgba(240,195,109,.2)}
+.tqr-win.is-high{border-color:rgba(240,138,108,.26)}
+.tqr-win.is-reset{border-color:rgba(123,200,246,.22)}
+.tqr-win-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.tqr-win-lbl{font-size:11.5px;font-weight:560;color:#a8baa7}
+.tqr-win-badge{display:inline-flex;align-items:center;gap:4px;padding:1.5px 7px;border-radius:999px;font-size:10.5px;font-weight:650;background:rgba(255,255,255,.05);color:#9ab09a}
+.tqr-win-badge .ico{width:11px;height:11px}
+.tqr-win-badge.is-low{background:rgba(159,216,120,.14);color:#baf07f}
+.tqr-win-badge.is-med{background:rgba(240,195,109,.15);color:#f5ce7c}
+.tqr-win-badge.is-high{background:rgba(240,138,108,.17);color:#f79d80}
+.tqr-win-badge.is-reset{background:rgba(123,200,246,.14);color:#8ad2fa}
+.tqr-win-nums{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.tqr-val-flow{display:inline-flex;align-items:baseline;gap:5px;font-variant-numeric:tabular-nums}
+.tqr-before{font-size:12px;color:#879b87}
+.tqr-arrow{font-size:11px;color:#627563}
+.tqr-after{font-size:14px;font-weight:700;color:#eef7e8}
+.tqr-reset-time{font-size:10.5px;color:#7d937e;white-space:nowrap}
+.tqr-bar{position:relative;height:6px;border-radius:999px;background:rgba(255,255,255,.07);overflow:hidden}
+.tqr-bar-base,.tqr-bar-delta,.tqr-bar-reset{position:absolute;top:0;bottom:0;border-radius:999px}
+.tqr-bar-base{left:0;background:rgba(154,178,144,.48)}
+.tqr-bar-delta{background:#b7eb7f;box-shadow:0 0 8px rgba(183,235,127,.45)}
+.tqr-bar-delta.is-med{background:#f3cb77;box-shadow:0 0 8px rgba(243,203,119,.45)}
+.tqr-bar-delta.is-high{background:#f69b7e;box-shadow:0 0 8px rgba(246,155,126,.48)}
+.tqr-bar-reset{left:0;background:linear-gradient(90deg,#5eb8f0,#8ad2fa)}
+@media (max-width:680px){.tqr-win-grid{grid-template-columns:minmax(0,1fr)}}

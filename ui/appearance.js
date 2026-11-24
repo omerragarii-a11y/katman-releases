@@ -426,8 +426,11 @@ export function avatarParts(agent,seated=false){
   }
 
   // ---- SAÇ STİLLERİ (10 KADIN SAÇI + 10 ERKEK SAÇI — TAMAMEN AYRI 3B MODELLER) ----
+  const effHat=hat!==undefined?hat:(fallbackAcc===1?3:fallbackAcc===2?(feminine?4:2):10);
+  const fullHat=feminine?(effHat===5||effHat===7):(effHat===0||effHat===1||effHat===4||effHat===7||effHat===9);
   const hTopY=headY+sh.h*0.44;
-  add(head,0,hTopY+0.04,-0.02,sh.w+0.07,0.14,sh.d+0.07,hair);
+  if(!fullHat)add(head,0,hTopY+0.04,-0.02,sh.w+0.07,0.14,sh.d+0.07,hair);
+  else add(head,0,hTopY-0.01,-0.02,sh.w+0.04,0.08,sh.d+0.04,hair);
   add(head,0,headY+0.03,-sh.d/2-0.025,sh.w+0.05,0.40,0.12,hairDark);
   add(head,-sh.w/2-0.02,headY+0.12,-0.06,0.085,0.22,sh.d*0.80,hair);
   add(head,sh.w/2+0.02,headY+0.12,-0.06,0.085,0.22,sh.d*0.80,hair);
@@ -454,8 +457,10 @@ export function avatarParts(agent,seated=false){
       add(head,0.01,headY-0.24,-sh.d/2-0.20,0.20,0.30,0.16,hairDark);
     }else if(cut===3){
       // 3: Şık yüksek topuz + yan perçemler
-      add(head,0,hTopY+0.19,-0.08,0.28,0.22,0.27,hairLight);
-      add(head,0,hTopY+0.10,-0.08,0.31,0.06,0.30,accent);
+      if(!fullHat){
+        add(head,0,hTopY+0.19,-0.08,0.28,0.22,0.27,hairLight);
+        add(head,0,hTopY+0.10,-0.08,0.31,0.06,0.30,accent);
+      }
       for(const s of [-1,1])add(head,s*(sh.w/2+0.02),headY+0.02,faceZ-0.02,0.06,0.26,0.06,hair);
     }else if(cut===4){
       // 4: İkili örgü
@@ -471,17 +476,21 @@ export function avatarParts(agent,seated=false){
       add(head,0,headY-0.28,-sh.d/2-0.05,sh.w+0.11,0.68,0.14,hairDark);
     }else if(cut===6){
       // 6: Yarım toplu
-      add(head,0,hTopY+0.13,-0.12,0.24,0.15,0.22,hairLight);
-      add(head,0,hTopY+0.08,-0.12,0.26,0.05,0.24,accent);
+      if(!fullHat){
+        add(head,0,hTopY+0.13,-0.12,0.24,0.15,0.22,hairLight);
+        add(head,0,hTopY+0.08,-0.12,0.26,0.05,0.24,accent);
+      }
       for(const s of [-1,1])add(head,s*(sh.w/2+0.05),headY-0.14,-0.09,0.12,0.58,0.30,hair);
       add(head,0,headY-0.22,-sh.d/2-0.05,sh.w+0.12,0.54,0.15,hairDark);
     }else if(cut===7){
       // 7: Kıvırcık hacimli
-      const curls=[[-0.25,hTopY+0.08,0.04],[0.25,hTopY+0.08,0.02],[-0.12,hTopY+0.15,0.12],[0.12,hTopY+0.16,-0.08],[0,hTopY+0.17,0.02],[-0.29,headY-0.05,-0.06],[0.29,headY-0.05,-0.06],[-0.27,headY-0.24,-0.08],[0.27,headY-0.24,-0.08]];
+      const curls=fullHat
+        ?[[-0.29,headY-0.05,-0.06],[0.29,headY-0.05,-0.06],[-0.27,headY-0.24,-0.08],[0.27,headY-0.24,-0.08]]
+        :[[-0.25,hTopY+0.08,0.04],[0.25,hTopY+0.08,0.02],[-0.12,hTopY+0.15,0.12],[0.12,hTopY+0.16,-0.08],[0,hTopY+0.17,0.02],[-0.29,headY-0.05,-0.06],[0.29,headY-0.05,-0.06],[-0.27,headY-0.24,-0.08],[0.27,headY-0.24,-0.08]];
       for(const [cx,cy,cz] of curls)add(head,cx,cy,cz,0.24,0.22,0.24,cx>0?hair:hairDark);
     }else if(cut===8){
       // 8: Pixie kısa
-      add(head,-0.10,hTopY+0.06,0.06,0.38,0.13,0.40,hairLight,0,0.08);
+      if(!fullHat)add(head,-0.10,hTopY+0.06,0.06,0.38,0.13,0.40,hairLight,0,0.08);
       add(head,-0.14,hTopY-0.03,faceZ+0.018,0.34,0.11,0.08,hair,0,-0.16);
       add(head,0.16,hTopY-0.06,faceZ+0.012,0.16,0.12,0.07,hairDark,0,0.2);
     }else{
@@ -494,53 +503,60 @@ export function avatarParts(agent,seated=false){
   }else{
     if(cut===0){
       // 0: Yana taralı klasik
-      add(head,-0.08,hTopY+0.07,0.06,0.40,0.13,0.42,hairLight,0,0.07);
+      if(!fullHat)add(head,-0.08,hTopY+0.07,0.06,0.40,0.13,0.42,hairLight,0,0.07);
       add(head,-0.12,hTopY-0.02,faceZ+0.018,0.34,0.10,0.08,hair,0,-0.12);
     }else if(cut===1){
       // 1: Modern fade (üst hacimli, yanlar kısa)
-      add(head,0,hTopY+0.11,0.04,0.44,0.16,0.44,hairLight);
+      if(!fullHat)add(head,0,hTopY+0.11,0.04,0.44,0.16,0.44,hairLight);
       add(head,0,hTopY-0.01,faceZ+0.018,0.40,0.09,0.08,hair);
     }else if(cut===2){
       // 2: Dağınık kısa (spiky/textured)
-      add(head,-0.14,hTopY+0.14,0.10,0.18,0.14,0.18,hairLight,0.2,0.18);
-      add(head,0.04,hTopY+0.17,0.04,0.22,0.17,0.20,hair,-0.12,-0.12);
-      add(head,0.18,hTopY+0.12,-0.06,0.16,0.12,0.18,hairDark,0.15,-0.18);
+      if(!fullHat){
+        add(head,-0.14,hTopY+0.14,0.10,0.18,0.14,0.18,hairLight,0.2,0.18);
+        add(head,0.04,hTopY+0.17,0.04,0.22,0.17,0.20,hair,-0.12,-0.12);
+        add(head,0.18,hTopY+0.12,-0.06,0.16,0.12,0.18,hairDark,0.15,-0.18);
+      }
       add(head,-0.03,hTopY-0.01,faceZ+0.016,0.38,0.08,0.075,hair);
     }else if(cut===3){
       // 3: Kısa tıraş (buzz)
-      add(head,0,hTopY+0.05,-0.02,sh.w+0.04,0.08,sh.d+0.04,hairDark);
+      if(!fullHat)add(head,0,hTopY+0.05,-0.02,sh.w+0.04,0.08,sh.d+0.04,hairDark);
     }else if(cut===4){
       // 4: Kıvırcık kısa (üstte bukleler)
-      for(const [cx,cy,cz] of [[-0.18,hTopY+0.12,0.08],[0.18,hTopY+0.12,0.06],[0,hTopY+0.16,0.10],[-0.10,hTopY+0.15,-0.08],[0.12,hTopY+0.14,-0.08]]){
-        add(head,cx,cy,cz,0.21,0.17,0.21,cx>=0?hair:hairLight);
+      if(!fullHat){
+        for(const [cx,cy,cz] of [[-0.18,hTopY+0.12,0.08],[0.18,hTopY+0.12,0.06],[0,hTopY+0.16,0.10],[-0.10,hTopY+0.15,-0.08],[0.12,hTopY+0.14,-0.08]]){
+          add(head,cx,cy,cz,0.21,0.17,0.21,cx>=0?hair:hairLight);
+        }
       }
     }else if(cut===5){
       // 5: Geriye taralı (pompadour)
-      add(head,0,hTopY+0.13,0.10,0.44,0.17,0.38,hairLight,0,0,-0.14);
-      add(head,0,hTopY+0.08,-0.10,0.46,0.14,0.30,hair);
+      if(!fullHat){
+        add(head,0,hTopY+0.13,0.10,0.44,0.17,0.38,hairLight,0,0,-0.14);
+        add(head,0,hTopY+0.08,-0.10,0.46,0.14,0.30,hair);
+      }
     }else if(cut===6){
       // 6: Perçemli modern
-      add(head,-0.12,hTopY+0.08,0.02,0.42,0.14,0.44,hairLight);
+      if(!fullHat)add(head,-0.12,hTopY+0.08,0.02,0.42,0.14,0.44,hairLight);
       add(head,-0.14,hTopY-0.04,faceZ+0.02,0.38,0.14,0.09,hair,0,-0.10);
       add(head,0.14,hTopY-0.02,faceZ+0.016,0.22,0.09,0.07,hairDark);
     }else if(cut===7){
       // 7: Orta dalgalı
-      add(head,0,hTopY+0.08,0.02,sh.w+0.09,0.15,sh.d+0.08,hairLight);
+      if(!fullHat)add(head,0,hTopY+0.08,0.02,sh.w+0.09,0.15,sh.d+0.08,hairLight);
       for(const s of [-1,1])add(head,s*(sh.w/2+0.048),headY+0.04,-0.04,0.11,0.30,0.36,hair);
     }else if(cut===8){
       // 8: Erkek topuzu (man bun)
-      add(head,0,hTopY+0.06,-0.04,sh.w+0.02,0.11,sh.d+0.02,hair);
+      if(!fullHat)add(head,0,hTopY+0.06,-0.04,sh.w+0.02,0.11,sh.d+0.02,hair);
       add(head,0,hTopY+0.04,-sh.d/2-0.11,0.21,0.18,0.20,hairDark);
       add(head,0,hTopY+0.04,-sh.d/2-0.06,0.23,0.05,0.14,INK);
     }else{
       // 9: Kısa afro (geometrik hacim)
-      add(head,0,hTopY+0.15,-0.01,sh.w+0.10,0.24,sh.d+0.08,hairDark);
-      add(head,0,hTopY+0.22,0.02,sh.w+0.04,0.08,sh.d+0.02,hair);
+      if(!fullHat){
+        add(head,0,hTopY+0.15,-0.01,sh.w+0.10,0.24,sh.d+0.08,hairDark);
+        add(head,0,hTopY+0.22,0.02,sh.w+0.04,0.08,sh.d+0.02,hair);
+      }
     }
   }
 
   // ---- BAŞ AKSESUARLARI (CİNSİYETE ÖZEL 10'AR MODEL + 10 = YOK) ----
-  const effHat=hat!==undefined?hat:(fallbackAcc===1?3:fallbackAcc===2?(feminine?4:2):10);
   if(feminine){
     if(effHat===0){
       // 0: İnci taç
@@ -1173,16 +1189,117 @@ export function renderCharacterCanvas(canvas,partsObj,angle,{headOnly=false}={})
   ctx.putImageData(frame,0,0);
 }
 
+// Paylaşımlı tek offscreen Three.js WebGL portre stüdyosu:
+// Tüm profil fotoğrafları ve canlı sohbet avatarları 192x192 donanım MSAA + 24-bit Z-buffer ile
+// bir kez önbelleğe üretilir; sonrasında sıfır JS/GPU döngüsüyle net ve akıcı oynatılır.
+let portraitStage=null;
+function ensurePortraitStage(){
+  if(portraitStage!==null)return portraitStage;
+  try{
+    const size=192;
+    const off=document.createElement('canvas');
+    off.width=off.height=size;
+    const renderer=new THREE.WebGLRenderer({canvas:off,alpha:true,antialias:true,preserveDrawingBuffer:true,powerPreference:'high-performance'});
+    renderer.setPixelRatio(1);
+    renderer.setSize(size,size,false);
+    renderer.setClearColor(0x000000,0);
+    renderer.outputColorSpace=THREE.SRGBColorSpace;
+    renderer.toneMapping=THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure=1.12;
+
+    const scene=new THREE.Scene();
+    const camera=new THREE.PerspectiveCamera(25,1,0.1,20);
+    scene.add(new THREE.HemisphereLight('#fff8ee','#7f9685',2.25));
+    const key=new THREE.DirectionalLight('#fff3dc',2.15);key.position.set(2.3,4.2,3.8);scene.add(key);
+    const rim=new THREE.DirectionalLight('#c9f2a5',0.85);rim.position.set(-2.8,2.4,-2.2);scene.add(rim);
+
+    const mat=new THREE.MeshStandardMaterial({roughness:0.84,metalness:0.04});
+
+    // Çalışma (work) modu için mini 3B dizüstü bilgisayar (2 alternatif kod satırı karesi)
+    const laptopGroup=new THREE.Group();
+    const laptopBase=makeInstanced([
+      part(0,0.92,0.44,0.74,0.06,0.36,'#1f2a23'),
+      part(0,0.955,0.42,0.58,0.025,0.22,'#36483b'),
+      part(0,1.16,0.60,0.74,0.44,0.05,'#19221d',-0.18),
+      part(0,1.16,0.57,0.64,0.34,0.025,'#102118',-0.18)
+    ],mat);
+    const codeA=makeInstanced([
+      part(-0.10,1.23,0.555,0.28,0.04,0.02,'#d2f87c',-0.18),
+      part(0.04,1.16,0.555,0.36,0.04,0.02,'#7fd6a4',-0.18),
+      part(-0.06,1.09,0.555,0.22,0.04,0.02,'#d2f87c',-0.18)
+    ],mat);
+    const codeB=makeInstanced([
+      part(-0.08,1.23,0.555,0.32,0.04,0.02,'#7fd6a4',-0.18),
+      part(0.02,1.16,0.555,0.34,0.04,0.02,'#99b8fa',-0.18),
+      part(-0.04,1.09,0.555,0.26,0.04,0.02,'#d2f87c',-0.18)
+    ],mat);
+    laptopGroup.add(laptopBase,codeA,codeB);
+    laptopGroup.visible=false;
+    scene.add(laptopGroup);
+
+    portraitStage={off,renderer,scene,camera,mat,laptopGroup,codeA,codeB,rig:null,rigSig:''};
+  }catch{
+    portraitStage=false;
+  }
+  return portraitStage;
+}
+
+const BASE_PORTRAIT_POSE={
+  bodyY:0,bodyRx:0,bodyRy:0,headRx:0,headRy:0,headRz:0,
+  eyeX:0,eyeY:0,browsY:0,mouthTalk:0,blink:0,
+  armLRx:0,armLRz:0.08,armRRx:0,armRRz:-0.08,legLRx:0,legRRx:0,activeProp:''
+};
+
+function renderWebGLPortrait(data,opts={}){
+  const st=ensurePortraitStage();
+  if(!st)return '';
+  const sig=JSON.stringify(data);
+  if(st.rigSig!==sig){
+    if(st.rig){st.scene.remove(st.rig.group);st.rig.group.traverse(o=>{if(o.isInstancedMesh)o.dispose()})}
+    st.rig=buildCharacterRig(data,st.mat);
+    st.scene.add(st.rig.group);
+    st.rigSig=sig;
+  }
+  const {
+    angle=-0.22,camY=1.54,camZ=3.20,lookY=1.46,
+    headRx=0,headRy=0,headRz=0,armLRx=0,armLRz=0.08,armRRx=0,armRRz=-0.08,
+    blink=false,laptop=false,codeFrame=0
+  }=opts;
+  st.rig.group.rotation.set(0,angle,0);
+  st.rig.group.position.set(0,0,0);
+  applyRigPose(st.rig,{
+    ...BASE_PORTRAIT_POSE,
+    headRx,headRy,headRz,armLRx,armLRz,armRRx,armRRz,
+    blink:blink?1:0
+  },false,0);
+  st.laptopGroup.visible=Boolean(laptop);
+  if(laptop){
+    st.laptopGroup.rotation.set(0,angle,0);
+    st.codeA.visible=codeFrame%2===0;
+    st.codeB.visible=codeFrame%2!==0;
+  }
+  st.camera.position.set(0,camY,camZ);
+  st.camera.lookAt(0,lookY,0);
+  st.renderer.render(st.scene,st.camera);
+  return st.off.toDataURL('image/png');
+}
+
 const portraits=new Map();
 export function avatar(agent={}){
   if(typeof document==='undefined'||typeof document.createElement!=='function')return '<span class="avatar voxel-portrait"></span>';
   const data=appearanceOf(agent),key=JSON.stringify(data);
   if(!portraits.has(key)){
-    const canvas=document.createElement('canvas');
-    canvas.width=canvas.height=64;
-    renderCharacterCanvas(canvas,avatarParts(data),0.26,{headOnly:true});
+    let url=renderWebGLPortrait(data,{angle:-0.24,camY:1.58,camZ:2.95,lookY:1.50,armLRz:0.06,armRRz:-0.06});
+    if(!url){
+      const hi=document.createElement('canvas');hi.width=hi.height=128;
+      renderCharacterCanvas(hi,avatarParts(data),0.26,{headOnly:true});
+      const out=document.createElement('canvas');out.width=out.height=64;
+      const octx=out.getContext('2d');
+      if(octx){octx.imageSmoothingEnabled=true;octx.imageSmoothingQuality='high';octx.drawImage(hi,0,0,64,64)}
+      url=out.toDataURL();
+    }
     if(portraits.size>=480)portraits.delete(portraits.keys().next().value);
-    portraits.set(key,canvas.toDataURL());
+    portraits.set(key,url);
   }
   return '<img class="avatar voxel-portrait" src="'+portraits.get(key)+'" alt="">';
 }
@@ -1211,7 +1328,6 @@ function buildPosedPortraitBoxes(data,{headRx=0,headRy=0,headRz=0,armLRx=0,armLR
   for(const b of raw.left||[])out.push(xformBox(b,lp,armLRx,0,armLRz));
   for(const b of raw.right||[])out.push(xformBox(b,rp,armRRx,0,armRRz));
   if(laptop){
-    // Mini 3B çalışma bilgisayarı (klavye + neon kod ekranı)
     out.push(part(0,0.92,0.42,0.72,0.06,0.36,'#1f2a23'));
     out.push(part(0,0.955,0.40,0.58,0.025,0.22,'#36483b'));
     out.push(part(0,1.16,0.58,0.72,0.44,0.05,'#19221d',-0.18));
@@ -1225,15 +1341,22 @@ function buildPosedPortraitBoxes(data,{headRx=0,headRy=0,headRz=0,armLRx=0,armLR
   return out;
 }
 
+let scratchPortrait=null;
 function renderPortraitFrame(boxes,angle,scaleMul=1.34,cy=1.48){
-  const canvas=document.createElement('canvas');
-  canvas.width=canvas.height=72;
-  const ctx=canvas.getContext('2d');
-  if(!ctx)return '';
-  const w=canvas.width,h=canvas.height;
+  if(!scratchPortrait){
+    const hi=document.createElement('canvas');hi.width=hi.height=144;
+    const hctx=hi.getContext('2d');
+    if(!hctx)return '';
+    const out=document.createElement('canvas');out.width=out.height=96;
+    const octx=out.getContext('2d');
+    const frame=hctx.createImageData(144,144);
+    scratchPortrait={hi,hctx,out,octx,frame,rgba:new Uint32Array(frame.data.buffer),depth:new Float32Array(144*144)};
+  }
+  const {hi,hctx,out,octx,frame,rgba,depth}=scratchPortrait;
+  const w=144,h=144;
   const scale=h/scaleMul;
   const c=Math.cos(angle),s=Math.sin(angle),pitch=0.14,cp=Math.cos(pitch),sp=Math.sin(pitch);
-  const frame=ctx.createImageData(w,h),rgba=new Uint32Array(frame.data.buffer),depth=new Float32Array(w*h);
+  rgba.fill(0);
   depth.fill(-Infinity);
   function tri(a,b,d,col){
     const x1=b[0]-a[0],y1=b[1]-a[1],x2=d[0]-a[0],y2=d[1]-a[1],area=x1*y2-y1*x2;
@@ -1248,7 +1371,7 @@ function renderPortraitFrame(boxes,angle,scaleMul=1.34,cy=1.48){
     }
   }
   for(const p of boxes){
-    if(p.y+p.h/2<0.76)continue;
+    if(p.y+p.h/2<0.68)continue;
     const verts=CORNERS.map(([dx,dy,dz])=>{
       let x=dx*p.w/2,y=dy*p.h/2,z=dz*p.d/2;
       if(p.rx||p.ry||p.rz)[x,y,z]=rotPoint(x,y,z,p.rx||0,p.ry||0,p.rz||0);
@@ -1264,8 +1387,15 @@ function renderPortraitFrame(boxes,angle,scaleMul=1.34,cy=1.48){
       tri(a,b,d,col);tri(a,d,e,col);
     }
   }
-  ctx.putImageData(frame,0,0);
-  return canvas.toDataURL();
+  hctx.putImageData(frame,0,0);
+  if(octx){
+    octx.clearRect(0,0,96,96);
+    octx.imageSmoothingEnabled=true;
+    octx.imageSmoothingQuality='high';
+    octx.drawImage(hi,0,0,96,96);
+    return out.toDataURL();
+  }
+  return hi.toDataURL();
 }
 
 const livingPortraits=new Map();
@@ -1276,18 +1406,26 @@ export function livingAvatar(agent={},mode='wave'){
   if(!livingPortraits.has(key)){
     let frames;
     if(mode==='work'){
-      frames=[
-        renderPortraitFrame(buildPosedPortraitBoxes(data,{headRx:0.12,headRy:-0.05,armLRx:-1.08,armLRz:0.12,armRRx:-0.82,armRRz:-0.12,laptop:true,codeFrame:0}),0.24,1.52,1.38),
-        renderPortraitFrame(buildPosedPortraitBoxes(data,{headRx:0.14,headRy:0.05,armLRx:-0.82,armLRz:0.12,armRRx:-1.08,armRRz:-0.12,laptop:true,codeFrame:1}),0.24,1.52,1.38),
-        renderPortraitFrame(buildPosedPortraitBoxes(data,{headRx:0.13,armLRx:-0.96,armLRz:0.12,armRRx:-0.96,armRRz:-0.12,blink:true,laptop:true,codeFrame:0}),0.24,1.52,1.38)
+      const poseSpecs=[
+        {headRx:0.12,headRy:-0.05,armLRx:-1.08,armLRz:0.12,armRRx:-0.82,armRRz:-0.12,laptop:true,codeFrame:0},
+        {headRx:0.14,headRy:0.05,armLRx:-0.82,armLRz:0.12,armRRx:-1.08,armRRz:-0.12,laptop:true,codeFrame:1},
+        {headRx:0.13,armLRx:-0.96,armLRz:0.12,armRRx:-0.96,armRRz:-0.12,blink:true,laptop:true,codeFrame:0}
       ];
+      frames=poseSpecs.map(ps=>
+        renderWebGLPortrait(data,{...ps,angle:-0.24,camY:1.48,camZ:3.45,lookY:1.34})
+        ||renderPortraitFrame(buildPosedPortraitBoxes(data,ps),0.24,1.52,1.38)
+      );
     }else{
-      frames=[
-        renderPortraitFrame(buildPosedPortraitBoxes(data,{headRz:0.02,armLRz:0.08,armRRz:-0.08}),0.22,1.46,1.46),
-        renderPortraitFrame(buildPosedPortraitBoxes(data,{headRz:0.02,armLRz:0.08,armRRz:-0.08,blink:true}),0.22,1.46,1.46),
-        renderPortraitFrame(buildPosedPortraitBoxes(data,{headRz:-0.07,armLRz:0.12,armRRx:-0.35,armRRz:2.42}),0.16,1.52,1.48),
-        renderPortraitFrame(buildPosedPortraitBoxes(data,{headRz:-0.11,armLRz:0.12,armRRx:-0.35,armRRz:2.82}),0.16,1.52,1.48)
+      const poseSpecs=[
+        {headRz:0.02,armLRz:0.08,armRRz:-0.08,angle:-0.22,camY:1.54,camZ:3.18,lookY:1.44,fbAngle:0.22,fbScale:1.46,fbCy:1.46},
+        {headRz:0.02,armLRz:0.08,armRRz:-0.08,blink:true,angle:-0.22,camY:1.54,camZ:3.18,lookY:1.44,fbAngle:0.22,fbScale:1.46,fbCy:1.46},
+        {headRz:-0.06,armLRz:0.12,armRRx:-0.32,armRRz:2.38,angle:-0.16,camY:1.54,camZ:3.30,lookY:1.45,fbAngle:0.16,fbScale:1.52,fbCy:1.48},
+        {headRz:-0.09,armLRz:0.12,armRRx:-0.32,armRRz:2.74,angle:-0.16,camY:1.54,camZ:3.30,lookY:1.45,fbAngle:0.16,fbScale:1.52,fbCy:1.48}
       ];
+      frames=poseSpecs.map(ps=>
+        renderWebGLPortrait(data,ps)
+        ||renderPortraitFrame(buildPosedPortraitBoxes(data,ps),ps.fbAngle,ps.fbScale,ps.fbCy)
+      );
     }
     if(livingPortraits.size>=240)livingPortraits.delete(livingPortraits.keys().next().value);
     livingPortraits.set(key,frames);

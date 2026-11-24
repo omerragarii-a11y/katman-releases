@@ -69,3 +69,63 @@ test('sessionDirectory sol panelin altına dirQuotaDock bileşenini oturum liste
   const dockIdx = html.indexOf('id="dirQuotaDock"');
   assert.ok(listIdx > 0 && dockIdx > listIdx, 'Limit kutusu oturum listesinin altında yer almalı');
 });
+
+test('parseAgyUsage Antigravity /usage JSON çıktısından 5 saatlik, haftalık ve model grubu limitlerini çıkarır', async () => {
+  const { parseAgyUsage } = require('../engine.cjs');
+  const raw = JSON.stringify({
+    status: 'SUCCESS',
+    command: {
+      name: 'usage',
+      data: {
+        groups: [
+          {
+            name: 'Gemini Models',
+            description: 'Gemini 4 Neon, Hydrogen, Flash',
+            buckets: [
+              { id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0.22, reset_time: '2026-11-28T14:00:56Z' },
+              { id: 'gemini-5h', window: '5h', remaining_fraction: 0.03, reset_time: '2026-11-23T15:55:06Z' }
+            ]
+          },
+          {
+            name: 'Claude and GPT models',
+            buckets: [
+              { id: '3p-weekly', window: 'weekly', remaining_fraction: 0.35, reset_time: '2026-11-27T23:15:47Z' },
+              { id: '3p-5h', window: '5h', remaining_fraction: 1, reset_time: '2026-11-23T20:38:21Z' }
+            ]
+          },
+          {
+            name: 'Gemini 4 Argon',
+            buckets: [
+              { id: 'gemini-argon-wtu-weekly', window: 'weekly', remaining_fraction: 0.8, reset_time: '2026-11-30T15:38:21Z' }
+            ]
+          }
+        ]
+      }
+    }
+  });
+  const parsed = parseAgyUsage(raw, 1700000000000);
+  assert.ok(parsed);
+  assert.equal(parsed.primary.usedPercent, 97);
+  assert.equal(parsed.primary.remainingPercent, 3);
+  assert.equal(parsed.primary.windowDurationMins, 300);
+  assert.equal(parsed.secondary.usedPercent, 78);
+  assert.equal(parsed.secondary.windowDurationMins, 10080);
+  assert.equal(parsed.groups.length, 3);
+  assert.deepEqual(parsed.groups.map(g => g.id), ['gemini', 'claude-gpt', 'argon']);
+  assert.equal(parsed.groups[1].primary.usedPercent, 0);
+  assert.equal(parsed.groups[1].secondary.usedPercent, 65);
+  assert.equal(parsed.groups[2].secondary.usedPercent, 20);
+
+  globalThis.localStorage = fakeStorage();
+  const { quotaDockHtml, setQuotaDockEngines } = await loadDock();
+  setQuotaDockEngines(['gemini']);
+  const html = quotaDockHtml({ engines: { gemini: { installed: true, auth: 'Bağlı', quota: parsed } } });
+  assert.match(html, /data-dq-engine="gemini"/);
+  assert.match(html, /data-dq-group="gemini"/);
+  assert.match(html, /data-dq-group="claude-gpt"/);
+  assert.match(html, /data-dq-group="argon"/);
+  assert.match(html, /%97/);
+  assert.match(html, /%78/);
+  assert.match(html, /%65/);
+  assert.match(html, /%20/);
+});

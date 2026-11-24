@@ -32,7 +32,7 @@ const TOOL_ICONS={
 };
 const ENGINE_SHORT={claude:'Claude',codex:'Codex',gemini:'Antigravity',opencode:'OpenCode'};
 const POLL_MS=900;
-let tab='engines',plugins=null,loading=false,pollTimer=0,ctx={},lastState=null;
+let tab='engines',plugins=null,projectScan=null,lastProject='',loading=false,pollTimer=0,ctx={},lastState=null;
 const pendingJobs=new Map();
 
 export const toolsTab=()=>tab;
@@ -44,17 +44,51 @@ export function toolTabs(){
  return '<nav class="page-seg tools-tabs" role="tablist">'+Object.entries(TABS).map(([k,v])=>'<button type="button" data-tools-tab="'+k+'" '+(k===tab?'aria-current="page"':'')+'>'+v+'</button>').join('')+'</nav>';
 }
 export function toolsHeadButton(){
- return tab==='code'
-  ? act('verifyAll','Tümünü denetle','shield-check','','')+' '+act('detect','Sürümleri yenile','refresh-cw','','')
-  : tab==='mcp'
-   ? act('mcpRescan','Yeniden tara','refresh-cw','','')+' '+act('mcpAdd','HTTPS sunucusu ekle','plus','','primary')
-   : '';
+ if(tab==='code'){
+  const updCount=(plugins||[]).filter(t=>t.update&&t.available).length;
+  return act('bulkUpdate',updCount?`Toplu güncelle (${updCount})`:'Toplu güncelle','download','',updCount?'mini primary':'mini')
+   +' '+act('bulkIndex','Toplu indeksle','layers','','mini')
+   +' '+act('unifyScan','Tara ve birleştir','git-merge','',projectScan?.totalActions?'mini primary':'mini')
+   +' '+act('verifyAll','Tümünü denetle','shield-check','','mini')
+   +' '+act('detect','Sürümleri yenile','refresh-cw','','mini');
+ }
+ return tab==='mcp'
+  ? act('mcpRescan','Yeniden tara','refresh-cw','','')+' '+act('mcpAdd','HTTPS sunucusu ekle','plus','','primary')
+  : '';
+}
+function scanBannerHtml(){
+ if(!projectScan||!projectScan.totalActions)return '';
+ const parts=[];
+ if(projectScan.externalMemories?.some(m=>!m.alreadyMerged)){
+  const cnt=projectScan.externalMemories.filter(m=>!m.alreadyMerged).length;
+  parts.push(`${cnt} harici hafıza havuzu`);
+ }
+ if(projectScan.existingIndexes?.some(x=>!x.linked)){
+  const list=projectScan.existingIndexes.filter(x=>!x.linked).map(x=>x.rel).join(', ');
+  parts.push(`mevcut indeks (${list})`);
+ }
+ if(projectScan.linkableGlobal?.length){
+  parts.push(`${projectScan.linkableGlobal.length} global kurulu araç`);
+ }
+ if(projectScan.duplicateTools?.length){
+  parts.push(`${projectScan.duplicateTools.length} çift kurulum`);
+ }
+ if(!parts.length)return '';
+ return `<section class="panel tool-unify-banner" role="region" aria-label="Proje tarama önerisi">
+  <div class="tool-unify-ico">${icon('git-merge')}</div>
+  <div class="tool-unify-copy">
+   <strong>Bu projede önceden kurulmuş araç veya hafıza tespit edildi</strong>
+   <small>Üst üste ikinci kurulum yapmak yerine tek kaynağa birleştirebilirsin: <b>${esc(parts.join(' · '))}</b></small>
+  </div>
+  <div class="tool-unify-acts">${act('unifyScan','İncele ve tekilleştir','sparkles','','mini primary')}</div>
+ </section>`;
 }
 export function toolsBody(s){
  lastState=s||lastState;
+ if(s?.project&&s.project!==lastProject){lastProject=s.project;plugins=null;projectScan=null}
  if(tab==='mcp')return mcpView(s);
  if(!plugins){void load();return '<p class="info-text tools-loading">Araçlar algılanıyor…</p>'}
- return '<div class="grid-cards tools-grid">'+plugins.map(toolCard).join('')+'</div>';
+ return scanBannerHtml()+'<div class="grid-cards tools-grid">'+plugins.map(toolCard).join('')+'</div>';
 }
 
 function engineChips(t){
@@ -65,8 +99,9 @@ function engineChips(t){
  }).join('')+'</div>';
 }
 function statusChips(t){
- const out=[t.available?chip('Kurulu · '+(t.localInstalled&&t.globalInstalled?'global + proje':t.source==='global'?'global':'proje'),'tint'):chip('Eksik','warn')];
+ const out=[t.available?chip(t.duplicateInstall?'Çift kurulum · global + proje':'Kurulu · '+(t.source==='global'?'global':'proje'),t.duplicateInstall?'hot':'tint'):chip('Eksik','warn')];
  if(t.available)out.push(t.linked?chip('Projede aktif','tint'):chip('Projeye bağlı değil'));
+ if(t.existingIndex)out.push(chip('Mevcut indeks · '+t.existingIndex,'tint'));
  if(t.version)out.push(chip(t.version.startsWith('v')||!/^\d/.test(t.version)?t.version:'v'+t.version));
  if(t.latest)out.push(t.update?chip('Güncelleme var · v'+t.latest,'hot'):chip('Güncel','tint'));
  if(t.last)out.push(chip('Son indeks · '+stamp(t.last)));
@@ -82,8 +117,8 @@ function toolActions(t){
  const id='data-id="'+esc(t.id)+'"',b=[];
  const live=effectiveBusy(t);
  if(live){
-  const labelText=live.kind==='index'?'İndeksleniyor':'Kuruluyor';
-  return '<div class="tool-progress is-live"><span class="spin">'+icon('refresh-cw')+'</span><div class="tool-progress-copy"><strong>'+esc(labelText)+'</strong><small>'+esc(live.stage||'Kurulum başlatılıyor…')+'</small></div>'+act('cancel','İptal','x',id)+'</div>';
+  const labelText=live.kind==='index'?'İndeksleniyor':live.kind==='upgrade'?'Güncelleniyor':'Kuruluyor';
+  return '<div class="tool-progress is-live"><span class="spin">'+icon('refresh-cw')+'</span><div class="tool-progress-copy"><strong>'+esc(labelText)+'</strong><small>'+esc(live.stage||'İşlem başlatılıyor…')+'</small></div>'+act('cancel','İptal','x',id)+'</div>';
  }
  if(!t.available){
   b.push(act('installMenu','Kur…','download',id,'mini primary'));
@@ -97,17 +132,22 @@ function toolActions(t){
   b.push(act('folder','Klasörü aç','folder-open',id),act('unlink','Devre dışı bırak','unlink',id));
  }
  b.push(act('verify','Denetle','shield-check',id));
- if(t.available)b.push(act('check','Güncellemeyi denetle','download',id));
- if(t.update&&t.source==='proje')b.push(act('update','Güncelle','download',id,'mini primary'));
+ if(t.available&&t.update)b.push(act('upgrade','Güncelle'+(t.latest?' · v'+t.latest:''),'download',id,'mini primary'));
+ else if(t.available)b.push(act('check','Güncellemeyi denetle','download',id));
  return '<div class="row tool-actions">'+b.join(' ')+'</div>';
 }
 const copyLine=(text,title='Kopyala')=>'<div class="tool-cmd"><code>'+esc(text)+'</code>'+act('copy',title,'copy','data-copy="'+esc(text)+'"')+'</div>';
 function toolCard(t){
  const live=effectiveBusy(t);
- return '<article class="panel card tool-card'+(live?' is-installing':'')+'" data-tool="'+esc(t.id)+'"><div class="cardtop"><div class="square">'+icon(TOOL_ICONS[t.id]||'network')+'</div><div class="grow"><h2>'+esc(NAMES[t.id]||t.id)+'</h2><small>'+esc(ABOUT[t.id]||'')+'</small></div></div>'
+ const cornerBadge=t.available&&t.update
+  ? `<span class="tool-ver-pill is-update" title="Yeni sürüm mevcut: v${esc(t.latest)}">Yeni sürüm · v${esc(t.latest)}</span>`
+  : (t.available&&t.checkedAt
+   ? '<span class="tool-ver-pill is-ok" title="Sürüm güncel">✓ Güncel</span>'
+   : '');
+ return '<article class="panel card tool-card'+(live?' is-installing':'')+(t.update?' has-update':'')+'" data-tool="'+esc(t.id)+'"><div class="cardtop"><div class="square">'+icon(TOOL_ICONS[t.id]||'network')+'</div><div class="grow"><h2>'+esc(NAMES[t.id]||t.id)+'</h2><small>'+esc(ABOUT[t.id]||'')+'</small></div>'+cornerBadge+'</div>'
   +statusChips(t)
   +(t.path?'<small class="plugin-location mono" title="'+esc(t.path)+'">'+esc(t.path)+'</small>':'')
-  +(t.update&&t.source==='global'?'<div class="tagline">GÜNCELLEME KOMUTU</div><small>Katman global kurulumu değiştirmez. Komutu kendi terminalinde çalıştır.</small>'+copyLine(t.updateCommand):'')
+  +(t.update&&t.source==='global'&&t.updateCommand?'<details class="tool-mcp"><summary>Elle güncelleme komutu</summary>'+copyLine(t.updateCommand)+'</details>':'')
   +(t.mcp?.length?'<details class="tool-mcp"><summary>MCP / CLI bağlama komutları</summary><small>İstersen elle terminalde de çalıştırabilirsin.</small>'+t.mcp.map(m=>'<div class="tagline">'+esc(m.cli)+'</div>'+copyLine(m.command)).join('')+'</details>':'')
   +toolActions(t)
   +(t.error?'<div class="work-error">'+esc(t.error)+'</div>':'')+'</article>';
@@ -123,7 +163,12 @@ function mcpView(s){
 
 async function load(detect=false){
  if(loading)return;loading=true;
- try{if(detect||!plugins)await ctx.api('memoryToolsDetect',{force:detect});plugins=await ctx.api('memoryPlugins')}
+ try{
+  if(detect||!plugins)await ctx.api('memoryToolsDetect',{force:detect});
+  const [listRes,scanRes]=await Promise.all([ctx.api('memoryPlugins'),ctx.api('memoryToolsScan').catch(()=>null)]);
+  plugins=listRes;
+  if(scanRes)projectScan=scanRes;
+ }
  catch(e){ctx.toast?.(ctx.errorMsg?ctx.errorMsg(e):e.message)}
  finally{loading=false;schedulePoll();ctx.rerender?.()}
 }
@@ -215,7 +260,7 @@ async function openVerifyAllModal(){
       <button type="button" class="mini" data-va-scope="project">Sadece Proje</button>
       <button type="button" class="mini" data-va-scope="global">Sadece Global</button>
     </div>
-    <div id="toolVerifyAllOut"><div class="tool-progress is-live"><span class="spin">${icon('refresh-cw')}</span><div class="tool-progress-copy"><strong>9 araç denetleniyor…</strong><small>Proje içi ve global kurulumlar canlı test ediliyor</small></div></div></div>
+    <div id="toolVerifyAllOut"><div class="tool-progress is-live"><span class="spin">${icon('refresh-cw')}</span><div class="tool-progress-copy"><strong>8 araç denetleniyor…</strong><small>Proje içi ve global kurulumlar canlı test ediliyor</small></div></div></div>
   </div>`,
   btn('close','Kapat','','mini'),
   null,{glyph:'shield-check',kind:'tool-verify'});
@@ -223,7 +268,7 @@ async function openVerifyAllModal(){
  const runAll=async scope=>{
   const form=document.querySelector('#form'),out=document.querySelector('#toolVerifyAllOut');
   form?.querySelectorAll('[data-va-scope]').forEach(b=>b.classList.toggle('primary',b.dataset.vaScope===scope));
-  if(out)out.innerHTML=`<div class="tool-progress is-live"><span class="spin">${icon('refresh-cw')}</span><div class="tool-progress-copy"><strong>9 araç denetleniyor…</strong><small>Lütfen bekle…</small></div></div>`;
+  if(out)out.innerHTML=`<div class="tool-progress is-live"><span class="spin">${icon('refresh-cw')}</span><div class="tool-progress-copy"><strong>8 araç denetleniyor…</strong><small>Lütfen bekle…</small></div></div>`;
   try{
    const data=await ctx.api('memoryToolVerify',{all:true,scope});
    const rows=(data.results||[]).map(r=>{
@@ -242,10 +287,229 @@ async function openVerifyAllModal(){
  void runAll('both');
 }
 
+async function openBulkIndexModal(){
+ if(!plugins)await load();
+ const indexables=(plugins||[]).filter(t=>t.indexable!==false);
+ const rows=indexables.map(t=>{
+  const can=Boolean(t.available);
+  const sub=!can?'Kurulu değil · önce aracı kur':(t.summary?.nodes?`${t.summary.nodes.toLocaleString('tr-TR')} düğüm · ${(t.summary.edges||0).toLocaleString('tr-TR')} bağ${t.last?' · Son: '+stamp(t.last):''}`:(t.last?'Son indeks: '+stamp(t.last):'Henüz indekslenmedi'));
+  return `<label class="tool-install-eng${!can?' is-done':''}">
+   <input type="checkbox" name="ids" value="${esc(t.id)}" ${can?'checked':'disabled'}>
+   <span class="grow"><b>${esc(NAMES[t.id]||t.id)}</b><small>${esc(sub)}</small></span>
+   <span class="tool-eng-pill${t.last?' is-on':''}">${!can?'Eksik':t.last?'Güncelle':'İndeksle'}</span>
+  </label>`;
+ }).join('');
+ const anyReady=indexables.some(t=>t.available);
+ modal('Toplu indeksleme',`<div class="fields">
+   <p class="info-text">Desteklenen kod grafiği ve sembol araçlarını seçerek tek seferde indeksleyebilirsin. İndeksler doğrudan proje kökünde güncellenir (bağlı olmayan kurulu araçlar otomatik bağlanır).</p>
+   <div class="ctm-bulk">
+    <span class="ctm-bulk-info">${indexables.filter(t=>t.available).length} / ${indexables.length} araç indekslemeye hazır</span>
+    <div class="ctm-bulk-acts">
+     <button type="button" class="mini" data-bulk-pick="all">Tümünü seç</button>
+     <button type="button" class="mini" data-bulk-pick="none">Temizle</button>
+    </div>
+   </div>
+   <div class="tool-unify-list">${rows}</div>
+  </div>`,
+  btn('close','Vazgeç','','mini')+(anyReady?'<button type="submit" class="primary">'+icon('layers')+'<span>Seçilenleri indeksle</span></button>':''),
+  anyReady?async f=>{
+   const ids=f.getAll('ids').map(String);
+   if(!ids.length)throw Error('İndekslenecek en az bir araç seç.');
+   for(const tid of ids)pendingJobs.set(tid,{kind:'index',stage:'Toplu indeksleme sırada…'});
+   ctx.rerender?.();schedulePoll();
+   try{
+    const res=await ctx.api('memoryToolsBulkIndex',{ids});
+    plugins=res.tools||plugins;
+    const okCount=(res.results||[]).filter(r=>r.ok).length;
+    const failCount=(res.results||[]).filter(r=>!r.ok).length;
+    ctx.toast?.(failCount?`${okCount} araç indekslendi, ${failCount} araçta hata oluştu.`:`${okCount} araç başarıyla indekslendi.`);
+   }finally{
+    for(const tid of ids)pendingJobs.delete(tid);
+    await load();
+   }
+  }:null,{glyph:'layers',kind:'tools'});
+
+ const form=document.querySelector('#form');
+ form?.querySelectorAll('[data-bulk-pick]').forEach(b=>{
+  b.onclick=()=>{const on=b.dataset.bulkPick==='all';form.querySelectorAll('input[name="ids"]:not(:disabled)').forEach(i=>i.checked=on)};
+ });
+}
+
+async function openBulkUpdateModal(){
+ modal('Toplu güncelleme · Sürüm taraması',`<div class="fields">
+   <div id="toolBulkUpdOut"><div class="tool-progress is-live"><span class="spin">${icon('refresh-cw')}</span><div class="tool-progress-copy"><strong>Güncellemeler taranıyor…</strong><small>Tüm kurulu kod araçlarının son sürümleri kontrol ediliyor</small></div></div></div>
+   <div id="toolBulkUpdLive" hidden></div>
+  </div>`,
+  btn('close','Kapat','','mini')+'<button type="submit" id="toolBulkUpdBtn" class="primary" hidden>'+icon('download')+'<span>Seçilenleri güncelle</span></button>',
+  async f=>{
+   const ids=f.getAll('ids').map(String);
+   if(!ids.length)throw Error('Güncellenecek en az bir araç seç.');
+   for(const tid of ids)pendingJobs.set(tid,{kind:'upgrade',stage:'Toplu güncelleme sırada…'});
+   const liveHost=document.querySelector('#toolBulkUpdLive'),subBtn=document.querySelector('#toolBulkUpdBtn'),form=document.querySelector('#form');
+   if(subBtn)subBtn.innerHTML=`<span class="spin">${icon('refresh-cw')}</span><span>Güncelleniyor…</span>`;
+   form?.querySelectorAll('input[name="ids"],[data-bulk-upd-pick]').forEach(el=>el.disabled=true);
+   const renderLiveModal=listData=>{
+    if(!liveHost||!liveHost.isConnected)return;
+    liveHost.hidden=false;
+    const byId=new Map((listData||plugins||[]).map(t=>[t.id,t]));
+    const active=ids.map(id=>byId.get(id)).find(t=>t?.busy==='upgrade'||t?.busy==='install');
+    const stageTxt=active?`${NAMES[active.id]||active.id}: ${active.stage||'Güncelleniyor…'}`:`${ids.map(id=>NAMES[id]||id).join(', ')} güncelleniyor…`;
+    liveHost.innerHTML=`<div class="tool-progress is-live"><span class="spin">${icon('refresh-cw')}</span><div class="tool-progress-copy"><strong>Seçilen araçlar güncelleniyor… (${ids.length} araç)</strong><small>${esc(stageTxt)}</small></div></div>`;
+    for(const tid of ids){
+     const pill=form?.querySelector(`[data-upd-pill="${tid}"]`);
+     const t=byId.get(tid);
+     if(pill&&t){
+      if(t.busy){pill.className='tool-ver-pill is-update';pill.textContent=t.stage?.includes('sırada')?'Sırada…':'Güncelleniyor…'}
+      else if(!t.update){pill.className='tool-ver-pill is-ok';pill.textContent='✓ Güncellendi'}
+     }
+    }
+   };
+   renderLiveModal(plugins);
+   const modalPoll=setInterval(async()=>{
+    try{
+     const listRes=await ctx.api('memoryPlugins');
+     plugins=listRes;
+     renderLiveModal(listRes);
+     ctx.rerender?.();
+    }catch{}
+   },700);
+   ctx.rerender?.();schedulePoll();
+   try{
+    const res=await ctx.api('memoryToolsBulkUpgrade',{ids});
+    plugins=res.tools||plugins;
+    const okCount=(res.results||[]).filter(r=>r.ok).length;
+    const failCount=(res.results||[]).filter(r=>!r.ok).length;
+    ctx.toast?.(failCount?`${okCount} araç güncellendi, ${failCount} araçta hata oluştu.`:`${okCount} araç başarıyla güncellendi.`);
+   }finally{
+    clearInterval(modalPoll);
+    for(const tid of ids)pendingJobs.delete(tid);
+    await load(true);
+   }
+  },{glyph:'download',kind:'tools'});
+
+ try{
+  const checked=await ctx.api('memoryToolsCheckAll');
+  plugins=checked.tools||plugins;
+  ctx.rerender?.();
+  const out=document.querySelector('#toolBulkUpdOut'),subBtn=document.querySelector('#toolBulkUpdBtn');
+  if(!out||!out.isConnected)return;
+  const available=(plugins||[]).filter(t=>t.available);
+  const updatable=available.filter(t=>t.update);
+  const current=available.filter(t=>!t.update);
+  const row=(t,isUpd)=>`<label class="tool-install-eng${isUpd?'':' is-done'}">
+   <input type="checkbox" name="ids" value="${esc(t.id)}" ${isUpd?'checked':''}>
+   <span class="grow"><b>${esc(NAMES[t.id]||t.id)}</b><small class="mono">${esc(t.version||'kurulu')}${isUpd&&t.latest?' → v'+esc(t.latest):t.latest?' · son: v'+esc(t.latest):''} · ${t.source==='global'?'global':'proje'}</small></span>
+   <span class="${isUpd?'tool-ver-pill is-update':'tool-ver-pill is-ok'}" data-upd-pill="${esc(t.id)}">${isUpd?'Yeni sürüm':'✓ Güncel'}</span>
+  </label>`;
+  out.innerHTML=`
+   <div class="ctm-bulk">
+    <span class="ctm-bulk-info">${updatable.length?`<b>${updatable.length} araç</b> için yeni sürüm bulundu`:'Tüm kurulu araçlar güncel görünüyor'} (${available.length} araç tarandı)</span>
+    <div class="ctm-bulk-acts">
+     <button type="button" class="mini" data-bulk-upd-pick="updates">Yalnız yeni sürümler</button>
+     <button type="button" class="mini" data-bulk-upd-pick="all">Tümü</button>
+     <button type="button" class="mini" data-bulk-upd-pick="none">Temizle</button>
+    </div>
+   </div>
+   ${updatable.length?`<div class="tagline">GÜNCELLEME MEVCUT (${updatable.length})</div><div class="tool-unify-list">${updatable.map(t=>row(t,true)).join('')}</div>`:''}
+   ${current.length?`<div class="tagline">GÜNCEL ARAÇLAR (${current.length})</div><div class="tool-unify-list">${current.map(t=>row(t,false)).join('')}</div>`:''}`;
+  if(subBtn)subBtn.hidden=!available.length;
+  const form=document.querySelector('#form');
+  const syncBtn=()=>{if(subBtn)subBtn.disabled=![...(form?.querySelectorAll('input[name="ids"]:checked')||[])].length};
+  form?.querySelectorAll('[data-bulk-upd-pick]').forEach(b=>{
+   b.onclick=()=>{
+    const mode=b.dataset.bulkUpdPick;
+    const updIds=new Set(updatable.map(x=>x.id));
+    form.querySelectorAll('input[name="ids"]').forEach(i=>{i.checked=mode==='all'?true:mode==='updates'?updIds.has(i.value):false});
+    syncBtn();
+   };
+  });
+  form?.querySelectorAll('input[name="ids"]').forEach(i=>i.onchange=syncBtn);
+  syncBtn();
+ }catch(err){
+  const out=document.querySelector('#toolBulkUpdOut');
+  if(out&&out.isConnected)out.innerHTML=`<div class="work-error">${esc(ctx.errorMsg?ctx.errorMsg(err):err.message)}</div>`;
+ }
+}
+
+async function openUnifyModal(){
+ let scan=projectScan;
+ try{scan=await ctx.api('memoryToolsScan');projectScan=scan}catch(err){return ctx.toast?.(ctx.errorMsg?ctx.errorMsg(err):err.message)}
+
+ const mems=scan.externalMemories||[];
+ const idxs=scan.existingIndexes||[];
+ const linkable=scan.linkableGlobal||[];
+ const dupes=scan.duplicateTools||[];
+
+ const memSection=mems.length?`<section class="tool-unify-sec">
+   <div class="tagline">HARİCİ PROJE HAFIZALARI · TEK HAVUZA AKTARIM</div>
+   <div class="tool-unify-list">${mems.map(m=>`<label class="tool-install-eng${m.alreadyMerged?' is-done':''}">
+     <input type="checkbox" name="mergeMemories" value="${esc(m.id)}" ${m.alreadyMerged?'':'checked'}>
+     <span class="grow"><b>${esc(m.label)}</b><small class="mono">${esc(m.rel)} · ${m.totalNotes} not${m.alreadyMerged?' (tamamı Katman hafızasında var)':` (+${m.newNotes} yeni not aktarılacak)`}</small></span>
+     <span class="tool-eng-pill${m.alreadyMerged?' is-on':''}">${m.alreadyMerged?'✓ Birleşik':'Aktar'}</span>
+   </label>`).join('')}</div>
+   <label class="checkrow tool-reinstall-opt"><input type="checkbox" name="archiveExternal" value="1"><span>Aktarım sonrası eski harici hafıza klasörünü <code>Katman Office/arsiv-hafiza</code> içine taşı (projede tek hafıza kalsın)</span></label>
+ </section>`:'';
+
+ const idxSection=idxs.length?`<section class="tool-unify-sec">
+   <div class="tagline">MEVCUT PROJE İNDEKSLERİ · İKİNCİ KOPYA OLUŞTURMADAN DEVRAL</div>
+   <div class="tool-unify-list">${idxs.map(x=>`<label class="tool-install-eng${x.linked?' is-done':''}">
+     <input type="checkbox" name="linkTools" value="${esc(x.id)}" ${x.linked?'disabled':'checked'}>
+     <span class="grow"><b>${esc(NAMES[x.id]||x.id)}</b><small class="mono">${esc(x.rel)} klasörü bulundu · doğrudan Katman\'a bağlanır, kopya üretilmez</small></span>
+     <span class="tool-eng-pill${x.linked?' is-on':''}">${x.linked?'✓ Bağlı':'Devral'}</span>
+   </label>`).join('')}</div>
+ </section>`:'';
+
+ const dupeSection=dupes.length?`<section class="tool-unify-sec">
+   <div class="tagline">ÇİFT KURULUMLAR (GLOBAL + PROJE) · TEK KAYNAĞA DÜŞÜR</div>
+   <div class="tool-unify-list">${dupes.map(d=>`<label class="tool-install-eng">
+     <input type="checkbox" name="dedupeTools" value="${esc(d.id)}" checked>
+     <span class="grow"><b>${esc(NAMES[d.id]||d.id)}</b><small class="mono">Proje kopyası (${esc(d.localDir)}) temizlenir · tek global kurulum kullanılır</small></span>
+     <span class="badge tool-chip hot">Tekilleştir</span>
+   </label>`).join('')}</div>
+ </section>`:'';
+
+ const idxIds=new Set(idxs.map(x=>x.id));
+ const pureGlobal=linkable.filter(t=>!idxIds.has(t.id));
+ const globalSection=pureGlobal.length?`<section class="tool-unify-sec">
+   <div class="tagline">GLOBAL KURULU ARAÇLAR · YENİDEN KURMADAN PROJEYE BAĞLA</div>
+   <div class="tool-unify-list">${pureGlobal.map(t=>`<label class="tool-install-eng">
+     <input type="checkbox" name="linkTools" value="${esc(t.id)}" checked>
+     <span class="grow"><b>${esc(NAMES[t.id]||t.id)}</b><small class="mono">${esc(t.path||'')}</small></span>
+     <span class="tool-eng-pill is-on">Global hazır</span>
+   </label>`).join('')}</div>
+ </section>`:'';
+
+ const emptyBody=!memSection&&!idxSection&&!dupeSection&&!globalSection
+  ?`<div class="tool-all-installed-note">Bu projede birleştirilecek ek kurulum, çift kopya veya aktarılmamış harici hafıza bulunmadı. Tüm bağlı araçlar zaten tek kaynaktan temiz çalışıyor.</div>`
+  :`<p class="info-text">Proje taramasında aşağıdakiler bulundu. Onayladığın öğeler üst üste ikinci kurulum yapılmadan tek kaynak altında Katman'a bağlanır:</p>${memSection}${idxSection}${dupeSection}${globalSection}`;
+
+ const hasActionable=Boolean(mems.some(m=>!m.alreadyMerged)||idxs.some(x=>!x.linked)||dupes.length||pureGlobal.length);
+ modal('Projeyi tara ve tekilleştir',`<div class="fields">${emptyBody}</div>`,
+  btn('close','Kapat','','mini')+(hasActionable?'<button type="submit" class="primary">'+icon('git-merge')+'<span>Seçilenleri birleştir ve tekilleştir</span></button>':''),
+  hasActionable?async f=>{
+   const linkTools=[...new Set(f.getAll('linkTools').map(String))];
+   const dedupeTools=[...new Set(f.getAll('dedupeTools').map(String))];
+   const mergeMemories=[...new Set(f.getAll('mergeMemories').map(String))];
+   const archiveExternal=f.has('archiveExternal');
+   if(!linkTools.length&&!dedupeTools.length&&!mergeMemories.length)throw Error('En az bir öğe seç.');
+   const res=await ctx.api('memoryToolsUnify',{linkTools,dedupeTools,mergeMemories,archiveExternal});
+   plugins=res.tools||plugins;
+   projectScan=res.scan||null;
+   const msgParts=[];
+   if(res.summary?.linked?.length)msgParts.push(`${res.summary.linked.length} araç tek kaynaktan bağlandı`);
+   if(res.summary?.deduped?.length)msgParts.push(`${res.summary.deduped.length} çift kurulum temizlendi`);
+   if(res.summary?.notesImported)msgParts.push(`${res.summary.notesImported} not Katman hafızasına aktarıldı`);
+   else if(res.summary?.mergedMemories?.length)msgParts.push('harici hafıza senkronlandı');
+   ctx.toast?.(msgParts.length?msgParts.join(' · ')+'.':'Birleştirme tamamlandı.');
+   ctx.rerender?.();
+  }:null,{glyph:'git-merge',kind:'tools'});
+}
+
 function openInstallModal(tool){
  const name=NAMES[tool.id]||tool.id;
  const engMap=tool.engines||{};
  const missingCount=Object.keys(ENGINE_SHORT).filter(k=>!engMap[k]).length;
+ const hasGlobal=Boolean(tool.globalInstalled);
  const engineRows=Object.entries(ENGINE_SHORT).map(([k,lbl])=>{
   const cliInstalled=lastState?.engines?.[k]?.installed;
   const already=Boolean(engMap[k]);
@@ -267,17 +531,26 @@ function openInstallModal(tool){
     </select></label>`
   : '';
 
+ const existingGlobalNote=hasGlobal
+  ? `<div class="tool-all-installed-note">Bu araç bilgisayarında zaten global kurulu (<code>${esc(tool.globalPath||tool.path||'')}</code>). Üst üste ikinci kurulum yerine mevcut kurulumu projeye bağlaman önerilir.</div>`
+  : '';
+
  modal(name+' · Kurulum seçenekleri',`<div class="fields">
    <p class="info-text">${esc(ABOUT[tool.id]||'')}</p>
+   ${existingGlobalNote}
    ${profilePicker}
    <div class="tool-install-scopes">
+    ${hasGlobal?`<label class="tool-scope-opt">
+     <input type="radio" name="scope" value="auto" checked>
+     <span><strong>Mevcut global kurulumu projeye bağla (Önerilen · Çift kurulum yapmaz)</strong><small>İkinci bir kopya indirmez; mevcut global aracı${tool.existingIndex?` ve projedeki ${esc(tool.existingIndex)} indeksini`:''} tek kaynak olarak projeye bağlar.</small></span>
+    </label>`:''}
     <label class="tool-scope-opt">
-     <input type="radio" name="scope" value="project" checked>
-     <span><strong>Projeye kur (Önerilen · Tüm modeller kullanır) ${tool.localInstalled?'<em class="tool-inline-ok">✓ Projede kurulu</em>':''}</strong><small>Doğrudan bu projenin <code>Katman Office/eklentiler/${esc(tool.id)}</code> klasörüne kurar ve 4 motorun tamamında aktif eder.</small></span>
+     <input type="radio" name="scope" value="project" ${hasGlobal?'':'checked'}>
+     <span><strong>Projeye ${hasGlobal?'ayrı kopya ':''}kur ${tool.localInstalled?'<em class="tool-inline-ok">✓ Projede kurulu</em>':''}</strong><small>Bu projenin <code>Katman Office/eklentiler/${esc(tool.id)}</code> klasörüne ayrı yerel kopya kurar.${hasGlobal?' (Zaten global kurulu olduğu için genelde gerekmez.)':''}</small></span>
     </label>
     <label class="tool-scope-opt">
      <input type="radio" name="scope" value="global">
-     <span><strong>Global kur (Yalnız eksik seçili motorlara kurar)</strong><small>Aşağıda seçeceğin motorların global klasör ve yapılandırma dosyalarına kurulum yapar.</small></span>
+     <span><strong>Global kur (Yalnız eksik seçili motorlara ekle)</strong><small>Aşağıda seçeceğin motorların global klasör ve yapılandırma dosyalarına bağlar.</small></span>
     </label>
    </div>
    <div id="toolGlobalEnginesBox" class="fields" hidden>
@@ -308,7 +581,7 @@ function openInstallModal(tool){
     const job=ctx.api('memoryTool',{id:tool.id,mode:'install',scope,engines,reinstall,profile});
     setTimeout(()=>load(),250);
     await job;
-    ctx.toast?.(scope==='global'?`${name} seçili motorlara global kuruldu.`:`${name} projeye kuruldu ve tüm motorlar için aktif edildi.`);
+    ctx.toast?.(scope==='global'?`${name} seçili motorlara global kuruldu.`:scope==='auto'?`${name} mevcut global kurulumuyla projeye bağlandı.`:`${name} projeye kuruldu ve tüm motorlar için aktif edildi.`);
    }finally{
     pendingJobs.delete(tool.id);
     await load(true);
@@ -339,12 +612,26 @@ function openInstallModal(tool){
 
 async function onClick(e){
  const t=e.target.closest('[data-tools-tab]');
- if(t){tab=t.dataset.toolsTab;if(tab==='code')schedulePoll();return ctx.rerender?.()}
+ if(t){tab=t.dataset.toolsTab;if(tab==='code')void load();return ctx.rerender?.()}
  const b=e.target.closest('[data-tools]');if(!b)return;
  const op=b.dataset.tools,id=b.dataset.id;
  try{
   if(op==='copy'){await navigator.clipboard.writeText(b.dataset.copy);return ctx.toast?.('Komut kopyalandı.')}
-  if(op==='detect'){plugins=null;ctx.rerender?.();return await load(true)}
+  if(op==='detect'){
+   b.disabled=true;
+   ctx.toast?.('Sürümler ve güncellemeler taranıyor…');
+   try{
+    const res=await ctx.api('memoryToolsCheckAll');
+    plugins=res.tools||plugins;
+    projectScan=await ctx.api('memoryToolsScan').catch(()=>projectScan);
+    const updCnt=(plugins||[]).filter(x=>x.update&&x.available).length;
+    ctx.toast?.(updCnt?`Sürümler yenilendi · ${updCnt} araçta yeni sürüm var.`:'Sürümler yenilendi · tüm kurulu araçlar güncel.');
+   }finally{b.disabled=false;ctx.rerender?.()}
+   return;
+  }
+  if(op==='bulkIndex')return openBulkIndexModal();
+  if(op==='bulkUpdate')return openBulkUpdateModal();
+  if(op==='unifyScan')return openUnifyModal();
   if(op==='verifyAll')return openVerifyAllModal();
   if(op==='verify')return openVerifyModal(id);
   if(op==='mcpRescan'){b.disabled=true;await ctx.api('rescanCapabilities',{});ctx.toast?.('Yetenekler, eklentiler ve MCP sunucuları yeniden tarandı.');return ctx.rerender?.()}
@@ -359,19 +646,19 @@ async function onClick(e){
   }
   b.disabled=true;
   if(op==='auto'){const cur=plugins?.find(x=>x.id===id);await ctx.api('memoryTool',{id,mode:'auto',value:!cur?.auto});return await load()}
-  if(op==='check'){const r=await ctx.api('memoryTool',{id,mode:'check'});ctx.toast?.(r.update?'Güncelleme var: v'+r.latest:'Güncel: v'+(r.version||r.latest));return await load()}
-  if(['install','update','index'].includes(op)){
-   pendingJobs.set(id,{kind:op==='index'?'index':'install',stage:op==='index'?'İndeksleme başlatılıyor…':'Kurulum başlatılıyor…'});
+  if(op==='check'){const r=await ctx.api('memoryTool',{id,mode:'check'});ctx.toast?.(r.update?'Yeni sürüm mevcut: v'+r.latest:'Güncel: v'+(r.version||r.latest));return await load()}
+  if(['install','update','upgrade','index'].includes(op)){
+   pendingJobs.set(id,{kind:op==='index'?'index':op==='upgrade'?'upgrade':'install',stage:op==='index'?'İndeksleme başlatılıyor…':op==='upgrade'?'Yeni sürüme güncelleniyor…':'Kurulum başlatılıyor…'});
    ctx.rerender?.();
    schedulePoll();
    try{
     const job=ctx.api('memoryTool',{id,mode:op});
     setTimeout(()=>load(),250);
     await job;
-    ctx.toast?.(op==='index'?'İndeks tamamlandı.':'Araç hazır.');
+    ctx.toast?.(op==='index'?'İndeks tamamlandı.':op==='upgrade'?'Araç güncellendi.':'Araç hazır.');
    }finally{
     pendingJobs.delete(id);
-    await load();
+    await load(op==='upgrade'||op==='update');
    }
    return;
   }

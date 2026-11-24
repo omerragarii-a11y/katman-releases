@@ -36,6 +36,7 @@ const GRAPHIFY_RULE_BLOCK = `# Graphify (Knowledge Graph)
 const INDEX_TIMEOUT = 15 * 60 * 1000, INSTALL_TIMEOUT = 10 * 60 * 1000, QUICK_TIMEOUT = 60 * 1000;
 const EXTS = process.platform === 'win32' ? ['.exe', '.cmd', '.bat', '.ps1'] : [''];
 const running = new Map();
+const queued = new Map();
 let stateDir = '';
 
 // Tool state lives outside the memory index so tools work before "Hafızayı başlat".
@@ -66,14 +67,55 @@ function knownDirs(env = process.env) {
   return [path.join(home, 'cbm'), path.join(home, '.npm-global'), path.join(home, '.npm-global', 'bin'), path.join(app, 'npm'), path.join(home, 'scoop', 'shims'), ...python, path.join(home, '.local', 'bin')];
 }
 // PATH order wins; inside one folder .exe beats .cmd/.bat/.ps1. Relative PATH entries resolve against cwd.
+// Skips 0-byte Windows Store App Execution Alias stubs in Microsoft\WindowsApps.
 function find(name, env = process.env) {
   const raw = env.PATH ?? env.Path ?? '';
   const dirs = [...raw.split(path.delimiter).map(d => d.trim().replace(/^"|"$/g, '')).filter(Boolean).map(d => path.resolve(d)), ...knownDirs(env)];
   for (const dir of [...new Set(dirs)]) for (const ext of EXTS) {
     const f = path.join(dir, name + ext);
-    try { if (fs.statSync(f).isFile()) return f } catch { }
+    try {
+      const st = fs.statSync(f);
+      if (!st.isFile()) continue;
+      if (/WindowsApps/i.test(f) && st.size === 0) continue;
+      return f;
+    } catch { }
   }
   return '';
+}
+function ensureDirSafe(dir) {
+  if (!dir) return;
+  try {
+    if (fs.existsSync(dir)) return;
+    try {
+      const lst = fs.lstatSync(dir);
+      if (lst.isSymbolicLink()) {
+        try { fs.unlinkSync(dir) } catch { fs.rmSync(dir, { recursive: true, force: true }) }
+      }
+    } catch { }
+    fs.mkdirSync(dir, { recursive: true });
+  } catch (err) {
+    if (!fs.existsSync(dir)) throw err;
+  }
+}
+function replaceExeSafely(srcBin, destBin) {
+  if (!fs.existsSync(srcBin)) return;
+  ensureDirSafe(path.dirname(destBin));
+  const oldBin = destBin + '.old';
+  try { fs.rmSync(oldBin, { force: true }) } catch { }
+  if (fs.existsSync(destBin)) {
+    try {
+      fs.renameSync(destBin, oldBin);
+    } catch {
+      try { fs.renameSync(destBin, destBin + '.old.' + Date.now()) } catch { }
+    }
+  }
+  try {
+    fs.renameSync(srcBin, destBin);
+  } catch {
+    fs.copyFileSync(srcBin, destBin);
+    try { fs.rmSync(srcBin, { force: true }) } catch { }
+  }
+  try { fs.rmSync(oldBin, { force: true }) } catch { }
 }
 function safe(base, ...parts) { let d = base; for (const p of parts) { d = path.join(d, p); if (fs.existsSync(d) && fs.lstatSync(d).isSymbolicLink()) throw Error('Bağlantılı indeks yolu kullanılamaz.') } return d }
 function folder(root, k) { if (!tools.includes(k)) throw Error('Bilinmeyen araç'); return safe(mem.dir(root), 'eklentiler', k) }
@@ -223,10 +265,72 @@ function locate(root, k, env = process.env) {
   return locateGlobal(k, env);
 }
 function binary(root, k) { return locate(root, k).path }
+function existingProjectIndex(root, key) {
+  if (key === 'graphify') {
+    const g = safe(root, 'graphify-out', 'graph.json');
+    const r = safe(root, 'graphify-out', 'GRAPH_REPORT.md');
+    if (fs.existsSync(g) || fs.existsSync(r)) return { dir: safe(root, 'graphify-out'), rel: 'graphify-out', graph: g, report: r };
+  }
+  if (key === 'graft') {
+    const g = safe(root, 'graft', '.graph', 'wiring.json');
+    const r = safe(root, 'graft', 'INDEX.md');
+    if (fs.existsSync(g) || fs.existsSync(r)) return { dir: safe(root, 'graft'), rel: 'graft', graph: g, report: r };
+  }
+  if (key === 'codegraph') {
+    const d = safe(root, '.codegraph');
+    const db = safe(d, 'codegraph.db');
+    if (fs.existsSync(db) || (fs.existsSync(d) && fs.statSync(d).isDirectory() && fs.readdirSync(d).some(x => /\.db$/i.test(x)))) {
+      return { dir: d, rel: '.codegraph', db, graph: '', report: '' };
+    }
+  }
+  return null;
+}
+function parseLocaleInt(raw) {
+  const digits = String(raw || '').replace(/[^\d]/g, '');
+  return digits ? parseInt(digits, 10) : 0;
+}
+function parseCodegraphStatus(raw) {
+  const text = String(raw || '');
+  const nodesM = /^\s*Nodes\s*:\s*([0-9.,\s]+)/mi.exec(text);
+  const edgesM = /^\s*Edges\s*:\s*([0-9.,\s]+)/mi.exec(text);
+  const filesM = /^\s*Files\s*:\s*([0-9.,\s]+)/mi.exec(text);
+  const nodes = nodesM ? parseLocaleInt(nodesM[1]) : 0;
+  const edges = edgesM ? parseLocaleInt(edgesM[1]) : 0;
+  const files = filesM ? parseLocaleInt(filesM[1]) : 0;
+  return nodes || edges || files ? { nodes, edges, files, status: 'indexed' } : null;
+}
+async function readCodegraphSummary(bin, root, opt = { timeout: QUICK_TIMEOUT }) {
+  if (!bin) return null;
+  try {
+    const { stdout } = await invoke(bin, ['status', '.'], root, {}, opt);
+    return parseCodegraphStatus(stdout);
+  } catch { return null }
+}
+function summarizeGraphFile(graphPath) {
+  try {
+    if (!graphPath || !fs.existsSync(graphPath) || fs.statSync(graphPath).size > 64e6) return null;
+    const data = JSON.parse(fs.readFileSync(graphPath, 'utf8'));
+    const nodes = Array.isArray(data.nodes) ? data.nodes.length : 0;
+    const edges = Array.isArray(data.edges) ? data.edges.length : (Array.isArray(data.links) ? data.links.length : 0);
+    return nodes || edges ? { nodes, edges, status: 'indexed' } : null;
+  } catch { return null }
+}
 function artifacts(root, key) {
+  const existing = existingProjectIndex(root, key);
+  if (existing && ((existing.graph && fs.existsSync(existing.graph)) || (existing.report && fs.existsSync(existing.report)))) {
+    return { graph: existing.graph, report: existing.report, adopted: true, rel: existing.rel };
+  }
   const base = folder(root, key), mirror = safe(base, 'kaynak');
-  if (key === 'graft') return { graph: safe(mirror, 'graft', '.graph', 'wiring.json'), report: safe(mirror, 'graft', 'INDEX.md') };
-  if (key === 'graphify') return { graph: safe(mirror, 'graphify-out', 'graph.json'), report: safe(mirror, 'graphify-out', 'GRAPH_REPORT.md') };
+  if (key === 'graft') {
+    const legG = safe(mirror, 'graft', '.graph', 'wiring.json'), legR = safe(mirror, 'graft', 'INDEX.md');
+    if (fs.existsSync(legG) || fs.existsSync(legR)) return { graph: legG, report: legR };
+    return { graph: safe(root, 'graft', '.graph', 'wiring.json'), report: safe(root, 'graft', 'INDEX.md') };
+  }
+  if (key === 'graphify') {
+    const legG = safe(mirror, 'graphify-out', 'graph.json'), legR = safe(mirror, 'graphify-out', 'GRAPH_REPORT.md');
+    if (fs.existsSync(legG) || fs.existsSync(legR)) return { graph: legG, report: legR };
+    return { graph: safe(root, 'graphify-out', 'graph.json'), report: safe(root, 'graphify-out', 'GRAPH_REPORT.md') };
+  }
   return {};
 }
 
@@ -271,12 +375,15 @@ function guide(root) {
 function list(root) {
   const st = readState(root);
   return tools.map(id => {
-    const files = artifacts(root, id), dir = folder(root, id), loc = locate(root, id), glob = locateGlobal(id), s = st[id] || {}, job = running.get(root + '|' + id);
+    const files = artifacts(root, id), dir = folder(root, id), loc = locate(root, id), glob = locateGlobal(id), s = st[id] || {}, job = running.get(root + '|' + id) || queued.get(root + '|' + id);
     const version = s.path === loc.path ? s.version || '' : '';
     const localInstalled = fs.existsSync(localBinary(root, id));
     const globalInstalled = Boolean(glob.path);
+    const existingIdx = existingProjectIndex(root, id);
     return {
       id, available: !!loc.path, source: loc.source, path: loc.path, localInstalled, globalInstalled, globalPath: glob.path,
+      duplicateInstall: localInstalled && globalInstalled,
+      existingIndex: existingIdx ? existingIdx.rel : '',
       version, latest: s.latest || '', checkedAt: s.checkedAt || 0,
       update: !!(version && s.latest && newer(s.latest, version)), updateCommand: loc.source === 'global' ? updateCommand(id, loc) : '', mcp: mcpCommands(id, loc),
       linked: !!s.linked, last: s.last || 0, error: s.error || '', summary: s.summary || null, dir: path.relative(root, dir),
@@ -324,17 +431,39 @@ function invoke(file, args, cwd, env = {}, { timeout = INDEX_TIMEOUT, signal } =
 // One job per tool at a time: a second click returns the running promise instead of starting again.
 function exclusive(root, k, kind, work) {
   const key = root + '|' + k, current = running.get(key);
-  if (current) { if (current.kind === kind) return current.promise; throw Error('Araç meşgul: ' + (current.kind === 'index' ? 'indeksleniyor' : 'kuruluyor') + '.') }
-  const job = { kind, stage: 'Kurulum başlatılıyor…', ctrl: new AbortController() };
+  if (current) { if (current.kind === kind) return current.promise; throw Error('Araç meşgul: ' + (current.kind === 'index' ? 'indeksleniyor' : current.kind === 'upgrade' ? 'güncelleniyor' : 'kuruluyor') + '.') }
+  const job = { kind, stage: kind === 'upgrade' ? 'Güncelleme başlatılıyor…' : kind === 'index' ? 'İndeksleme başlatılıyor…' : 'Kurulum başlatılıyor…', ctrl: new AbortController() };
   job.promise = (async () => work(job))().finally(() => running.delete(key));
   running.set(key, job); return job.promise;
 }
 function cancel(root, k) { const job = running.get(root + '|' + k); if (!job) return false; job.ctrl.abort(); return true }
 
+function readCavemanVersionFromDisk(root, loc) {
+  const candidates = [];
+  if (loc?.path) candidates.push(loc.path);
+  for (const eng of ENGINE_IDS) candidates.push(engineSkillPath(eng, 'caveman'));
+  for (const f of candidates) {
+    try {
+      if (!f || !fs.existsSync(f)) continue;
+      const st = fs.statSync(f);
+      const target = st.isDirectory() ? path.join(f, 'SKILL.md') : f;
+      if (!fs.existsSync(target)) continue;
+      const txt = fs.readFileSync(target, 'utf8');
+      const m = /katman-version:\s*(\d+\.\d+(?:\.\d+)?)/i.exec(txt) || /^\s*version:\s*["']?(\d+\.\d+(?:\.\d+)?)/mi.exec(txt);
+      if (m) return m[1];
+    } catch { }
+  }
+  const saved = readState(root)?.caveman?.installedVersion;
+  if (saved && /^\d+\.\d+/.test(saved)) return saved;
+  return '';
+}
+
 async function version(root, k, overrideLoc = null) {
   const loc = overrideLoc || locate(root, k); if (!loc.path) return '';
   if (k === 'caveman') {
-    if (/SKILL\.md$/i.test(loc.path)) return 'skill';
+    const vDisk = readCavemanVersionFromDisk(root, loc);
+    if (vDisk) return vDisk;
+    if (/SKILL\.md$/i.test(loc.path) || (fs.existsSync(loc.path) && fs.statSync(loc.path).isDirectory())) return 'skill';
     try { const { stdout, stderr } = await invoke(loc.path, ['--version'], root, {}, { timeout: QUICK_TIMEOUT }); return parseVersion(stdout || stderr) || 'skill' } catch { return 'skill' }
   }
   if (k === 'token-optimizer') return '1.0';
@@ -380,6 +509,22 @@ async function checkUpdate(root, k) {
   if (!value) throw Error('Son sürüm okunamadı.');
   patch(root, k, { latest: value, checkedAt: Date.now() }); return list(root).find(t => t.id === k);
 }
+async function checkUpdatesAll(root, only = null) {
+  const targets = (Array.isArray(only) && only.length ? only : tools).filter(id => tools.includes(id));
+  await detect(root, null, true);
+  const settled = await Promise.all(targets.map(async id => {
+    const loc = locate(root, id);
+    if (!loc.path) return { id, skipped: true };
+    try {
+      const val = await latest(id);
+      if (val) patch(root, id, { latest: val, checkedAt: Date.now() });
+      return { id, ok: true, latest: val || '' };
+    } catch (err) {
+      return { id, ok: false, error: String(err?.message || err).slice(0, 180) };
+    }
+  }));
+  return { checkedAt: Date.now(), results: settled, tools: list(root) };
+}
 
 async function installFromGithub(dest, k, signal) {
   const name = k === 'rtk' ? 'rtk-x86_64-pc-windows-msvc.zip' : 'codebase-memory-mcp-windows-amd64.zip';
@@ -390,7 +535,7 @@ async function installFromGithub(dest, k, signal) {
   const archive = path.join(dest, crypto.randomUUID() + '.zip'), binDir = safe(dest, 'bin'); fs.mkdirSync(binDir, { recursive: true }); fs.writeFileSync(archive, bytes, { flag: 'wx' });
   const out = safe(binDir, k + '.exe'), tmp = out + '.' + crypto.randomUUID(); try {
     await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-      'Add-Type -AssemblyName System.IO.Compression.FileSystem; $zip=[IO.Compression.ZipFile]::OpenRead($env:KATMAN_ZIP);try{$entry=$zip.Entries|Where-Object Name -eq $env:KATMAN_BIN|Select-Object -First 1;if(!$entry){throw "Eksik program"};[IO.Compression.ZipFileExtensions]::ExtractToFile($entry,$env:KATMAN_OUT)}finally{$zip.Dispose()}'], { windowsHide: true, env: { ...process.env, KATMAN_ZIP: archive, KATMAN_BIN: k + '.exe', KATMAN_OUT: tmp } }); fs.renameSync(tmp, out)
+      'Add-Type -AssemblyName System.IO.Compression.FileSystem; $zip=[IO.Compression.ZipFile]::OpenRead($env:KATMAN_ZIP);try{$entry=$zip.Entries|Where-Object Name -eq $env:KATMAN_BIN|Select-Object -First 1;if(!$entry){throw "Eksik program"};[IO.Compression.ZipFileExtensions]::ExtractToFile($entry,$env:KATMAN_OUT)}finally{$zip.Dispose()}'], { windowsHide: true, env: { ...process.env, KATMAN_ZIP: archive, KATMAN_BIN: k + '.exe', KATMAN_OUT: tmp } }); replaceExeSafely(tmp, out)
   } finally { fs.rmSync(archive, { force: true }); fs.rmSync(tmp, { force: true }) }
 }
 async function fetchFirstText(urls, signal) {
@@ -407,16 +552,22 @@ async function fetchFirstText(urls, signal) {
 function upsertFencedBlock(file, marker, body) {
   const start = `<!-- katman:${marker}:start -->`, end = `<!-- katman:${marker}:end -->`;
   const block = `${start}\n${body.trim()}\n${end}\n`;
-  fs.mkdirSync(path.dirname(file), { recursive: true });
+  ensureDirSafe(path.dirname(file));
   const prev = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
   const re = new RegExp(`${start.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[\\s\\S]*?${end.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\r?\\n?`, 'g');
   const next = re.test(prev) ? prev.replace(re, block) : (prev.trimEnd() ? (prev.trimEnd() + '\n\n' + block) : block);
   fs.writeFileSync(file, next, 'utf8');
 }
-async function resolveCavemanSkill(signal) {
-  for (const eng of ENGINE_IDS) {
-    const f = engineSkillPath(eng, 'caveman');
-    if (fs.existsSync(f)) try { return fs.readFileSync(f, 'utf8') } catch { }
+function stampSkillVersion(text, ver) {
+  const clean = String(text || '').replace(/\r?\n?<!--\s*katman-version:[^>]*-->\s*$/i, '').trimEnd();
+  return ver ? `${clean}\n<!-- katman-version: ${ver} -->\n` : `${clean}\n`;
+}
+async function resolveCavemanSkill(signal, { preferRemote = false } = {}) {
+  if (!preferRemote) {
+    for (const eng of ENGINE_IDS) {
+      const f = engineSkillPath(eng, 'caveman');
+      if (fs.existsSync(f)) try { return fs.readFileSync(f, 'utf8') } catch { }
+    }
   }
   return fetchFirstText([
     'https://raw.githubusercontent.com/JuliusBrussee/caveman/main/skills/caveman/SKILL.md',
@@ -509,13 +660,15 @@ async function installLocal(root, dest, k, job, opts = {}) {
   const opt = { timeout: INSTALL_TIMEOUT, signal: job.ctrl.signal };
   if (k === 'caveman') {
     job.stage = 'Caveman becerisi indiriliyor…';
-    const skill = await resolveCavemanSkill(job.ctrl.signal);
+    const lat = await latest('caveman').catch(() => '');
+    const skill = stampSkillVersion(await resolveCavemanSkill(job.ctrl.signal), lat);
     fs.writeFileSync(safe(dest, 'SKILL.md'), skill, 'utf8');
     for (const rel of ['.claude/skills/caveman/SKILL.md', '.codex/skills/caveman/SKILL.md', '.gemini/skills/caveman/SKILL.md', '.opencode/skills/caveman/SKILL.md']) {
       const dst = path.join(root, rel);
-      fs.mkdirSync(path.dirname(dst), { recursive: true });
+      ensureDirSafe(path.dirname(dst));
       fs.writeFileSync(dst, skill, 'utf8');
     }
+    if (lat) patch(root, 'caveman', { installedVersion: lat, version: lat });
     return;
   }
   if (k === 'token-optimizer') {
@@ -562,12 +715,14 @@ async function installGlobal(root, k, selectedEngines, job, opts = {}) {
 
   if (k === 'caveman') {
     job.stage = 'Caveman becerisi seçili motorlara kuruluyor…';
-    const skill = await resolveCavemanSkill(job.ctrl.signal);
+    const lat = await latest('caveman').catch(() => '');
+    const skill = stampSkillVersion(await resolveCavemanSkill(job.ctrl.signal), lat);
     for (const eng of targets) {
       const targetFile = engineSkillPath(eng, 'caveman');
-      fs.mkdirSync(path.dirname(targetFile), { recursive: true });
+      ensureDirSafe(path.dirname(targetFile));
       fs.writeFileSync(targetFile, skill, 'utf8');
     }
+    if (lat) patch(root, 'caveman', { installedVersion: lat, version: lat });
     return;
   }
   if (k === 'token-optimizer') {
@@ -589,10 +744,10 @@ async function installGlobal(root, k, selectedEngines, job, opts = {}) {
   // CLI tabanlı araçlar: önce global ikiliyi kur, MCP destekliyorsa seçili motorlara bağla
   let bin = find(k);
   if (!bin) {
-    if (pkg[k]) { job.stage = k + ' global npm ile kuruluyor'; await invoke(find('npm') || 'npm.cmd', ['install', '-g', pkg[k] + '@latest'], h, {}, opt) }
+    if (pkg[k]) { job.stage = k + ' global npm ile kuruluyor'; await invoke(find('npm') || 'npm.cmd', ['install', '-g', pkg[k] + '@latest'], os.tmpdir(), {}, opt) }
     else if (k === 'graphify') {
       const py = find('python'); if (!py) throw Error('Graphify global kurulumu için Python gerekli.');
-      job.stage = 'graphifyy pip ile kuruluyor'; await invoke(py, ['-m', 'pip', 'install', '-U', 'graphifyy'], h, {}, opt);
+      job.stage = 'graphifyy pip ile kuruluyor'; await invoke(py, ['-m', 'pip', 'install', '-U', 'graphifyy'], os.tmpdir(), {}, opt);
     } else {
       const globalDir = k === 'codebase-memory-mcp' ? path.join(h, 'cbm') : path.join(h, '.local');
       fs.mkdirSync(globalDir, { recursive: true });
@@ -601,19 +756,10 @@ async function installGlobal(root, k, selectedEngines, job, opts = {}) {
       if (k === 'codebase-memory-mcp') {
         const srcBin = path.join(globalDir, 'bin', 'codebase-memory-mcp.exe');
         const flatBin = path.join(globalDir, 'codebase-memory-mcp.exe');
-        if (fs.existsSync(srcBin) && !fs.existsSync(flatBin)) fs.renameSync(srcBin, flatBin);
+        if (fs.existsSync(srcBin)) replaceExeSafely(srcBin, flatBin);
       }
     }
     bin = find(k);
-  }
-  for (const eng of targets) {
-    if (eng === 'opencode') {
-      await invoke(npx, ['-y', 'claude-mem', 'install', '--ide', 'opencode'], h, {}, opt).catch(() => registerMcpForEngine('opencode', 'claude-mem', [npx, '-y', 'claude-mem', 'mcp'], process.env, opt));
-    } else if (eng === 'codex' || eng === 'gemini') {
-      await registerMcpForEngine(eng, 'claude-mem', [npx, '-y', 'claude-mem', 'mcp'], process.env, opt);
-    } else if (eng === 'claude' && !detectEngineInstalls('claude-mem').claude) {
-      await invoke(npx, ['-y', 'claude-mem', 'install'], h, {}, opt).catch(() => registerMcpForEngine('claude', 'claude-mem', [npx, '-y', 'claude-mem', 'mcp'], process.env, opt));
-    }
   }
   if (k === 'rtk') {
     job.stage = 'RTK seçili motorlara bağlanıyor…';
@@ -652,11 +798,167 @@ function install(root, k, { force = false, scope = 'auto', engines = [], reinsta
     } else if (scope === 'project' || !loc.path || force) {
       const dest = folder(root, k); fs.mkdirSync(dest, { recursive: true }); await installLocal(root, dest, k, job, { profile });
     }
-    patch(root, k, { linked: true, error: '' });
+    const adopted = existingProjectIndex(root, k);
+    let adoptedSummary = adopted?.graph ? summarizeGraphFile(adopted.graph) : null;
+    if (adopted && k === 'codegraph') {
+      const cgBin = locate(root, 'codegraph').path;
+      adoptedSummary = await readCodegraphSummary(cgBin, root, { timeout: QUICK_TIMEOUT, signal: job.ctrl.signal });
+    }
+    patch(root, k, {
+      linked: true,
+      error: '',
+      ...(adopted ? { adoptedIndex: adopted.rel, last: readState(root)[k]?.last || Date.now() } : {}),
+      ...(adoptedSummary ? { summary: adoptedSummary } : {})
+    });
     job.stage = 'Sürüm ve durum doğrulanıyor…'; await detect(root, k, true); return list(root);
   }).catch(e => { patch(root, k, { error: String(e.stderr || e.message).slice(-600) }); throw e });
 }
 function update(root, k) { return install(root, k, { force: true }) }
+
+async function upgradeGlobalBinary(root, k, loc, job) {
+  const opt = { timeout: INSTALL_TIMEOUT, signal: job.ctrl.signal };
+  const h = homeDir();
+  if (k === 'caveman') {
+    job.stage = 'Caveman becerisi güncelleniyor…';
+    const lat = await latest('caveman').catch(() => '');
+    const rawSkill = await resolveCavemanSkill(job.ctrl.signal, { preferRemote: true });
+    const skill = stampSkillVersion(rawSkill, lat);
+    const engMap = detectEngineInstalls('caveman');
+    for (const eng of ENGINE_IDS) {
+      if (!engMap[eng]) continue;
+      const f = engineSkillPath(eng, 'caveman');
+      ensureDirSafe(path.dirname(f));
+      fs.writeFileSync(f, skill, 'utf8');
+    }
+    if (loc?.path) {
+      try {
+        const target = fs.existsSync(loc.path) && fs.statSync(loc.path).isDirectory() ? path.join(loc.path, 'SKILL.md') : loc.path;
+        if (/SKILL\.md$/i.test(target)) {
+          ensureDirSafe(path.dirname(target));
+          fs.writeFileSync(target, skill, 'utf8');
+        }
+      } catch { }
+    }
+    if (lat) patch(root, 'caveman', { installedVersion: lat, version: lat, latest: lat });
+    return;
+  }
+  if (k === 'token-optimizer') {
+    job.stage = 'Token Optimizer kuralları yenileniyor…';
+    const engMap = detectEngineInstalls('token-optimizer');
+    for (const eng of ENGINE_IDS) if (engMap[eng]) upsertFencedBlock(engineRulesPath(eng), 'token-optimizer', TOKEN_OPTIMIZER_RULES);
+    return;
+  }
+  if (k === 'claude-token-efficient') {
+    const globalCache = path.join(h, '.katman', 'tools', 'claude-token-efficient');
+    const rules = await downloadDrona23Repo(globalCache, 'default', job);
+    const engMap = detectEngineInstalls('claude-token-efficient');
+    for (const eng of ENGINE_IDS) if (engMap[eng]) upsertFencedBlock(engineRulesPath(eng), 'drona23-token-efficient', rules);
+    return;
+  }
+  if (pkg[k]) {
+    job.stage = k + ' global npm paketi güncelleniyor…';
+    await invoke(find('npm') || 'npm.cmd', ['install', '-g', pkg[k] + '@latest'], os.tmpdir(), {}, opt);
+    return;
+  }
+  if (k === 'graphify') {
+    const py = find('python'); if (!py) throw Error('Graphify güncellemesi için Python gerekli.');
+    job.stage = 'graphifyy pip ile güncelleniyor…';
+    await invoke(py, ['-m', 'pip', 'install', '-U', 'graphifyy'], os.tmpdir(), {}, opt);
+    return;
+  }
+  if (k === 'rtk') {
+    const scoop = find('scoop');
+    if (scoop && /scoop/i.test(loc.path || '')) {
+      job.stage = 'RTK scoop ile güncelleniyor…';
+      await invoke(scoop, ['update', 'rtk'], os.tmpdir(), {}, opt);
+      return;
+    }
+    const targetDir = path.join(h, '.local');
+    fs.mkdirSync(targetDir, { recursive: true });
+    job.stage = 'RTK GitHub son sürümü indiriliyor…';
+    await installFromGithub(targetDir, 'rtk', job.ctrl.signal);
+    return;
+  }
+  if (k === 'codebase-memory-mcp') {
+    const globalDir = path.join(h, 'cbm');
+    fs.mkdirSync(globalDir, { recursive: true });
+    job.stage = 'Codebase Memory MCP GitHub son sürümü indiriliyor…';
+    await installFromGithub(globalDir, 'codebase-memory-mcp', job.ctrl.signal);
+    const srcBin = path.join(globalDir, 'bin', 'codebase-memory-mcp.exe');
+    const flatBin = path.join(globalDir, 'codebase-memory-mcp.exe');
+    if (fs.existsSync(srcBin)) replaceExeSafely(srcBin, flatBin);
+    return;
+  }
+  throw Error('Bu araç için otomatik global güncelleme tanımlı değil.');
+}
+
+function upgradeTool(root, k) {
+  if (!tools.includes(k)) throw Error('Bilinmeyen araç');
+  return exclusive(root, k, 'upgrade', async job => {
+    const loc = locate(root, k);
+    if (!loc.path) throw Error('Önce aracı kur.');
+    if (loc.source === 'proje') {
+      const dest = folder(root, k); fs.mkdirSync(dest, { recursive: true });
+      await installLocal(root, dest, k, job);
+    } else {
+      await upgradeGlobalBinary(root, k, loc, job);
+    }
+    patch(root, k, { error: '' });
+    job.stage = 'Yeni sürüm doğrulanıyor…';
+    await detect(root, k, true);
+    try {
+      const lat = await latest(k);
+      if (lat) {
+        const extra = k === 'caveman' ? { version: lat, installedVersion: lat } : {};
+        patch(root, k, { latest: lat, checkedAt: Date.now(), ...extra });
+      }
+    } catch { }
+    return list(root);
+  }).catch(e => { patch(root, k, { error: String(e.stderr || e.message).slice(-600) }); throw e });
+}
+
+async function bulkUpgrade(root, ids = []) {
+  const targets = (Array.isArray(ids) ? ids : []).filter(id => tools.includes(id));
+  for (const id of targets) queued.set(root + '|' + id, { kind: 'upgrade', stage: 'Toplu güncelleme sırada…' });
+  const results = [];
+  try {
+    for (const id of targets) {
+      queued.delete(root + '|' + id);
+      try {
+        await upgradeTool(root, id);
+        results.push({ id, ok: true });
+      } catch (err) {
+        results.push({ id, ok: false, error: String(err?.stderr || err?.message || err).slice(0, 220) });
+      }
+    }
+  } finally {
+    for (const id of targets) queued.delete(root + '|' + id);
+  }
+  return { results, tools: list(root) };
+}
+
+async function bulkIndex(root, ids = []) {
+  const targets = (Array.isArray(ids) ? ids : []).filter(id => tools.includes(id) && !NON_INDEX_TOOLS.has(id));
+  for (const id of targets) queued.set(root + '|' + id, { kind: 'index', stage: 'Toplu indeksleme sırada…' });
+  const results = [];
+  try {
+    for (const id of targets) {
+      queued.delete(root + '|' + id);
+      try {
+        const loc = locate(root, id);
+        if (!loc.path) throw Error('Araç kurulu değil.');
+        if (!readState(root)[id]?.linked) patch(root, id, { linked: true, source: loc.source, path: loc.path, error: '' });
+        await index(root, id);
+        results.push({ id, ok: true });
+      } catch (err) {
+        results.push({ id, ok: false, error: String(err?.stderr || err?.message || err).slice(0, 220) });
+      }
+    }
+  } finally {
+    for (const id of targets) queued.delete(root + '|' + id);
+  }
+  return { results, tools: list(root) };
+}
 
 // Global veya Proje bazlı canlı sağlık / çalışma denetimi (9 aracın tamamı için!)
 async function verify(root, k, scope = 'both') {
@@ -695,8 +997,14 @@ async function verify(root, k, scope = 'both') {
     checks.push({ label: 'Canlı çalışma testi', ok: runOk, path: activeLoc.path, detail: runDetail });
 
     if (!NON_INDEX_TOOLS.has(k)) {
-      const hasIndex = Boolean(st.last || (artifacts(root, k).graph && fs.existsSync(artifacts(root, k).graph)) || st.summary?.nodes);
-      checks.push({ label: 'Proje kod indeksi', ok: hasIndex, detail: hasIndex ? (st.summary?.nodes ? `${st.summary.nodes.toLocaleString('tr-TR')} düğüm · ${(st.summary.edges || 0).toLocaleString('tr-TR')} bağ` : 'İndeks hazır') : 'Henüz indekslenmedi (İndeksle ile oluştur)' });
+      const existing = existingProjectIndex(root, k);
+      const hasIndex = Boolean(existing || st.last || (artifacts(root, k).graph && fs.existsSync(artifacts(root, k).graph)) || st.summary?.nodes);
+      const idxDetail = hasIndex
+        ? (st.summary?.nodes
+          ? `${st.summary.nodes.toLocaleString('tr-TR')} düğüm · ${(st.summary.edges || 0).toLocaleString('tr-TR')} bağ${existing ? ' (' + existing.rel + ')' : ''}`
+          : existing ? `${existing.rel} proje kökünde hazır` : 'İndeks hazır')
+        : 'Henüz indekslenmedi (İndeksle ile oluştur)';
+      checks.push({ label: 'Proje kod indeksi', ok: hasIndex, path: existing?.dir || '', detail: idxDetail });
     }
     const ok = linked && runOk;
     res.project = { ok, status: ok ? 'ok' : (runOk || localExists ? 'warn' : 'fail'), localExists, linked, checks };
@@ -836,15 +1144,266 @@ function index(root, k) {
         status: String(result.status || 'indexed')
       };
       try { fs.writeFileSync(safe(dest, 'index-summary.json'), JSON.stringify({ ...summary, repoPath: root, indexedAt: new Date().toISOString() }, null, 2), 'utf8') } catch { }
+    } else if (k === 'codegraph') {
+      // CodeGraph MCP sunucusu doğrudan <proje kökü>/.codegraph/ veritabanına bakar; mirror yerine proje kökünde çalıştırılır.
+      const existing = existingProjectIndex(root, 'codegraph');
+      const args = existing ? ['sync', '.'] : ['init', '-y', '.'];
+      job.stage = existing ? '.codegraph indeksi senkronlanıyor' : '.codegraph indeksi proje kökünde oluşturuluyor';
+      try {
+        await invoke(bin, args, root, env, opt);
+      } catch (err) {
+        const msg = String(err?.stderr || err?.message || '');
+        if (/lock|locked|stale/i.test(msg)) {
+          await invoke(bin, ['unlock', '.'], root, env, { timeout: QUICK_TIMEOUT, signal: opt.signal }).catch(() => { });
+          await invoke(bin, args, root, env, opt);
+        } else {
+          throw err;
+        }
+      }
+      if (!existingProjectIndex(root, 'codegraph')) throw Error('CodeGraph tamamlandı ancak proje kökünde .codegraph veritabanı bulunamadı.');
+      summary = await readCodegraphSummary(bin, root, { timeout: QUICK_TIMEOUT, signal: opt.signal });
+    } else if (k === 'graft' || k === 'graphify') {
+      // Graft MCP ve Graphify CLI/becerisi doğrudan proje kökündeki graft/ ve graphify-out/ klasörlerini kullanır.
+      job.stage = k === 'graft' ? 'graft/ proje kökünde indeksleniyor' : 'graphify-out/ proje kökünde indeksleniyor';
+      const args = k === 'graft' ? ['build', '.', '--no-gitignore', '--no-ignore'] : ['update', '.'];
+      await invoke(bin, args, root, env, opt);
+      const art = artifacts(root, k);
+      summary = art.graph ? summarizeGraphFile(art.graph) : null;
     } else {
       const mirror = safe(dest, 'kaynak'); fs.mkdirSync(mirror, { recursive: true });
       const count = await mirrorSources(root, mirror, safe(dest, 'files.json'), job);
-      job.stage = count + ' dosya indeksleniyor'; const fresh = !fs.existsSync(path.join(mirror, '.codegraph'));
-      await invoke(bin, k === 'graft' ? ['build', '.', '--no-gitignore', '--no-ignore'] : k === 'codegraph' ? (fresh ? ['init', '-y', '.'] : ['sync', '.']) : ['update', '.'], mirror, env, opt);
+      job.stage = count + ' dosya indeksleniyor';
+      await invoke(bin, ['update', '.'], mirror, env, opt);
     }
     const output = artifacts(root, k).graph; if (output && !fs.existsSync(output)) throw Error('Araç tamamlandı ancak graf dosyası bulunamadı.');
-    patch(root, k, { last: Date.now(), error: '', ...(summary ? { summary } : {}) }); return list(root);
+    const rootIdx = existingProjectIndex(root, k);
+    patch(root, k, { last: Date.now(), error: '', ...(rootIdx ? { adoptedIndex: rootIdx.rel } : {}), ...(summary ? { summary } : {}) }); return list(root);
   }).catch(e => { patch(root, k, { error: String(e.stderr || e.message).slice(-600) }); throw e });
 }
 function unlink(root, k) { changeState(root, st => { if (st[k]) st[k] = { ...st[k], linked: false } }) }
-module.exports = { list, install, update, index, verify, verifyAll, cancel, detect, checkUpdate, unlink, state, configure, pkg, tools, ENGINE_IDS, DRONA_PROFILES, NON_INDEX_TOOLS, detectEngineInstalls, detectEngineDetail, graphData, folder, binary, locate, locateGlobal, find, guide, parseVersion, newer, updateCommand, mcpCommands, exclusive, invoke };
+
+// Proje içindeki harici hafıza havuzlarını (Kavrix Second Brain, MEMORY.md, .claude/memory vb.) tara
+function parseMarkdownSections(raw, sourceLabel) {
+  const text = String(raw || '').replace(/^\uFEFF/, '').trim();
+  if (!text) return [];
+  const entries = [];
+  // YAML/JSON frontmatter + gövde (Kavrix entries/*.md biçimi)
+  const fm = /^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/.exec(text);
+  if (fm) {
+    const metaRaw = fm[1], body = fm[2].trim();
+    const titleM = /["']?title["']?\s*[:=]\s*["']?([^\r\n"']+)/i.exec(metaRaw);
+    const typeM = /["']?(?:type|kind|category)["']?\s*[:=]\s*["']?([^\r\n"',]+)/i.exec(metaRaw);
+    const mapType = v => {
+      const l = String(v || '').toLowerCase();
+      if (/karar|decision/.test(l)) return 'Karar';
+      if (/ders|lesson/.test(l)) return 'Ders';
+      if (/uyar|warn|risk/.test(l)) return 'Uyarı';
+      if (/yap|todo|task/.test(l)) return 'Yapılacak';
+      if (/desen|pattern/.test(l)) return 'Desen';
+      if (/bağlam|context/.test(l)) return 'Bağlam';
+      if (/ref/.test(l)) return 'Referans';
+      return 'Bilgi';
+    };
+    if (body) entries.push({ title: (titleM?.[1] || sourceLabel).trim().slice(0, 120), body: body.slice(0, 12000), type: mapType(typeM?.[1]), source: sourceLabel });
+    return entries;
+  }
+  const chunks = text.split(/(?=^##\s+)/m).map(s => s.trim()).filter(Boolean);
+  if (chunks.length > 1) {
+    for (const ch of chunks) {
+      const lines = ch.split(/\r?\n/);
+      const head = lines[0].replace(/^#+\s*/, '').trim();
+      const body = lines.slice(1).join('\n').trim();
+      if (body.length < 8) continue;
+      entries.push({ title: (head || sourceLabel).slice(0, 120), body: body.slice(0, 12000), type: 'Bilgi', source: sourceLabel });
+    }
+  } else if (text.length >= 12) {
+    const firstLine = text.split(/\r?\n/)[0].replace(/^#+\s*/, '').trim();
+    entries.push({ title: (firstLine || sourceLabel).slice(0, 120), body: text.slice(0, 12000), type: 'Bilgi', source: sourceLabel });
+  }
+  return entries;
+}
+
+function readExternalMemorySource(root, src) {
+  const entries = [];
+  if (src.kind === 'kavrix-brain') {
+    const entriesDir = path.join(src.absPath, 'entries');
+    if (fs.existsSync(entriesDir) && fs.statSync(entriesDir).isDirectory()) {
+      for (const f of fs.readdirSync(entriesDir).filter(x => x.endsWith('.md')).slice(0, 200)) {
+        try {
+          const parsed = parseMarkdownSections(fs.readFileSync(path.join(entriesDir, f), 'utf8'), 'Kavrix Second Brain · ' + f.replace(/\.md$/, ''));
+          entries.push(...parsed);
+        } catch { }
+      }
+    }
+    if (!entries.length) {
+      const mf = path.join(src.absPath, 'MEMORY.md');
+      if (fs.existsSync(mf)) try { entries.push(...parseMarkdownSections(fs.readFileSync(mf, 'utf8'), 'Kavrix Second Brain')) } catch { }
+    }
+  } else if (src.kind === 'dir') {
+    if (fs.existsSync(src.absPath) && fs.statSync(src.absPath).isDirectory()) {
+      for (const f of fs.readdirSync(src.absPath).filter(x => x.endsWith('.md')).slice(0, 150)) {
+        try { entries.push(...parseMarkdownSections(fs.readFileSync(path.join(src.absPath, f), 'utf8'), src.label + ' · ' + f.replace(/\.md$/, ''))) } catch { }
+      }
+    }
+  } else if (src.kind === 'file') {
+    if (fs.existsSync(src.absPath) && fs.statSync(src.absPath).isFile()) {
+      try { entries.push(...parseMarkdownSections(fs.readFileSync(src.absPath, 'utf8'), src.label)) } catch { }
+    }
+  }
+  return entries;
+}
+
+function scanExternalMemories(root) {
+  const candidates = [
+    { id: 'kavrix-brain', rel: path.join('Kavrix-Code', 'kavrix-second-brain'), label: 'Kavrix Second Brain', kind: 'kavrix-brain' },
+    { id: 'claude-memory', rel: path.join('.claude', 'memory'), label: 'Claude proje hafızası (.claude/memory)', kind: 'dir' },
+    { id: 'root-memory-dir', rel: 'memory', label: 'Proje hafıza klasörü (memory/)', kind: 'dir' },
+    { id: 'root-memory-md', rel: 'MEMORY.md', label: 'Kök MEMORY.md', kind: 'file' },
+    { id: 'docs-memory-md', rel: path.join('docs', 'MEMORY.md'), label: 'docs/MEMORY.md', kind: 'file' }
+  ];
+  const currentMem = mem.read(root);
+  const existingBodies = new Set((currentMem.notes || []).map(n => String(n.body || '').trim().toLocaleLowerCase('tr')));
+  const found = [];
+  for (const c of candidates) {
+    const absPath = path.join(root, c.rel);
+    if (!fs.existsSync(absPath)) continue;
+    try {
+      const st = fs.lstatSync(absPath);
+      if (st.isSymbolicLink()) continue;
+      if (c.kind === 'file' && !st.isFile()) continue;
+      if (c.kind !== 'file' && !st.isDirectory()) continue;
+    } catch { continue }
+    const entries = readExternalMemorySource(root, { ...c, absPath });
+    if (!entries.length) continue;
+    const newEntries = entries.filter(e => !existingBodies.has(String(e.body || '').trim().toLocaleLowerCase('tr')));
+    found.push({
+      id: c.id,
+      rel: c.rel.replace(/\\/g, '/'),
+      label: c.label,
+      kind: c.kind,
+      totalNotes: entries.length,
+      newNotes: newEntries.length,
+      alreadyMerged: newEntries.length === 0
+    });
+  }
+  return found;
+}
+
+function removeDuplicateProjectMcp(root, toolId) {
+  const cfg = path.join(root, '.mcp.json');
+  if (!fs.existsSync(cfg)) return;
+  try {
+    const data = JSON.parse(fs.readFileSync(cfg, 'utf8') || '{}');
+    if (data?.mcpServers && Object.prototype.hasOwnProperty.call(data.mcpServers, toolId)) {
+      delete data.mcpServers[toolId];
+      if (!Object.keys(data.mcpServers).length && Object.keys(data).length === 1) fs.rmSync(cfg, { force: true });
+      else fs.writeFileSync(cfg, JSON.stringify(data, null, 2), 'utf8');
+    }
+  } catch { }
+}
+
+function scanProject(root) {
+  const items = list(root);
+  const linkableGlobal = items.filter(t => t.globalInstalled && !t.linked).map(t => ({
+    id: t.id, path: t.globalPath || t.path, version: t.version || '', engines: t.engines, existingIndex: t.existingIndex || ''
+  }));
+  const duplicateTools = items.filter(t => t.duplicateInstall).map(t => ({
+    id: t.id, localDir: t.dir, globalPath: t.globalPath
+  }));
+  const existingIndexes = items.filter(t => t.existingIndex).map(t => ({
+    id: t.id, rel: t.existingIndex, linked: t.linked, hasSummary: Boolean(t.summary?.nodes)
+  }));
+  const externalMemories = scanExternalMemories(root);
+  const totalActions = linkableGlobal.length + duplicateTools.length + existingIndexes.filter(x => !x.linked).length + externalMemories.filter(m => !m.alreadyMerged).length;
+  return {
+    root,
+    linkableGlobal,
+    duplicateTools,
+    existingIndexes,
+    externalMemories,
+    hasFindings: totalActions > 0 || externalMemories.length > 0 || existingIndexes.length > 0,
+    totalActions
+  };
+}
+
+async function unifyProject(root, opts = {}) {
+  const linkTools = Array.isArray(opts.linkTools) ? opts.linkTools.filter(id => tools.includes(id)) : [];
+  const dedupeTools = Array.isArray(opts.dedupeTools) ? opts.dedupeTools.filter(id => tools.includes(id)) : [];
+  const mergeMemories = Array.isArray(opts.mergeMemories) ? opts.mergeMemories.map(String) : [];
+  const archiveExternal = Boolean(opts.archiveExternal);
+
+  const summary = { linked: [], adoptedIndexes: [], deduped: [], mergedMemories: [], notesImported: 0 };
+
+  // 1. Çift kurulu (global + proje içi kopya) araçları tek global kurulumda birleştir
+  for (const k of dedupeTools) {
+    const glob = locateGlobal(k);
+    if (!glob.path) continue;
+    const localDir = folder(root, k);
+    if (fs.existsSync(localDir)) {
+      try { fs.rmSync(localDir, { recursive: true, force: true, maxRetries: 4, retryDelay: 60 }) } catch { }
+    }
+    if (mcpServe[k]) removeDuplicateProjectMcp(root, k);
+    if (k === 'caveman') {
+      for (const rel of ['.claude/skills/caveman', '.codex/skills/caveman', '.gemini/skills/caveman', '.opencode/skills/caveman']) {
+        const d = path.join(root, rel);
+        if (fs.existsSync(d)) try { fs.rmSync(d, { recursive: true, force: true }) } catch { }
+      }
+    }
+    patch(root, k, { linked: true, source: 'global', path: glob.path, error: '' });
+    summary.deduped.push(k);
+  }
+
+  // 2. Zaten global kurulu olan veya mevcut proje indeksine sahip araçları kopya oluşturmadan bağla
+  for (const k of linkTools) {
+    const loc = locate(root, k);
+    if (!loc.path) continue;
+    const existing = existingProjectIndex(root, k);
+    let idxSummary = existing?.graph ? summarizeGraphFile(existing.graph) : null;
+    if (existing && k === 'codegraph') {
+      idxSummary = await readCodegraphSummary(loc.path, root, { timeout: QUICK_TIMEOUT });
+    }
+    patch(root, k, {
+      linked: true,
+      source: loc.source,
+      path: loc.path,
+      error: '',
+      ...(existing ? { adoptedIndex: existing.rel, last: readState(root)[k]?.last || Date.now() } : {}),
+      ...(idxSummary ? { summary: idxSummary } : {})
+    });
+    summary.linked.push(k);
+    if (existing) summary.adoptedIndexes.push(k + ' (' + existing.rel + ')');
+  }
+
+  // 3. Harici proje hafızalarını Katman'ın tek hafıza havuzuna (Katman Office/hafiza) aktar
+  if (mergeMemories.length) {
+    const detected = scanExternalMemories(root);
+    const chosen = detected.filter(m => mergeMemories.includes(m.id));
+    if (chosen.length) {
+      if (!mem.read(root).active) mem.action(root, 'init', {});
+      for (const src of chosen) {
+        const absPath = path.join(root, src.rel);
+        const entries = readExternalMemorySource(root, { ...src, absPath });
+        const before = mem.read(root).notes.length;
+        for (const entry of entries) {
+          try {
+            mem.action(root, 'add', { title: entry.title, body: entry.body, type: entry.type, tags: ['aktarilan', src.id], source: entry.source });
+          } catch { }
+        }
+        const added = Math.max(0, mem.read(root).notes.length - before);
+        summary.notesImported += added;
+        summary.mergedMemories.push({ id: src.id, label: src.label, added });
+        if (archiveExternal && fs.existsSync(absPath)) {
+          const backupRoot = safe(mem.dir(root), 'arsiv-hafiza');
+          fs.mkdirSync(backupRoot, { recursive: true });
+          const destBak = path.join(backupRoot, src.id + '-' + Date.now());
+          try { fs.renameSync(absPath, destBak) } catch { }
+        }
+      }
+    }
+  }
+
+  await detect(root, null, false);
+  return { summary, tools: list(root), scan: scanProject(root) };
+}
+
+module.exports = { list, install, update, upgradeTool, bulkUpgrade, bulkIndex, index, verify, verifyAll, cancel, detect, checkUpdate, checkUpdatesAll, unlink, state, configure, pkg, tools, ENGINE_IDS, DRONA_PROFILES, NON_INDEX_TOOLS, detectEngineInstalls, detectEngineDetail, graphData, folder, binary, locate, locateGlobal, find, guide, parseVersion, newer, updateCommand, mcpCommands, exclusive, invoke, scanProject, unifyProject, existingProjectIndex, parseCodegraphStatus };

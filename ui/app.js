@@ -18,24 +18,32 @@ import { chatSettings } from './chat-settings.js';
 import { bindMentions, mentionTarget } from './mention.js';
 import { bindCommands, parseCommand, helpText } from './commands.js';
 import { applyMemberFilter } from './member-filter.js';
-import { stepCards, summaryLiveHtml } from './step-cards.js';
+import { stepCards, summaryLiveHtml, collectSteps } from './step-cards.js';
+import { bgTasksDockHtml } from './interleaved-stream.js';
 import { renderLiveSessionsPanel, renderOfficeFlowHtml, resetLiveCarouselState } from './office-live.js';
 import { initGlobalImageCopy } from './image-copy.js';
 import { detectLanguage, fileBadgeHtml, smartTemplateFor, highlightCode, lineNumbersHtml, cursorLineCol, renderFileHeader, renderCodeView } from './code-editor.js';
 import { verifyBadge } from './verify.js';
 import { reportFiles, findRepoFile } from './file-link.js';
-import { todoPanel, todoProgress } from './todos.js';
+import { todoPanel, todoProgress, todoDockHtml, resolveNormalTodoDock, resolveAgentTodoDock } from './todos.js';
 import { busyRun, queueList, sendButton } from './queue.js';
 import { tickQuota } from './resume.js';
 import { contextInspectorHtml, computeContextSnapshot } from './context-inspector.js';
+import { openChatToolsModal } from './chat-tools-modal.js';
 import { bindTurnRail } from './turn-rail.js';
 import { quotaDockHtml, quotaDockEngines, toggleQuotaDockEngine, toggleQuotaDockCollapsed } from './quota-dock.js';
+import { initSplash, replaySplash } from './splash.js';
+import { aboutPage } from './about.js';
+import { gitUiState, renderSourceControlSidebarHtml } from './git-panel.js';
+import { createAssistantController } from './assistant-view.js';
+import { createTodoController } from './todo-view.js';
 // Adım kartlarının ve mesaj rapor/iz akordiyonlarının açık/kapalı durumunu yeniden çizimde korur.
 const stepsOpen = () => ({
   older: $('#chatSteps .step-older, #normalSteps .step-older')?.open,
   done: $('#chatSteps details.step-cards, #normalSteps details.step-cards')?.open,
   todo: $('#chatSteps details.todo-panel, #normalSteps details.todo-panel')?.open,
   taskSteps: [...document.querySelectorAll('#chatLog .task-steps-pill[data-task-steps]')].map(el => [el.dataset.taskSteps, el.open]),
+  turnQuotas: [...document.querySelectorAll('#chatLog .turn-quota-pill[data-turn-quota]')].map(el => [el.dataset.turnQuota, el.open]),
   traces: [...document.querySelectorAll('#chatLog .msg-trace-card[data-trace-id]')].map(el => [el.dataset.traceId, el.open]),
   reports: [...document.querySelectorAll('#chatLog .report-accordion[data-report-id]')].map(el => [el.dataset.reportId, el.open])
 });
@@ -46,25 +54,28 @@ const restoreSteps = o => {
   const t = $('#chatSteps details.todo-panel, #normalSteps details.todo-panel');
   if (t && o.todo) t.open = true;
   for (const [id, isOpen] of o.taskSteps || []) { const el = document.querySelector(`#chatLog .task-steps-pill[data-task-steps="${id}"]`); if (el) el.open = isOpen }
+  for (const [id, isOpen] of o.turnQuotas || []) { const el = document.querySelector(`#chatLog .turn-quota-pill[data-turn-quota="${id}"]`); if (el) el.open = isOpen }
   for (const [id, isOpen] of o.traces || []) { const el = document.querySelector(`#chatLog .msg-trace-card[data-trace-id="${id}"]`); if (el) el.open = isOpen }
   for (const [id, isOpen] of o.reports || []) { const el = document.querySelector(`#chatLog .report-accordion[data-report-id="${id}"]`); if (el) el.open = isOpen }
 };
 const memberFilters = new Map();
 const soloMembers = new Map();
 const soloConsultMap = new Map();
-import { projectPage, projectAction, refreshOperationLogs } from './projects.js';
+import { projectPage, projectAction, refreshOperationLogs, expandOperation } from './projects.js';
+import { findClickableControl, runSilentUiFill } from './assistant-hand.js';
 import { initTools, toolTabs, toolsBody, toolsHeadButton, toolsTab } from './tools.js';
 import { createTerminalWorkspace } from './terminal-workspace.js';
 const api = (op, p) => window.katman.do(op, p);
 const menus = [
-  ['STÜDYO', [['office', 'Ofis', 'layers'], ['agents', 'Takımlar ve Ajanlar', 'users'], ['chat', 'Sohbetler', 'messages-square']]],
-  ['ÇALIŞMA', [['tasks', 'Görev panosu', 'columns-3'], ['reports', 'Raporlar', 'notebook-text'], ['decisions', 'Kararlar', 'git-pull-request-arrow']]],
+  ['STÜDYO', [['office', 'Ofis', 'layers'], ['agents', 'Takımlar ve Ajanlar', 'users'], ['chat', 'Sohbetler', 'messages-square'], ['assistant', 'Akıllı Asistan', 'sparkles']]],
+  ['ÇALIŞMA', [['tasks', 'Görev panosu', 'columns-3'], ['todo', 'To-Do List', 'list-todo'], ['reports', 'Raporlar', 'notebook-text'], ['decisions', 'Kararlar', 'git-pull-request-arrow']]],
   ['PROJE', [['files', 'Dosyalar', 'folder-tree'], ['git', 'Kaynak kontrolü', 'git-branch'], ['terminal', 'Terminal', 'terminal'], ['operations', 'İşlemler', 'play']]]
 ];
 const names = Object.fromEntries(menus.flatMap(m => m[1].map(([k, n]) => [k, n])));
 names.agents = 'Takımlar · Ajanlar · Roller';
 names.teams = 'Takımlar · Ajanlar · Roller';
 names.motors = 'Araçlar';
+names.about = 'Hakkında';
 names.projects = 'Projeleri yönet';
 let s, page = 'office', floor = 1, mode = 'iso', scene, sceneKey = '', agentTab = 'people', mgmtQuery = '', chatId = '', selectedNormalId = '', timer, frame = 0, treeRel = '', filePreview = '', repoInfo, gitPreview = '', fileReq = 0, gitReq = 0, project = '', lastChat = '', lastNormalStruct = '', feedSeen = Number(localStorage.getItem('seen') || 0);
 let gitTab = 'changes', boardQuery = '', boardTarget = '', justDroppedId = '', recordsQuery = '', decisionFilter = 'all', pendingTermSession = '';
@@ -77,6 +88,104 @@ const roleName = k => s.roles.find(r => r.id === k)?.name || 'Uzman';
 const toast = m => { clearTimeout(timer); $('#toast').textContent = m; timer = setTimeout(() => $('#toast').textContent = '', 4400) };
 const errorMsg = e => String(e?.message || e).replace(/^Error invoking remote method 'office': Error: /, '');
 const terminalWorkspace = createTerminalWorkspace({ container: $('#terminalPage'), api, toast, errorMsg, isVisible: () => page === 'terminal' });
+const assistantCtrl = createAssistantController({
+  getState: () => s,
+  setState: next => { if (next?.agents) s = next; },
+  api,
+  toast,
+  errorMsg,
+  goPage: p => go(p),
+  getCurrentPage: () => page,
+  isAssistantPage: () => page === 'assistant',
+  renderPage: () => { if (page === 'assistant' && s) $('#main').innerHTML = assistantCtrl.renderPageHtml(s); },
+  runUiEffect: effect => {
+    if (!effect || typeof effect !== 'object') return;
+    if (effect.type === 'replaySplash') {
+      go('about');
+      setTimeout(() => replaySplash(), 260);
+      return;
+    }
+    if (effect.type === 'openMemory') {
+      if (s) void memoryWindow(s);
+      return;
+    }
+    if (effect.type === 'openNotebook') {
+      if (s) void notebook(s);
+      return;
+    }
+    if (effect.type === 'openFile') {
+      go('files');
+      if (effect.rel) setTimeout(() => { void file(effect.rel); }, 140);
+      return;
+    }
+    if (effect.type === 'officeControl') {
+      if (Number(effect.floor) >= 1 && s?.floors?.length) floor = Math.min(s.floors.length, Number(effect.floor));
+      if (['iso', 'top', 'fps'].includes(effect.viewMode)) mode = effect.viewMode;
+      if (['clear', 'rain'].includes(effect.weather)) {
+        campusWeather = effect.weather;
+        localStorage.setItem('campus-weather', campusWeather);
+      }
+      go('office');
+      setTimeout(() => {
+        if (scene) {
+          scene.view(mode);
+          scene.exterior(outdoorVisible, campusWeather);
+        }
+      }, 120);
+      return;
+    }
+    if (effect.type === 'openNormalChat') {
+      if (effect.id) void openSession(NORMAL_TARGET, effect.id);
+      else go('chat');
+      return;
+    }
+    if (effect.type === 'refreshQuotas') {
+      go('motors');
+      setTimeout(() => { pollLiveQuotas(true); }, 120);
+      return;
+    }
+    if (effect.type === 'expandOperation') {
+      go('operations');
+      if (effect.id) setTimeout(() => expandOperation(effect.id), 140);
+      return;
+    }
+    if (effect.type === 'clickUi') {
+      if (effect.page && names[effect.page] && page !== effect.page) go(effect.page);
+      setTimeout(() => {
+        const target = findClickableControl({
+          label: effect.label || '',
+          action: effect.action || '',
+          id: effect.id || '',
+          cardQuery: effect.cardQuery || ''
+        });
+        if (target) target.click();
+      }, effect.page && page !== effect.page ? 240 : 90);
+      return;
+    }
+    if (effect.type === 'fillUi') {
+      void runSilentUiFill(effect, { goPage: p => go(p), getCurrentPage: () => page });
+      return;
+    }
+    if (effect.type === 'closeModal') {
+      const m = $('#modal');
+      if (m?.open) m.close();
+      return;
+    }
+    if (effect.type === 'sleepAssistant') {
+      assistantCtrl.stopLiveVoice?.({ fromSleep: true });
+    }
+  }
+});
+const todoCtrl = createTodoController({
+  getState: () => s,
+  setState: next => { if (next?.agents) s = next; },
+  api,
+  toast,
+  errorMsg,
+  goPage: p => go(p),
+  isTodoPage: () => page === 'todo',
+  renderPage: () => { if (page === 'todo' && s) { $('#main').innerHTML = todoCtrl.renderPageHtml(s); todoCtrl.postRender(); } }
+});
 function go(p) {
   if (p === 'teams') { agentTab = 'teams'; p = 'agents' }
   if (!names[p]) return;
@@ -102,22 +211,46 @@ function apply(state) {
   cancelAnimationFrame(frame); frame = requestAnimationFrame(() => render(false));
 }
 function nav() {
-  $('#navigation').innerHTML = menus.map(([group, items]) => `<div class="navgroup">${group}</div>${items.map(([k, n, i]) => `<button data-page="${k}" class="${k === page ? 'active' : ''}">${icon(i)}${n}</button>`).join('')}`).join('');
-  $('.nav-bottom [data-page]').classList.toggle('active', page === 'motors'); $('#workspaceName').textContent = s.projects?.find(p => p.folder === s.project)?.name || s.project.split(/[\\/]/).pop(); $('#crumb').textContent = names[page];
+  const gitCount = repoInfo && !repoInfo.noRepo && Array.isArray(repoInfo.files) ? repoInfo.files.length : 0;
+  const todoCount = (s?.todoPlanner?.tasks || []).filter(t => !t.completed).length;
+  const floatOn = s?.assistant?.floatingVisible !== false;
+  $('#navigation').innerHTML = menus.map(([group, items]) => `<div class="navgroup">${group}</div>${items.map(([k, n, i]) => k === 'assistant'
+    ? `<div class="nav-asst-row"><button data-page="assistant" class="${k === page ? 'active' : ''}">${icon(i)}<span>${n}</span></button><button type="button" class="nav-asst-pop${floatOn ? ' is-on' : ''}" data-action="assistantMiniOpen" title="Yüzen küçük maskot asistanı aç">${icon('mic')}</button></div>`
+    : `<button data-page="${k}" class="${k === page ? 'active' : ''}"${k === 'git' && gitCount ? ` title="Kaynak kontrolü (Ctrl+Shift+G) - ${gitCount} bekleyen değişiklik"` : ''}>${icon(i)}<span>${n}</span>${k === 'git' && gitCount ? `<span class="nav-count-badge">${gitCount}</span>` : (k === 'todo' && todoCount ? `<span class="nav-count-badge">${todoCount}</span>` : '')}</button>`).join('')}`).join('');
+  for (const b of document.querySelectorAll('.nav-bottom [data-page]')) b.classList.toggle('active', b.dataset.page === page);
+  $('#workspaceName').textContent = s.projects?.find(p => p.folder === s.project)?.name || s.project.split(/[\\/]/).pop(); $('#crumb').textContent = names[page];
   if (s.appVersion) { const vb = $('#appVersionBadge'); if (vb) vb.textContent = 'v' + s.appVersion; document.title = 'Katman v' + s.appVersion + ' · Ajan Ofisi'; }
   $('#bellCount').classList.toggle('on', s.feed.some(f => f.time > Number(localStorage.getItem('notices:' + s.project) || 0) && ['done', 'question', 'error'].includes(f.type)) || engineUpdates().some(([k, e]) => localStorage.getItem('update:' + k) !== e.availableUpdate)); $('#motorDot').className = 'dot ' + (Object.values(s.engines).some(e => e.installed) ? '' : 'off');
 }
+let splashHold = Boolean(document.getElementById('katmanSplash'));
 function render(force) {
   if (!s) return; nav(); $('#main').hidden = page === 'terminal'; $('#terminalPage').hidden = page !== 'terminal';
   $('#main').classList.toggle('is-board', page === 'tasks');
   $('#main').classList.toggle('is-chat', page === 'chat');
   $('#main').classList.toggle('is-studio-page', ['files', 'git'].includes(page));
-  $('#main').classList.toggle('is-studio-scroll', ['agents', 'reports', 'decisions', 'projects', 'operations', 'motors'].includes(page));
-  if (page === 'terminal') { terminalWorkspace.setState(s); if (force || pendingTermSession) { const sid = pendingTermSession; pendingTermSession = ''; void terminalWorkspace.activate(sid || null) } return }
+  $('#main').classList.toggle('is-studio-scroll', ['agents', 'reports', 'decisions', 'projects', 'operations', 'motors', 'about', 'assistant', 'todo'].includes(page));
+  assistantCtrl.renderWidget();
+  // Açılış animasyonu sürerken ağır 3B WebGL sahnesini beklet ki animasyon 60fps aksın.
+  if (splashHold && page === 'office') return;
+  if (page === 'terminal') { if (force || pendingTermSession) { const sid = pendingTermSession; pendingTermSession = ''; void terminalWorkspace.activate(sid || null) } return }
   if (page === 'office') return office();
   if (page === 'agents' || page === 'teams') return agents();
+  if (page === 'assistant') {
+    const activeInMain = document.activeElement && $('#main')?.contains(document.activeElement) && document.activeElement.matches('select, input, textarea');
+    if (!force && (activeInMain || assistantCtrl.ui?.liveExpanded)) return;
+    $('#main').innerHTML = assistantCtrl.renderPageHtml(s);
+    return;
+  }
+  if (page === 'todo') {
+    const activeInMain = document.activeElement && $('#main')?.contains(document.activeElement) && document.activeElement.matches('select, input, textarea');
+    if (!force && activeInMain) return;
+    $('#main').innerHTML = todoCtrl.renderPageHtml(s);
+    todoCtrl.postRender();
+    return;
+  }
   if (page === 'projects' || page === 'operations') return projectPage(s, page === 'operations');
   if (page === 'motors') return motors();
+  if (page === 'about') { $('#main').innerHTML = aboutPage(s); return }
   if (page === 'tasks') return board();
   if (page === 'reports' || page === 'decisions') return records();
   if (page === 'chat') return chat(force);
@@ -347,19 +480,53 @@ function pollLiveQuotas(force = false) {
   if (!s) return;
   if (!force && Date.now() - lastQuotaRefresh < 45000) return;
   lastQuotaRefresh = Date.now();
-  if (force) { sessionUi.quotaRefreshing = true; updateQuotaDockInPlace() }
+  if (force) { sessionUi.quotaRefreshing = true; if (page === 'motors' && toolsTab() === 'engines') motors(); else updateQuotaDockInPlace() }
   api('refreshQuotas', { force }).then(next => {
     sessionUi.quotaRefreshing = false;
     if (next) {
       s = next;
       if (page === 'motors' && toolsTab() === 'engines') motors();
       else if (page === 'chat') updateQuotaDockInPlace();
-    } else updateQuotaDockInPlace();
-  }).catch(() => { sessionUi.quotaRefreshing = false; updateQuotaDockInPlace() });
+    } else if (page === 'motors' && toolsTab() === 'engines') motors();
+    else updateQuotaDockInPlace();
+  }).catch(() => { sessionUi.quotaRefreshing = false; if (page === 'motors' && toolsTab() === 'engines') motors(); else updateQuotaDockInPlace() });
+}
+function updateContextPanePreservingScroll(pane, html) {
+  if (!pane) return;
+  const y = pane.scrollTop;
+  const openSummaries = new Set([...pane.querySelectorAll('details[open] > summary')].map(el => el.textContent.trim()));
+  pane.innerHTML = html;
+  if (openSummaries.size) {
+    for (const d of pane.querySelectorAll('details')) {
+      const sum = d.querySelector(':scope > summary')?.textContent?.trim() || '';
+      if (openSummaries.has(sum)) d.open = true;
+    }
+  }
+  pane.scrollTop = y;
+}
+function refreshOpenContextInspector() {
+  if (page !== 'chat' || inspectorTab !== 'context') return;
+  const pane = $('#ctxContextPanel');
+  if (!pane || pane.hidden) return;
+  const pctEl = $('#chatInspector .insp-tab-pct');
+  if (chatId === NORMAL_TARGET) {
+    const nc = (s.normalChats || []).find(c => c.id === selectedNormalId) || s.normalChats?.[0] || null;
+    if (!nc) return;
+    updateContextPanePreservingScroll(pane, contextInspectorHtml(s, { mode: 'normal', chat: nc }));
+    if (pctEl) pctEl.textContent = computeContextSnapshot(s, { mode: 'normal', chat: nc }).usedPct + '%';
+  } else if (chatId) {
+    const session = sessionId(), view = scope(s, chatId, session), team = s.teams.find(t => t.id === chatId);
+    const selMem = team ? inspectorMembers.get(chatKey()) || '' : '';
+    updateContextPanePreservingScroll(pane, contextInspectorHtml(view, { mode: team ? 'team' : 'individual', target: chatId, session, selectedMember: selMem }));
+    if (pctEl) pctEl.textContent = computeContextSnapshot(view, { mode: team ? 'team' : 'individual', target: chatId, session, selectedMember: selMem }).usedPct + '%';
+  }
 }
 setInterval(() => {
   if (page === 'chat' || (page === 'motors' && toolsTab() === 'engines')) pollLiveQuotas(false);
 }, 60000);
+setInterval(() => {
+  refreshOpenContextInspector();
+}, 30000);
 function motors() {
   const tokens = {};
   if (toolsTab() !== 'engines') { $('#main').innerHTML = `<div class="page-bar"><div class="page-bar-left">${toolTabs()}</div><div class="page-bar-right">${toolsHeadButton()}</div></div>` + toolsBody(s); return }
@@ -367,7 +534,15 @@ function motors() {
   const pinnedDock = new Set(quotaDockEngines());
   for (const task of s.tasks) for (const metric of task.metrics || []) if (metric.engine && metric.known) tokens[metric.engine] = (tokens[metric.engine] || 0) + metric.tokens;
   const installedCount = Object.values(s.engines).filter(e => e?.installed).length;
-  $('#main').innerHTML = `<div class="page-bar"><div class="page-bar-left">${toolTabs()}<span class="page-pill">${installedCount} / ${Object.keys(registry).length} motor kurulu</span></div><div class="page-bar-right">${btn('scan', s.scanning ? 'Taranıyor…' : 'Yeniden tara', 'refresh-cw', '', s.scanning ? 'disabled' : '')}</div></div><div class="grid-cards">${Object.entries(registry).map(([k, r]) => { const e = s.engines[k], q = e?.quota || {}; const shownInChat = pinnedDock.has(k); const windows = k === 'claude' || k === 'codex' ? [q.primary || { windowDurationMins: 300 }, q.secondary || { windowDurationMins: 10080 }] : [q.primary, q.secondary].filter(Boolean); const quotaHtml = windows.length ? windows.map(v => `<small>${v.windowDurationMins === 10080 ? 'Haftalık' : v.windowDurationMins ? Math.round(v.windowDurationMins / 60) + ' saat' : 'Dönem'} · ${Number.isFinite(v.usedPercent) ? '%' + Math.round(v.usedPercent) + ' kullanıldı' : 'Veri bekleniyor'}</small>${Number.isFinite(v.usedPercent) ? '<div class="progress"><i style="width:' + Math.min(100, Math.max(0, v.usedPercent)) + '%"></i></div>' : ''}${v.resetsAt ? '<small>Sıfırlama ' + stamp(v.resetsAt * 1000) + '</small>' : ''}`).join('') : (e?.installed && e?.auth === 'Bağlı' ? (k === 'gemini' ? '<small>Antigravity CLI kota yüzdesi yayınlamıyor · Oturum aktif</small>' : '<small>Sağlayıcı aktif · Kota penceresi bildirilmiyor</small>') : '<small>Bu motor için sağlayıcı kota yüzdesi gelmedi.</small>'); return `<article class="panel card engine-card"><div class="engineHeader">${mark(k)}<div><h2>${r.name}</h2><small>${r.vendor}</small></div><button type="button" class="mini engine-dock-toggle${shownInChat ? ' is-on' : ''}" data-action="quotaDockPick" data-engine="${esc(k)}" title="Sohbet sol alt limit panelinde göster/gizle" aria-pressed="${shownInChat}">${icon(shownInChat ? 'eye' : 'eye-off')}<span>${shownInChat ? 'Sohbette' : 'Gizli'}</span></button></div><div class="row"><span class="badge ${e?.installed ? 'tint' : ''}">${e?.installed ? 'Kurulu' : e ? 'Kurulu değil' : 'Taranıyor'}</span>${e?.auth ? '<span class="badge">' + esc(e.auth) + (e.accountKind ? ' · ' + esc(e.accountKind) : '') + '</span>' : ''}</div>${e?.notice ? '<small class="engine-notice" style="color:#f0a197">' + esc(e.notice) + '</small>' : ''}<div class="tagline">SÜRÜM</div><small class="mono">${esc(e?.version || '—')}</small><div class="tagline">MODELLER VE YETENEKLER</div><small>${e?.models?.length || 0} model · ${e?.skills?.length || 0} yetenek · ${e?.mcp?.length || 0} MCP</small><div class="tagline">KULLANIM LİMİTİ</div>${quotaHtml}<small>Bu projede kaydedilen kullanım · ${tokens[k] === undefined ? '—' : tokens[k].toLocaleString('tr-TR') + ' token'}</small><div class="cardfoot"><div class="row">${e?.installed ? command(k, 'login', e.auth === 'Bağlı' ? 'Hesap değiştir' : 'Bağlan') + command(k, 'update', 'Güncelle') : command(k, 'install', 'Kur', 'primary mini')}</div>${btn('docs', '', 'book-open', 'icon-btn', idAttr(k) + ' aria-label="Resmî belgeler"')}</div></article>` }).join('')}</div>`;
+  const renderQuotaWin = v => {
+    const has = Number.isFinite(v?.usedPercent);
+    const pct = has ? Math.min(100, Math.max(0, Math.round(v.usedPercent))) : null;
+    const tone = !has ? '' : pct >= 90 ? ' is-crit' : pct >= 70 ? ' is-warn' : '';
+    const lbl = v.windowDurationMins === 10080 ? 'Haftalık' : v.windowDurationMins ? Math.round(v.windowDurationMins / 60) + ' saat' : 'Dönem';
+    const remTxt = has && Number.isFinite(v.remainingPercent) ? ` (%${Math.round(v.remainingPercent)} kaldı)` : '';
+    return `<small>${lbl} · ${has ? '%' + pct + ' kullanıldı' + remTxt : 'Veri bekleniyor'}</small>${has ? '<div class="progress' + tone + '"><i style="width:' + pct + '%"></i></div>' : ''}${v.resetsAt ? '<small>Sıfırlama ' + stamp(v.resetsAt * 1000) + '</small>' : ''}`;
+  };
+  $('#main').innerHTML = `<div class="page-bar"><div class="page-bar-left">${toolTabs()}<span class="page-pill">${installedCount} / ${Object.keys(registry).length} motor kurulu</span></div><div class="page-bar-right">${btn('quotaDockRefresh', sessionUi.quotaRefreshing ? 'Limitler yenileniyor…' : 'Limitleri yenile', 'gauge', '', sessionUi.quotaRefreshing ? 'disabled' : '')}${btn('scan', s.scanning ? 'Taranıyor…' : 'Yeniden tara', 'refresh-cw', '', s.scanning ? 'disabled' : '')}</div></div><div class="grid-cards">${Object.entries(registry).map(([k, r]) => { const e = s.engines[k], q = e?.quota || {}; const shownInChat = pinnedDock.has(k); const groups = Array.isArray(q.groups) && q.groups.length ? q.groups : null; const windows = k === 'claude' || k === 'codex' || k === 'gemini' ? [q.primary || { windowDurationMins: 300 }, q.secondary || { windowDurationMins: 10080 }] : [q.primary, q.secondary].filter(Boolean); const quotaHtml = groups ? groups.map(g => `<div class="engine-quota-group"><div class="engine-qgroup-title" title="${esc(g.description || g.name)}">${esc(g.name)}</div>${[g.primary, g.secondary].filter(Boolean).map(renderQuotaWin).join('')}</div>`).join('') : windows.length ? windows.map(renderQuotaWin).join('') : (e?.installed && e?.auth === 'Bağlı' ? '<small>Sağlayıcı aktif · Kota penceresi bildirilmiyor</small>' : '<small>Bu motor için sağlayıcı kota yüzdesi gelmedi.</small>'); return `<article class="panel card engine-card"><div class="engineHeader">${mark(k)}<div><h2>${r.name}</h2><small>${r.vendor}</small></div><button type="button" class="mini engine-dock-toggle${shownInChat ? ' is-on' : ''}" data-action="quotaDockPick" data-engine="${esc(k)}" title="Sohbet sol alt limit panelinde göster/gizle" aria-pressed="${shownInChat}">${icon(shownInChat ? 'eye' : 'eye-off')}<span>${shownInChat ? 'Sohbette' : 'Gizli'}</span></button></div><div class="row"><span class="badge ${e?.installed ? 'tint' : ''}">${e?.installed ? 'Kurulu' : e ? 'Kurulu değil' : 'Taranıyor'}</span>${e?.auth ? '<span class="badge">' + esc(e.auth) + (e.accountKind ? ' · ' + esc(e.accountKind) : '') + '</span>' : ''}</div>${e?.notice ? '<small class="engine-notice" style="color:#f0a197">' + esc(e.notice) + '</small>' : ''}<div class="tagline">SÜRÜM</div><small class="mono">${esc(e?.version || '—')}</small><div class="tagline">MODELLER VE YETENEKLER</div><small>${e?.models?.length || 0} model · ${e?.skills?.length || 0} yetenek · ${e?.mcp?.length || 0} MCP</small><div class="tagline">KULLANIM LİMİTİ</div>${quotaHtml}<small>Bu projede kaydedilen kullanım · ${tokens[k] === undefined ? '—' : tokens[k].toLocaleString('tr-TR') + ' token'}</small><div class="cardfoot"><div class="row">${e?.installed ? command(k, 'login', e.auth === 'Bağlı' ? 'Hesap değiştir' : 'Bağlan') + command(k, 'update', 'Güncelle') : command(k, 'install', 'Kur', 'primary mini')}</div>${btn('docs', '', 'book-open', 'icon-btn', idAttr(k) + ' aria-label="Resmî belgeler"')}</div></article>` }).join('')}</div>`;
 }
 const LANE_META = {
   'Yapılacak': { ico: 'circle-dashed', empty: 'Henüz görev yok', hint: 'Yeni kart ekle veya buraya sürükle' },
@@ -382,14 +557,16 @@ function board() {
   const scrollMap = new Map([...document.querySelectorAll('.lane[data-lane] .lane-body')].map(el => [el.closest('[data-lane]').dataset.lane, el.scrollTop]));
   const q = boardQuery.trim().toLocaleLowerCase('tr');
   const allTasks = s.tasks || [];
+  const isTaskRunning = t => s.running.includes(t.id) || Boolean(t.normalChatId && (s.normalChatRunning || []).includes(t.normalChatId) && (s.normalChats || []).find(c => c.id === t.normalChatId)?.messages?.some(m => m.running && m.kanbanTaskId === t.id));
   const filtered = allTasks.filter(t => {
-    if (boardTarget === '__unassigned__' && t.target) return false;
+    if (boardTarget === '__unassigned__' && (t.target || t.normalChatId)) return false;
     if (boardTarget && boardTarget !== '__unassigned__' && t.target !== boardTarget) return false;
     if (!q) return true;
-    const hay = [t.title, t.description, targetName(t.target), ...(t.files || []).map(f => f.name)].join(' ').toLocaleLowerCase('tr');
+    const nc = t.normalChatId ? (s.normalChats || []).find(c => c.id === t.normalChatId) : null;
+    const hay = [t.title, t.description, targetName(t.target), nc?.title || '', ...(t.files || []).map(f => f.name)].join(' ').toLocaleLowerCase('tr');
     return hay.includes(q);
   });
-  const runningCount = allTasks.filter(t => s.running.includes(t.id)).length;
+  const runningCount = allTasks.filter(isTaskRunning).length;
   const assigneeOpts = '<option value="">Tüm atamalar</option><option value="__unassigned__"' + (boardTarget === '__unassigned__' ? ' selected' : '') + '>Atanmamış</option>' +
     (s.teams.length ? '<optgroup label="Takımlar">' + s.teams.map(t => option(t.id, t.name, boardTarget)).join('') + '</optgroup>' : '') +
     (s.agents.length ? '<optgroup label="Ajanlar">' + s.agents.map(a => option(a.id, a.name, boardTarget)).join('') + '</optgroup>' : '');
@@ -405,7 +582,9 @@ function board() {
     <div class="board-bar-right">${btn('task', 'Yeni kart', 'plus', 'primary board-new-btn')}</div>
   </div>`;
   const renderCard = t => {
-    const isRunning = s.running.includes(t.id);
+    const nc = t.normalChatId ? (s.normalChats || []).find(c => c.id === t.normalChatId) : null;
+    const isNormalRunning = Boolean(nc && (s.normalChatRunning || []).includes(nc.id) && (nc.messages || []).some(m => m.running && m.kanbanTaskId === t.id));
+    const isRunning = s.running.includes(t.id) || isNormalRunning;
     const images = (t.files || []).filter(f => /\.(png|webp|jpe?g|gif)$/i.test(f.name));
     const photo = images[0];
     const titleStr = String(t.title || '').trim();
@@ -416,7 +595,9 @@ function board() {
       ? `<span class="taskcard-assignee">${avatar(agent)}<span class="taskcard-assignee-name">${esc(agent.name)}</span></span>`
       : team
         ? `<span class="taskcard-assignee"><span class="taskcard-assignee-ico">${icon('users')}</span><span class="taskcard-assignee-name">${esc(team.name)}</span></span>`
-        : `<span class="taskcard-assignee is-unassigned"><span class="taskcard-assignee-name">Atanmamış</span></span>`;
+        : nc
+          ? `<span class="taskcard-assignee is-normal">${mark(nc.engine || 'claude')}<span class="taskcard-assignee-name">${esc(nc.title || 'Normal CLI')}</span></span>`
+          : `<span class="taskcard-assignee is-unassigned"><span class="taskcard-assignee-name">Hedef yok</span></span>`;
     const todoHtml = t.todos?.items?.length ? (() => { const { done, total } = todoProgress(t.todos.items); const pct = total ? Math.round(done / total * 100) : 0; return `<div class="taskcard-todos"><span class="taskcard-todos-bar"><i style="width:${pct}%"></i></span><span>${done}/${total}</span></div>` })() : '';
     const fileCount = t.files?.length || 0, folderCount = t.folders?.length || 0;
     const mdName = t.markdownPath ? String(t.markdownPath).split(/[\\/]/).pop() : '';
@@ -516,6 +697,22 @@ function records() {
 }
 let stopImageObserver;
 let stopTurnRail;
+let stopAvatarObserver;
+function observeLivingAvatars(root) {
+  stopAvatarObserver?.();
+  stopAvatarObserver = null;
+  if (!root || typeof IntersectionObserver !== 'function') return;
+  const nodes = [...root.querySelectorAll('.living-avatar')];
+  if (!nodes.length) return;
+  const io = new IntersectionObserver(entries => {
+    for (const entry of entries) entry.target.classList.toggle('is-paused', !entry.isIntersecting);
+  }, { root: root.id === 'chatLog' ? root : null, rootMargin: '80px 0px' });
+  for (const el of nodes) io.observe(el);
+  stopAvatarObserver = () => io.disconnect();
+}
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => document.body?.classList.toggle('is-bg-hidden', document.hidden));
+}
 const selectedSessions = new Map();
 const RESPONDER_KEY = 'katman-responders';
 const responders = (() => { try { return new Map(JSON.parse(localStorage.getItem(RESPONDER_KEY) || '[]')) } catch { return new Map() } })();
@@ -738,9 +935,177 @@ function bindCommonChatSpace(onViewChange) {
         if (lbl) { const prev = lbl.textContent; lbl.textContent = 'Kopyalandı'; setTimeout(() => { if (lbl.isConnected) lbl.textContent = prev }, 1600) }
         toast('Kod panoya kopyalandı.');
       }).catch(() => { });
+      return;
+    }
+    const bgToggle = e.target.closest('[data-bg-dock-toggle]');
+    if (bgToggle) {
+      bgDockOpen = !bgDockOpen;
+      refreshBgDock();
+      return;
+    }
+    const todoToggle = e.target.closest('[data-todo-dock-toggle]');
+    if (todoToggle) {
+      todoDockOpen = !todoDockOpen;
+      refreshTodoDock();
+      return;
+    }
+    const bgStopCode = e.target.closest('[data-bg-stop-code]');
+    if (bgStopCode) {
+      api('stopCodeBlock', { runId: bgStopCode.dataset.bgStopCode }).catch(err => toast(errorMsg(err)));
+      return;
+    }
+    const runCloseBtn = e.target.closest('[data-code-run-close]');
+    if (runCloseBtn) {
+      runCloseBtn.closest('.code-run-panel')?.remove();
+      return;
+    }
+    const runBtn = e.target.closest('[data-run-code]');
+    if (runBtn) {
+      const card = runBtn.closest('.code-card');
+      const code = card?.querySelector('pre code')?.textContent?.trim() || '';
+      if (!code) return;
+      const existingId = runBtn.dataset.runningId || '';
+      if (existingId) {
+        api('stopCodeBlock', { runId: existingId }).catch(err => toast(errorMsg(err)));
+        return;
+      }
+      const lang = runBtn.dataset.runLang || '';
+      let panel = card.querySelector('.code-run-panel');
+      if (!panel) {
+        panel = document.createElement('div');
+        panel.className = 'code-run-panel';
+        card.appendChild(panel);
+      }
+      const startedAt = Date.now();
+      panel.className = 'code-run-panel is-running';
+      panel.innerHTML = `<div class="code-run-bar">
+        <span class="code-run-state"><i class="code-run-dot"></i><b>Çalışıyor…</b><time class="code-run-time" data-since="${startedAt}">0 sn</time></span>
+        <button type="button" class="code-run-close" data-code-run-close title="Çıktıyı kapat">${icon('x')}</button>
+      </div><pre class="code-run-out"></pre>`;
+      runBtn.classList.add('is-running');
+      runBtn.innerHTML = `${icon('square')}<span>Durdur</span>`;
+      api('runCodeBlock', { code, lang }).then(res => {
+        const runId = res?.runId || '';
+        if (!runId) return;
+        runBtn.dataset.runningId = runId;
+        const firstLine = code.split(/\r?\n/).map(x => x.trim()).find(Boolean) || 'Terminal komutu';
+        activeCodeRuns.set(runId, { card, btn: runBtn, panel, outEl: panel.querySelector('.code-run-out'), startedAt: res.startedAt || startedAt, label: firstLine.slice(0, 90), command: code.slice(0, 260), buf: '' });
+        refreshBgDock();
+      }).catch(err => {
+        runBtn.classList.remove('is-running');
+        runBtn.innerHTML = `${icon('play')}<span>Çalıştır</span>`;
+        panel.className = 'code-run-panel is-error';
+        const st = panel.querySelector('.code-run-state b');
+        if (st) st.textContent = 'Başlatılamadı';
+        const out = panel.querySelector('.code-run-out');
+        if (out) out.textContent = errorMsg(err);
+      });
     }
   });
 }
+const activeCodeRuns = new Map();
+let bgDockOpen = true;
+let todoDockOpen = true;
+function collectBgDockItems({ nc = null, running = false, activeTask = null } = {}) {
+  const items = [];
+  if (nc) {
+    if (nc.bgWait) {
+      items.push({ id: 'bgw-' + nc.id, kind: 'normal', chatId: nc.id, label: nc.bgWait.label || 'Arka plan işlemi', command: nc.bgWait.command || '', output: nc.bgWait.output || '', since: nc.bgWait.since || Date.now(), waiting: true });
+    } else if (running && nc.activeBg && (nc.activeBg.status === 'running' || nc.activeBg.status === 'background')) {
+      items.push({ id: nc.activeBg.id || ('bga-' + nc.id), kind: 'normal', chatId: nc.id, label: nc.activeBg.label || 'Komut çalışıyor', command: nc.activeBg.command || '', output: nc.activeBg.output || '', since: nc.activeBg.startedAt || Date.now(), waiting: false });
+    }
+  }
+  if (activeTask && activeTask.activeBg && (activeTask.activeBg.status === 'running' || activeTask.activeBg.status === 'background')) {
+    items.push({ id: activeTask.activeBg.id || ('bgt-' + activeTask.id), kind: 'task', taskId: activeTask.id, label: activeTask.activeBg.label || 'Komut çalışıyor', command: activeTask.activeBg.command || '', output: activeTask.activeBg.output || '', since: activeTask.activeBg.startedAt || Date.now(), waiting: false });
+  }
+  for (const [runId, rec] of activeCodeRuns.entries()) {
+    items.push({ id: 'code-' + runId, kind: 'code', runId, label: rec.label || 'Komut çalışıyor', command: rec.command || '', output: rec.buf || '', since: rec.startedAt || Date.now(), waiting: false });
+  }
+  return items;
+}
+function refreshBgDock(override = null) {
+  const host = $('#bgTasksDock');
+  if (!host) return;
+  let opts = override;
+  if (!opts && s) {
+    if (chatId === NORMAL_TARGET) {
+      const nc = (s.normalChats || []).find(c => c.id === selectedNormalId) || s.normalChats?.[0] || null;
+      const running = !!nc && (s.normalChatRunning || []).includes(nc.id);
+      opts = { nc, running };
+    } else {
+      const session = sessionId();
+      const activeTask = (s.tasks || []).find(t => (s.running || []).includes(t.id) && t.target === chatId && (t.session || '') === (session || '')) || null;
+      opts = { activeTask };
+    }
+  }
+  const to = openTraceIds(host);
+  host.innerHTML = bgTasksDockHtml(collectBgDockItems(opts || {}), { open: bgDockOpen });
+  restoreTraceIds(host, to);
+}
+function refreshTodoDock(override = null) {
+  const host = $('#todoDock');
+  if (!host) return;
+  let todoState = null;
+  if (override && 'nc' in override) {
+    todoState = resolveNormalTodoDock(override.nc, collectSteps);
+  } else if (override && 'view' in override) {
+    todoState = resolveAgentTodoDock(override.view, override.target, override.session || '', collectSteps);
+  } else if (s) {
+    if (chatId === NORMAL_TARGET) {
+      const nc = (s.normalChats || []).find(c => c.id === selectedNormalId) || s.normalChats?.[0] || null;
+      todoState = resolveNormalTodoDock(nc, collectSteps);
+    } else {
+      const session = sessionId();
+      const view = scope(s, chatId, session);
+      todoState = resolveAgentTodoDock(view, chatId, session, collectSteps);
+    }
+  }
+  host.innerHTML = todoDockHtml(todoState, { open: todoDockOpen });
+}
+window.katman?.onCodeRun?.(ev => {
+  if (!ev?.runId) return;
+  const rec = activeCodeRuns.get(ev.runId);
+  if (!rec) return;
+  if (ev.type === 'data') {
+    rec.buf = (rec.buf + String(ev.chunk || '')).slice(-40000);
+    if (rec.outEl?.isConnected) {
+      rec.outEl.textContent = rec.buf;
+      rec.outEl.scrollTop = rec.outEl.scrollHeight;
+    }
+    return;
+  }
+  if (ev.type === 'done') {
+    activeCodeRuns.delete(ev.runId);
+    refreshBgDock();
+    const sec = Math.max(0, Math.round((Number(ev.durationMs) || 0) / 1000));
+    const durStr = sec < 60 ? `${sec} sn` : `${Math.floor(sec / 60)} dk ${String(sec % 60).padStart(2, '0')} sn`;
+    if (rec.btn?.isConnected) {
+      delete rec.btn.dataset.runningId;
+      rec.btn.classList.remove('is-running');
+      rec.btn.innerHTML = `${icon('play')}<span>Tekrar çalıştır</span>`;
+    }
+    if (rec.panel?.isConnected) {
+      const ok = !ev.stopped && ev.exitCode === 0;
+      rec.panel.className = 'code-run-panel ' + (ev.stopped ? 'is-stopped' : ok ? 'is-done' : 'is-error');
+      const stateEl = rec.panel.querySelector('.code-run-state');
+      if (stateEl) {
+        stateEl.innerHTML = ev.stopped
+          ? `${icon('square')}<b>Durduruldu · ${durStr}</b>`
+          : ok
+            ? `${icon('check-circle-2')}<b>Tamamlandı · ${durStr}</b>`
+            : `${icon('triangle-alert')}<b>Hata (çıkış: ${ev.exitCode}) · ${durStr}</b>`;
+      }
+      if (ev.error && rec.outEl?.isConnected && !rec.buf.trim()) {
+        rec.outEl.textContent = ev.error;
+      } else if (ok && rec.outEl?.isConnected && !rec.buf.trim()) {
+        rec.outEl.textContent = '(Çıktı üretmeden başarıyla tamamlandı.)';
+      }
+    }
+    if (!ev.stopped) toast(ev.exitCode === 0 ? 'Komut başarıyla tamamlandı.' : `Komut hata koduyla bitti (${ev.exitCode}).`);
+  }
+});
+const openTraceIds = root => root ? new Set([...root.querySelectorAll('details[data-trace-id][open]')].map(d => d.dataset.traceId)) : new Set();
+const restoreTraceIds = (root, ids) => { if (!root || !ids?.size) return; for (const d of root.querySelectorAll('details[data-trace-id]')) if (ids.has(d.dataset.traceId)) d.open = true; };
 function renderNormalChat(force) {
   const list = s.normalChats || [];
   const nc = list.find(c => c.id === selectedNormalId) || list[0] || null;
@@ -749,20 +1114,23 @@ function renderNormalChat(force) {
   const running = !!nc && (s.normalChatRunning || []).includes(nc.id);
   const doneMsgs = nc ? (nc.messages || []).filter(m => !m.running) : [];
   const liveMsg = nc ? (nc.messages || []).findLast(m => m.role === 'assistant' && m.running) : null;
-  const structKey = JSON.stringify([nc?.id || '', nc?.title, nc?.engine, nc?.model, nc?.effort, nc?.fast, nc?.webMode, nc?.cliMode, nc?.instruction, nc?.worktree, running, nc?.quotaWait?.until || 0, !!nc?.quotaWait?.checking, nc?.quotaWait?.tries || 0, doneMsgs.length, doneMsgs.at(-1)?.id, doneMsgs.at(-1)?.text?.length, doneMsgs.at(-1)?.error, (nc?.queue || []).map(q => q.id), list.length, Object.entries(s.engines || {}).map(([k, v]) => [k, v?.installed, v?.models?.length])]);
-  const liveKey = JSON.stringify([structKey, liveMsg?.steps?.length, liveMsg?.liveStatus?.text, liveMsg?.liveFocus?.text, (liveMsg?.todos?.items || []).map(t => [t.text, t.status]), (nc?.messages || []).map(m => [m.edited?.length, m.sessionChanges]), s.liveDiff?.time]);
+  const structKey = JSON.stringify([nc?.id || '', nc?.title, nc?.engine, nc?.model, nc?.effort, nc?.fast, nc?.webMode, nc?.cliMode, nc?.instruction, nc?.disabled || [], nc?.worktree, running, nc?.quotaWait?.until || 0, !!nc?.quotaWait?.checking, nc?.quotaWait?.tries || 0, nc?.bgWait?.since || 0, nc?.bgWait?.tries || 0, doneMsgs.length, doneMsgs.at(-1)?.id, doneMsgs.at(-1)?.text?.length, doneMsgs.at(-1)?.error, (nc?.queue || []).map(q => q.id), list.length, Object.entries(s.engines || {}).map(([k, v]) => [k, v?.installed, v?.models?.length, v?.mcp?.length, v?.skills?.length, v?.plugins?.length])]);
+  const memFootprintKey = Object.entries(s.engines || {}).map(([k, v]) => [k, (v?.footprint?.memoryFiles || []).reduce((a, f) => a + (f.bytes || 0), 0), v?.footprint?.skillsHeaderTokens || 0]);
+  const liveKey = JSON.stringify([structKey, memFootprintKey, liveMsg?.steps?.length, liveMsg?.liveStatus?.text, liveMsg?.liveFocus?.text, liveMsg?.context?.updatedAt, nc?.lastContext?.updatedAt, nc?.compaction?.state, nc?.compaction?.count, nc?.compaction?.time, nc?.activeBg?.id, nc?.activeBg?.status, nc?.activeBg?.output?.length, (liveMsg?.todos?.items || []).map(t => [t.text, t.status]), (nc?.messages || []).map(m => [m.edited?.length, m.sessionChanges]), s.liveDiff?.time]);
   if (!force && lastNormalStruct === structKey && $('#normalComposer') && $('#normalComposer').dataset.normalId === (nc?.id || '')) {
     if (lastChat !== liveKey) {
       lastChat = liveKey;
       const so = stepsOpen();
-      if ($('#normalSteps')) $('#normalSteps').innerHTML = normalStepsHtml(s, nc);
-      if ($('#normalSummaryLive')) $('#normalSummaryLive').innerHTML = normalSummaryLiveHtml(s, nc);
+      if ($('#normalSteps')) { const to = openTraceIds($('#normalSteps')); $('#normalSteps').innerHTML = normalStepsHtml(s, nc); restoreTraceIds($('#normalSteps'), to); }
+      if ($('#normalSummaryLive')) { const to = openTraceIds($('#normalSummaryLive')); $('#normalSummaryLive').innerHTML = normalSummaryLiveHtml(s, nc); restoreTraceIds($('#normalSummaryLive'), to); }
       restoreSteps(so);
       if ($('#normalInspector')) $('#normalInspector').innerHTML = normalInspectorHtml(s, nc);
-      if (inspectorTab === 'context' && $('#ctxContextPanel')) $('#ctxContextPanel').innerHTML = contextInspectorHtml(s, { mode: 'normal', chat: nc });
+      if (inspectorTab === 'context' && $('#ctxContextPanel')) updateContextPanePreservingScroll($('#ctxContextPanel'), contextInspectorHtml(s, { mode: 'normal', chat: nc }));
       const pctEl = $('#chatInspector .insp-tab-pct');
       if (pctEl && nc) pctEl.textContent = computeContextSnapshot(s, { mode: 'normal', chat: nc }).usedPct + '%';
       if ($('#chatChangesDock')) $('#chatChangesDock').innerHTML = changesDockHtml(s, { running, items: liveMsg ? collectSessionChanges([liveMsg], s.project) : [], open: changesDockOpen, scopeLabel: 'Aktif görev', id: 'live', compact: true });
+      refreshTodoDock({ nc });
+      refreshBgDock({ nc, running });
       const logEl = $('#chatLog');
       if (logEl && logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 120) logEl.scrollTop = logEl.scrollHeight;
     }
@@ -773,7 +1141,9 @@ function renderNormalChat(force) {
   const oldLog = $('#chatLog'), wasBottom = !oldLog || oldLog.scrollHeight - oldLog.scrollTop - oldLog.clientHeight < 45, oldY = oldLog?.scrollTop || 0, focused = old && document.activeElement === old;
   lastNormalStruct = structKey; lastChat = liveKey;
   const so = stepsOpen();
-  $('#main').innerHTML = normalChatView(s, nc, draft.get(key), { ...ctx, changesOpen: changesDockOpen, openChangeDocks, queueOpen: queueDockOpen, inspectorTab }, directoryHtml());
+  const bgDockHtml = bgTasksDockHtml(collectBgDockItems({ nc, running }), { open: bgDockOpen });
+  const todoDockMarkup = todoDockHtml(resolveNormalTodoDock(nc, collectSteps), { open: todoDockOpen });
+  $('#main').innerHTML = normalChatView(s, nc, draft.get(key), { ...ctx, changesOpen: changesDockOpen, openChangeDocks, queueOpen: queueDockOpen, inspectorTab, bgDockHtml, todoOpen: todoDockOpen, todoDockHtml: todoDockMarkup }, directoryHtml());
   if ($('#chatInput')) $('#chatInput').dataset.key = key;
   restoreSteps(so);
   bindDirectory();
@@ -827,17 +1197,23 @@ function renderNormalChat(force) {
         for (const b of modelPicker.querySelectorAll('[data-normal-model]')) b.hidden = !!q && !(b.dataset.modelSearch || '').toLocaleLowerCase('tr').includes(q);
       };
     }
-    form.onsubmit = async e => {
-      e.preventDefault();
+    const submitNormal = async (now = false) => {
       const text = $('#chatInput').value.trim(); if (!text && !ctx.files.length) return;
       try {
-        await api('normalChatSend', { id: nc.id, text, files: ctx.files, folders: ctx.folders, plan: !!ctx.plan });
+        await api(now ? 'normalChatSendNow' : 'normalChatSend', { id: nc.id, text, files: ctx.files, folders: ctx.folders, plan: !!ctx.plan });
         Object.assign(ctx, contextFor()); draft.delete(key);
         if ($('#chatInput')) $('#chatInput').value = '';
         s = await api('state'); chat(true);
+        if (now) toast('Mevcut işlem durduruldu, mesajın şimdi gönderiliyor.');
       } catch (err) { toast(errorMsg(err)) }
     };
-    $('#chatInput').onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); form.requestSubmit() } };
+    form.onsubmit = async e => { e.preventDefault(); await submitNormal(false) };
+    const sendNowBtn = $('#normalSendNowBtn');
+    if (sendNowBtn) sendNowBtn.onclick = () => void submitNormal(true);
+    $('#chatInput').addEventListener('keydown', e => {
+      if (e.defaultPrevented || e.isComposing) return;
+      if (e.key === 'Enter' && !e.shiftKey && !e.altKey) { e.preventDefault(); form.requestSubmit() }
+    });
   }
 }
 function chat(force) {
@@ -849,16 +1225,19 @@ function chat(force) {
   const team = s.teams.find(t => t.id === chatId), individual = getAgent(chatId);
   const lockedSolo = team ? soloMembers.get(key) || '' : '';
   const consultOn = team ? Boolean(soloConsultMap.get(key)) : false;
-  const k = JSON.stringify([chatId, session, lockedSolo, consultOn, s.sessions, view.feed.at(-1)?.id, view.reports.some(r => r.memoryPending), msgs.length, s.running, s.busy, s.decisions.map(d => d.status), s.reports.length, s.tasks.filter(t => t.quotaWait || t.queued).map(t => [t.id, t.quotaWait?.until, !!t.quotaWait?.checking, t.quotaWait?.tries, t.queued, t.status]), s.agents.map(a => [a.name, a.model, a.engine, a.effort, a.enabled, a.look, a.color, a.gender, a.details]), s.teams]);
+  const memFootprintKey = Object.entries(s.engines || {}).map(([ek, v]) => [ek, (v?.footprint?.memoryFiles || []).reduce((a, f) => a + (f.bytes || 0), 0), v?.footprint?.skillsHeaderTokens || 0]);
+  const k = JSON.stringify([chatId, session, lockedSolo, consultOn, memFootprintKey, s.sessions, view.feed.at(-1)?.id, view.reports.some(r => r.memoryPending), msgs.length, s.running, s.busy, s.decisions.map(d => d.status), s.reports.length, s.tasks.filter(t => t.quotaWait || t.queued).map(t => [t.id, t.quotaWait?.until, !!t.quotaWait?.checking, t.quotaWait?.tries, t.queued, t.status]), s.agents.map(a => [a.name, a.model, a.engine, a.effort, a.enabled, a.disabled || [], a.look, a.color, a.gender, a.details]), s.teams]);
   const activeTask = view.tasks.find(t => (view.running || []).includes(t.id) && t.target === chatId && (t.session || '') === (session || '')) || null;
   const activeTaskItems = activeTask ? collectSessionChanges([activeTask], view.project) : [];
   const isChatRunning = Boolean(busyRun(view, chatId) || Object.keys(view.busy || {}).length);
   const inspMember = team ? inspectorMembers.get(key) || '' : '';
-  if (!force && lastChat === k && $('#chatInput')) { const opened = $('#ctxTrace details')?.open; $('#ctxTrace').innerHTML = trace(view, chatId); if (opened === false && $('#ctxTrace details')) $('#ctxTrace details').open = false; $('#ctxRoster').innerHTML = roster(view, chatId, expanded); if ($('#ctxDiff')) $('#ctxDiff').innerHTML = liveDiff(view, Object.keys(view.busy || {}).length); if (inspectorTab === 'context' && $('#ctxContextPanel')) $('#ctxContextPanel').innerHTML = contextInspectorHtml(view, { mode: team ? 'team' : 'individual', target: chatId, session, selectedMember: inspMember }); const pctEl = $('#chatInspector .insp-tab-pct'); if (pctEl) pctEl.textContent = computeContextSnapshot(view, { mode: team ? 'team' : 'individual', target: chatId, session, selectedMember: inspMember }).usedPct + '%'; if ($('#chatChangesDock')) $('#chatChangesDock').innerHTML = changesDockHtml(view, { running: isChatRunning, items: activeTaskItems, open: changesDockOpen, scopeLabel: 'Aktif görev', id: 'live', compact: true }); if ($('#chatSummaryLive')) $('#chatSummaryLive').innerHTML = summaryLiveHtml(view, chatId, session); if ($('#chatSteps')) { const so = stepsOpen(); $('#chatSteps').innerHTML = stepCards(view, chatId, session) + todoPanel(view, chatId, session, { runningOnly: true }); restoreSteps(so) } if ($('#chatQueue')) { $('#chatQueue').innerHTML = queueList(view, chatId, session, { open: queueDockOpen }); hydrateMessageImages($('#chatQueue')) } const send = $('.conversation-send'); if (send) send.outerHTML = sendButton(!!busyRun(view, chatId), chatId); refreshDirectory(); return; }
+  if (!force && lastChat === k && $('#chatInput')) { const opened = $('#ctxTrace details')?.open; $('#ctxTrace').innerHTML = trace(view, chatId); if (opened === false && $('#ctxTrace details')) $('#ctxTrace details').open = false; $('#ctxRoster').innerHTML = roster(view, chatId, expanded); if ($('#ctxDiff')) $('#ctxDiff').innerHTML = liveDiff(view, Object.keys(view.busy || {}).length, activeTaskItems); if (inspectorTab === 'context' && $('#ctxContextPanel')) updateContextPanePreservingScroll($('#ctxContextPanel'), contextInspectorHtml(view, { mode: team ? 'team' : 'individual', target: chatId, session, selectedMember: inspMember })); const pctEl = $('#chatInspector .insp-tab-pct'); if (pctEl) pctEl.textContent = computeContextSnapshot(view, { mode: team ? 'team' : 'individual', target: chatId, session, selectedMember: inspMember }).usedPct + '%'; if ($('#chatChangesDock')) $('#chatChangesDock').innerHTML = changesDockHtml(view, { running: isChatRunning, items: activeTaskItems, open: changesDockOpen, scopeLabel: 'Aktif görev', id: 'live', compact: true }); refreshTodoDock({ view, target: chatId, session }); refreshBgDock({ activeTask }); if ($('#chatSummaryLive')) { const so = openTraceIds($('#chatSummaryLive')); $('#chatSummaryLive').innerHTML = summaryLiveHtml(view, chatId, session); restoreTraceIds($('#chatSummaryLive'), so); } if ($('#chatSteps')) { const so = stepsOpen(); const to = openTraceIds($('#chatSteps')); $('#chatSteps').innerHTML = stepCards(view, chatId, session); restoreSteps(so); restoreTraceIds($('#chatSteps'), to); } if ($('#chatQueue')) { $('#chatQueue').innerHTML = queueList(view, chatId, session, { open: queueDockOpen }); hydrateMessageImages($('#chatQueue')) } const sendWrap = $('.send-btn-group') || $('.conversation-send'); if (sendWrap) sendWrap.outerHTML = sendButton(!!busyRun(view, chatId), chatId); refreshDirectory(); return; }
   const old = $('#chatInput'); if (old && old.dataset.key === key) draft.set(key, old.value);
   const oldLog = $('#chatLog'), wasBottom = !oldLog || oldLog.scrollHeight - oldLog.scrollTop - oldLog.clientHeight < 45, oldY = oldLog?.scrollTop || 0, focused = old && document.activeElement === old;
   lastChat = k; lastNormalStruct = ''; const so = stepsOpen();
-  $('#main').innerHTML = chatView(view, chatId, draft.get(key), msgs, session, { ...ctx, changesOpen: changesDockOpen, openChangeDocks, queueOpen: queueDockOpen, inspectorTab, inspectorMember: inspMember, responder: individual ? responders.get(key) : '', memberFilter: team ? memberFilters.get(key) || '' : '', soloMember: lockedSolo, soloConsult: consultOn }, directoryHtml()); $('#chatInput').dataset.key = key; restoreSteps(so); bindDirectory();
+  const bgDockHtml = bgTasksDockHtml(collectBgDockItems({ activeTask }), { open: bgDockOpen });
+  const todoDockMarkup = todoDockHtml(resolveAgentTodoDock(view, chatId, session, collectSteps), { open: todoDockOpen });
+  $('#main').innerHTML = chatView(view, chatId, draft.get(key), msgs, session, { ...ctx, changesOpen: changesDockOpen, openChangeDocks, queueOpen: queueDockOpen, bgDockHtml, todoOpen: todoDockOpen, todoDockHtml: todoDockMarkup, inspectorTab, inspectorMember: inspMember, responder: individual ? responders.get(key) : '', memberFilter: team ? memberFilters.get(key) || '' : '', soloMember: lockedSolo, soloConsult: consultOn }, directoryHtml()); $('#chatInput').dataset.key = key; restoreSteps(so); bindDirectory();
   $('#ctxRoster').innerHTML = roster(view, chatId, expanded); applyPanels();
   document.body.classList.remove('dir-closed'); document.body.classList.remove('dir-closed');
   if (($('.conversation-space')?.clientWidth || 0) > NARROW_CHAT) $('[data-action="chatPanel"]')?.setAttribute('aria-expanded', String(panelOpen('insp')));
@@ -869,6 +1248,7 @@ function chat(force) {
   $('#chatLog').scrollTop = !msgs.length ? 0 : wasBottom ? $('#chatLog').scrollHeight : oldY; if (focused) $('#chatInput').focus();
   stopImageObserver?.(); stopImageObserver = hydrateMessageImages($('#main'));
   stopTurnRail?.(); stopTurnRail = bindTurnRail($('#chatLog'), $('#turnRail'));
+  observeLivingAvatars($('#chatLog'));
   tickQuota($('#main'));
   const chatLogEl = $('#chatLog'), scrollBtn = $('#btnScrollBottom');
   if (chatLogEl && scrollBtn) {
@@ -884,8 +1264,8 @@ function chat(force) {
     if (input.name === 'autoApprove') ctx.autoApprove = input.checked;
     if (input.name === 'soloConsult') soloConsultMap.set(key, input.checked);
   };
-  $('#composer').onsubmit = async e => {
-    e.preventDefault(); let text = $('#chatInput').value.trim(); if (!text) return; const target = chatId; const command = parseCommand(text); let planOnce = false;
+  const submitAgentTask = async (now = false) => {
+    let text = $('#chatInput').value.trim(); if (!text) return; const target = chatId; const command = parseCommand(text); let planOnce = false;
     if (command) {
       const clear = () => { draft.delete(key); $('#chatInput').value = '' };
       if (!command.name) return toast('Bilinmeyen komut: /' + command.raw + ' · /yardim ile listele');
@@ -902,11 +1282,17 @@ function chat(force) {
       const locked = team ? soloMembers.get(key) || '' : '';
       const mention = typedMention || (activeTeamMembers.some(a => a.id === locked) ? locked : '');
       const soloConsult = Boolean(mention && soloConsultMap.get(key));
-      await api('task', { description: text, target, session, ...ctx, ...(planOnce ? { plan: true } : {}), ...(responder && responder !== target ? { responder } : {}), ...(mention ? { mention, soloConsult } : {}), run: true });
+      await api('task', { description: text, target, session, ...ctx, ...(planOnce ? { plan: true } : {}), ...(responder && responder !== target ? { responder } : {}), ...(mention ? { mention, soloConsult } : {}), run: true, ...(now ? { sendNow: true } : {}) });
       Object.assign(ctx, contextFor()); draft.delete(key);
       if (chatKey() === key && $('#chatInput')) { $('#chatInput').value = ''; chat(true) }
+      if (now) toast('Mevcut işlem durduruldu, mesajın şimdi gönderiliyor.');
     } catch (err) { toast(errorMsg(err)) }
   };
+  $('#composer').onsubmit = async e => { e.preventDefault(); await submitAgentTask(false) };
+  $('#composer').addEventListener('click', e => {
+    const b = e.target.closest('#chatSendNowBtn');
+    if (b && !b.disabled) { e.preventDefault(); void submitAgentTask(true) }
+  });
   const picker = $('.chat-recipient'), search = $('#recipientSearch');
   if (picker && search) {
     search.oninput = () => { for (const b of picker.querySelectorAll('[data-recipient]')) b.hidden = !b.dataset.recipient.toLocaleLowerCase('tr').includes(search.value.toLocaleLowerCase('tr')) };
@@ -922,7 +1308,10 @@ function chat(force) {
   if (team) bindMentions($('#chatInput'), $('#mentionPop'));
   bindCommands($('#chatInput'), $('#commandPop'));
   $('#chatInput').addEventListener('keydown', e => { if (!team && picker && e.key === '@' && !e.target.value.trim()) { e.preventDefault(); picker.open = true } });
-  $('#chatInput').onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); $('#composer').requestSubmit() } };
+  $('#chatInput').addEventListener('keydown', e => {
+    if (e.defaultPrevented || e.isComposing) return;
+    if (e.key === 'Enter' && !e.shiftKey && !e.altKey) { e.preventDefault(); $('#composer').requestSubmit() }
+  });
 }
 const fileState = { rel: '', text: '', draft: '', image: '', editing: false, wrap: false, selectedDir: '', cursor: { line: 1, col: 1 }, stats: null, statsProject: '' };
 function fmtInt(n) { return Number(n || 0).toLocaleString('tr-TR') }
@@ -1393,12 +1782,18 @@ function gitStatBadgeHtml(stat) {
   if (!stat.add && !stat.del) return '';
   return `<span class="git-stat-pill">${stat.add ? `<span class="git-stat-add">+${stat.add}</span>` : ''}${stat.del ? `<span class="git-stat-del">−${stat.del}</span>` : ''}</span>`;
 }
+let activeGitFile = '', activeGitStaged = false;
+function formatDiffHtml(output) {
+  return `<pre class="code">${String(output || '').split('\n').map(line => { const cls = line.startsWith('@@') ? 'is-hunk' : line.startsWith('+') && !line.startsWith('+++') ? 'is-add' : line.startsWith('-') && !line.startsWith('---') ? 'is-del' : ''; return `<span class="diff-line ${cls}">${esc(line)}</span>` }).join('')}</pre>`;
+}
 async function showDiff(name, code, staged) {
-  const output = code === '??' ? (await api('file', { rel: name })).text || 'Görsel dosya.' : await api('diff', { name, staged });
-  gitPreview = `<pre class="code">${output.split('\n').map(line => { const cls = line.startsWith('@@') ? 'is-hunk' : line.startsWith('+') && !line.startsWith('+++') ? 'is-add' : line.startsWith('-') && !line.startsWith('---') ? 'is-del' : ''; return `<span class="diff-line ${cls}">${esc(line)}</span>` }).join('')}</pre>`;
+  activeGitFile = name; activeGitStaged = Boolean(staged); gitUiState.selectedCommit = '';
+  const output = await api('diff', { name, staged, code });
+  gitPreview = formatDiffHtml(output);
   const box = $('#gitDiff'); if (box) box.innerHTML = gitPreview;
   const title = $('#gitDiffTitle'); if (title) title.innerHTML = `<span>${esc(name)}</span>${gitStatBadgeHtml(gitFileStat(name, staged))}`;
-  document.querySelectorAll('#gitBox [data-action="diff"]').forEach(x => x.classList.toggle('active', x.dataset.name === name && x.dataset.staged === String(staged)));
+  document.querySelectorAll('#gitBox .sc-file-row').forEach(x => x.classList.toggle('is-active', x.dataset.scFile === name && x.dataset.staged === String(Boolean(staged))));
+  document.querySelectorAll('#gitBox .sc-graph-row').forEach(x => x.classList.remove('is-selected'));
 }
 async function openGitIdentityModal(pendingCommitMessage = '') {
   const id = repoInfo?.identity || await api('gitIdentity', {}).catch(() => ({ name: '', email: '', githubConnected: false }));
@@ -1433,7 +1828,7 @@ async function openGitIdentityModal(pendingCommitMessage = '') {
   };
 }
 const selectedGitItems = { history: new Set(), stash: new Set() };
-async function loadRepo() { const n = ++gitReq; try { const r = await api('git'); if (n !== gitReq) return; repoInfo = r; if (page === 'git') gitPage(false) } catch (e) { toast(errorMsg(e)) } }
+async function loadRepo() { const n = ++gitReq; try { const r = await api('git'); if (n !== gitReq) return; repoInfo = r; nav(); if (page === 'git') gitPage(false) } catch (e) { toast(errorMsg(e)) } }
 function confirmDeleteGitItems(kind, ids, { all = false } = {}) {
   const isHistory = kind === 'history';
   const count = ids.length;
@@ -1528,25 +1923,333 @@ function gitPage(reload = true) {
     if (delAll) delAll.onclick = () => confirmDeleteGitItems(gitTab, entries.map(e => e.id), { all: true });
     return;
   }
-  $('#gitBox').innerHTML = `<div class="studio-split"><section class="panel"><div class="panel-head"><h3 class="row">${icon('git-branch')}${esc(repoInfo.branch || 'HEAD')}</h3>${changes.length ? btn('stageAll', 'Tümünü hazırla', 'list-checks', 'mini') : ''}</div><div class="file-list">${rows('HAZIRLANAN', staged, true)}${rows('DEĞİŞİKLİKLER', changes, false)}</div><form id="commitForm" class="git-commit-box"><textarea required name="message" rows="2" placeholder="Commit mesajını yaz…"></textarea><button class="primary" ${staged.length ? '' : 'disabled'}>${icon('git-commit-horizontal')}Commit oluştur (${staged.length})</button></form></section><section class="panel"><div class="panel-head"><b id="gitDiffTitle" class="mono">Değişiklik önizlemesi</b></div><div class="file-preview" id="gitDiff">${gitPreview || empty('Dosya farkı', 'Değişen satırları incelemek için soldaki listeden bir dosya seç.', 'git-compare')}</div></section></div>`;
-  $('#commitForm').onsubmit = async e => {
-    e.preventDefault();
-    const message = String(new FormData(e.target).get('message') || '').trim();
-    if (!message) return;
-    try {
-      repoInfo = await api('commit', { message });
-      gitPreview = '';
-      gitPage(false);
-      toast('Commit oluşturuldu.');
-    } catch (x) {
-      const msg = errorMsg(x);
-      if (msg.includes('GIT_IDENTITY_MISSING') || /Author identity unknown|user\.email|user\.name/i.test(msg)) {
-        void openGitIdentityModal(message);
-        return;
+  const sidebarHtml = renderSourceControlSidebarHtml(repoInfo, {
+    state: gitUiState,
+    activeFile: activeGitFile,
+    activeStaged: activeGitStaged,
+    statBadgeHtml: (n, stg) => gitStatBadgeHtml(gitFileStat(n, stg))
+  });
+  $('#gitBox').innerHTML = `<div class="studio-split sc-studio-split">${sidebarHtml}<section class="panel sc-preview-panel"><div class="panel-head"><b id="gitDiffTitle" class="mono">Değişiklik önizlemesi</b></div><div class="file-preview" id="gitDiff">${gitPreview || empty('Dosya veya commit farkı', 'Değişen satırları incelemek için soldaki listeden bir dosya ya da alttaki Graph bölümünden bir commit seç.', 'git-compare')}</div></section></div>`;
+  const commitInp = $('#scCommitInput');
+  if (commitInp) {
+    commitInp.oninput = e => { gitUiState.commitDraft = e.target.value };
+    commitInp.onkeydown = e => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        void handleScAction('commitPrimary');
       }
-      toast(msg);
+    };
+  }
+}
+
+async function runScCommit(mode = 'commitPrimary') {
+  const inp = $('#scCommitInput');
+  const message = String(inp ? inp.value : gitUiState.commitDraft || '').trim();
+  if (!message && mode !== 'commitAmend') {
+    inp?.focus();
+    toast('Önce bir commit mesajı yaz veya "Generate" ile otomatik üret.');
+    return;
+  }
+  const files = repoInfo?.files || [];
+  const staged = files.filter(f => ![' ', '?', '!'].includes(f.code[0]));
+  if (mode === 'commitStaged' && !staged.length) {
+    toast('Hazırlanmış (staged) dosya yok. Önce + ile dosya hazırla.');
+    return;
+  }
+  try {
+    gitUiState.moreMenuOpen = false;
+    gitUiState.commitMenuOpen = false;
+    if (mode === 'commitPrimary') {
+      repoInfo = await api('commit', { message, autoStage: true });
+    } else if (mode === 'commitStaged') {
+      repoInfo = await api('commit', { message, autoStage: false });
+    } else {
+      repoInfo = await api('gitAction', { kind: mode, message });
     }
-  };
+    gitUiState.commitDraft = '';
+    gitPreview = '';
+    activeGitFile = '';
+    nav();
+    if (page === 'git') gitPage(false);
+    toast(mode === 'commitAndPush' ? 'Commit oluşturuldu ve uzak depoya gönderildi.' : mode === 'commitAndSync' ? 'Commit oluşturuldu ve uzak depoyla eşitlendi.' : mode === 'commitAmend' ? 'Son commit güncellendi (amend).' : 'Commit oluşturuldu.');
+  } catch (x) {
+    const msg = errorMsg(x);
+    if (msg.includes('GIT_IDENTITY_MISSING') || /Author identity unknown|user\.email|user\.name/i.test(msg)) {
+      void openGitIdentityModal(message || ' güncelleme');
+      return;
+    }
+    toast(msg);
+  }
+}
+
+async function handleScAction(act, d = {}) {
+  if (act === 'toggleMoreMenu') {
+    gitUiState.moreMenuOpen = !gitUiState.moreMenuOpen;
+    gitUiState.commitMenuOpen = false;
+    gitPage(false);
+    return;
+  }
+  if (act === 'toggleCommitMenu') {
+    gitUiState.commitMenuOpen = !gitUiState.commitMenuOpen;
+    gitUiState.moreMenuOpen = false;
+    gitPage(false);
+    return;
+  }
+  gitUiState.moreMenuOpen = false;
+  gitUiState.commitMenuOpen = false;
+
+  if (act === 'toggleViewMode') { gitUiState.viewMode = gitUiState.viewMode === 'tree' ? 'list' : 'tree'; gitPage(false); return }
+  if (act === 'setSort') { gitUiState.sortBy = d.sort || 'path'; gitPage(false); return }
+  if (act === 'toggleChanges') { gitUiState.changesOpen = !gitUiState.changesOpen; gitPage(false); return }
+  if (act === 'toggleStaged') { gitUiState.stagedOpen = !gitUiState.stagedOpen; gitPage(false); return }
+  if (act === 'toggleGraph') { gitUiState.graphOpen = !gitUiState.graphOpen; gitPage(false); return }
+  if (act === 'toggleGraphAuto') { gitUiState.graphAuto = !gitUiState.graphAuto; gitPage(false); return }
+  if (act === 'graphGoHead') {
+    const first = repoInfo?.graph?.[0];
+    if (first) await handleScAction('inspectCommit', { hash: first.hash });
+    document.querySelector('.sc-graph-list')?.scrollTo({ top: 0, behavior: 'smooth' });
+    return;
+  }
+  if (act === 'generateMsg') {
+    const res = await api('gitGenerateMessage', {});
+    if (res?.message) {
+      gitUiState.commitDraft = res.message;
+      const inp = $('#scCommitInput');
+      if (inp) { inp.value = res.message; inp.focus() }
+    }
+    return;
+  }
+  if (['commitPrimary', 'commitStaged', 'commitAll', 'commitAmend', 'commitAndPush', 'commitAndSync'].includes(act)) {
+    await runScCommit(act);
+    return;
+  }
+  if (act === 'undoLastCommit') {
+    repoInfo = await api('gitAction', { kind: 'undoLastCommit' });
+    nav(); gitPage(false); toast('Son commit geri alındı (değişiklikler korundu).');
+    return;
+  }
+  if (act === 'stageAll') {
+    repoInfo = await api('stageAll', {});
+    nav(); gitPage(false);
+    return;
+  }
+  if (act === 'unstageAll') {
+    repoInfo = await api('gitUnstageAll', {});
+    nav(); gitPage(false);
+    return;
+  }
+  if (act === 'openFile') {
+    const name = d.name;
+    if (!name) return;
+    go('files');
+    setTimeout(() => void file(name.replace(/\\/g, '/')), 40);
+    return;
+  }
+  if (act === 'openAllDiff') {
+    const staged = d.staged === 'true';
+    const out = await api('gitDiffAll', { staged });
+    activeGitFile = ''; gitUiState.selectedCommit = '';
+    gitPreview = formatDiffHtml(out);
+    if ($('#gitDiff')) $('#gitDiff').innerHTML = gitPreview;
+    if ($('#gitDiffTitle')) $('#gitDiffTitle').innerHTML = `<span>${staged ? 'Hazırlanan tüm değişiklikler' : 'Tüm çalışma ağacı değişiklikleri'}</span>`;
+    return;
+  }
+  if (act === 'inspectCommit') {
+    const hash = d.hash;
+    if (!hash) return;
+    gitUiState.selectedCommit = hash;
+    activeGitFile = '';
+    const out = await api('gitCommitDetail', { hash });
+    gitPreview = formatDiffHtml(out);
+    if ($('#gitDiff')) $('#gitDiff').innerHTML = gitPreview;
+    if ($('#gitDiffTitle')) $('#gitDiffTitle').innerHTML = `<span>Commit · ${esc(hash)}</span>`;
+    document.querySelectorAll('#gitBox .sc-graph-row').forEach(x => x.classList.toggle('is-selected', x.dataset.hash === hash));
+    document.querySelectorAll('#gitBox .sc-file-row').forEach(x => x.classList.remove('is-active'));
+    return;
+  }
+  if (act === 'discardFile') {
+    const name = d.name;
+    if (!name) return;
+    const isUntracked = d.code === '??';
+    modal('Değişiklikleri geri al (Discard Changes)',
+      `<div class="fields"><p><code class="mono">${esc(name)}</code> dosyasındaki ${isUntracked ? 'yeni oluşturulan içerik silinecek' : 'kaydedilmemiş değişiklikler son commit (HEAD) haline döndürülecek'}.</p><small class="muted">Bu işlem geri alınamaz.</small></div>`,
+      btn('close', 'Vazgeç', '', 'mini') + `<button type="submit" class="danger">${icon('undo-2')}Değişiklikleri geri al</button>`,
+      async () => {
+        repoInfo = await api('gitDiscard', { name });
+        if (activeGitFile === name) { activeGitFile = ''; gitPreview = '' }
+        nav(); gitPage(false); toast(name + ' değişiklikleri geri alındı.');
+      }, { glyph: 'undo-2' });
+    return;
+  }
+  if (act === 'discardAll') {
+    const changes = (repoInfo?.files || []).filter(f => f.code[1] !== ' ');
+    if (!changes.length) return;
+    modal('Tüm değişiklikleri geri al (Discard All Changes)',
+      `<div class="fields"><p>Çalışma alanındaki <b>${changes.length} dosyada</b> yapılan tüm değişiklikler geri alınacak.</p><label class="checkrow"><input type="checkbox" name="includeUntracked" checked><span>Takipsiz (Untracked / U) yeni dosyaları da temizle</span></label><small class="muted">Bu işlem geri alınamaz.</small></div>`,
+      btn('close', 'Vazgeç', '', 'mini') + `<button type="submit" class="danger">${icon('undo-2')}Tümünü geri al (${changes.length})</button>`,
+      async f => {
+        repoInfo = await api('gitDiscardAll', { includeUntracked: f.has('includeUntracked') });
+        activeGitFile = ''; gitPreview = '';
+        nav(); gitPage(false); toast('Tüm değişiklikler geri alındı.');
+      }, { glyph: 'undo-2' });
+    return;
+  }
+  if (['pull', 'pullRebase', 'push', 'pushForce', 'fetch', 'sync', 'stashPop', 'stashApply'].includes(act)) {
+    const labels = {
+      pull: 'Uzak değişiklikler çekildi (Pull).',
+      pullRebase: 'Uzak değişiklikler rebase ile çekildi.',
+      push: 'Commit’ler uzak depoya gönderildi (Push).',
+      pushForce: 'Force with Lease ile gönderildi.',
+      fetch: 'Uzak dal bilgileri güncellendi (Fetch).',
+      sync: 'Uzak depoyla eşitlendi (Sync).',
+      stashPop: 'Son zula uygulandı ve listeden çıkarıldı.',
+      stashApply: 'Son zula çalışma alanına uygulandı.'
+    };
+    repoInfo = await api('gitAction', { kind: act });
+    nav(); gitPage(false); toast(labels[act] || 'Git işlemi tamamlandı.');
+    return;
+  }
+  if (act === 'checkoutModal') {
+    const branches = repoInfo?.branches || [];
+    const cur = repoInfo?.branch || '';
+    const opts = branches.map(b => `<option value="${esc(b)}" ${b === cur ? 'selected' : ''}>${esc(b)}${b === cur ? ' (aktif)' : ''}</option>`).join('');
+    modal('Dal değiştir veya yeni dal oluştur (Checkout to...)',
+      `<div class="fields">
+        ${branches.length ? `<label class="field"><span>Mevcut yerel dalı seç</span><select name="branch">${opts}</select></label>` : ''}
+        <label class="field"><span>Veya yeni dal oluşturup geç (isteğe bağlı)</span><input name="newBranch" maxlength="120" placeholder="Örn. feat/yeni-ozellik"></label>
+      </div>`,
+      btn('close', 'Vazgeç', '', 'mini') + `<button type="submit" class="primary">${icon('git-branch')}Dala geç</button>`,
+      async f => {
+        const nb = String(f.get('newBranch') || '').trim();
+        const b = String(f.get('branch') || '').trim();
+        if (nb) {
+          repoInfo = await api('gitAction', { kind: 'createBranch', name: nb });
+          toast(nb + ' dalı oluşturuldu ve geçildi.');
+        } else if (b) {
+          await api('gitCheckout', { branch: b });
+          repoInfo = await api('git');
+          toast(b + ' dalına geçildi.');
+        }
+        nav(); gitPage(false);
+      }, { glyph: 'git-branch' });
+    return;
+  }
+  if (act === 'createBranchModal' || act === 'renameBranchModal') {
+    const isRename = act === 'renameBranchModal';
+    modal(isRename ? 'Dalı yeniden adlandır (Rename Branch)' : 'Yeni dal oluştur (Create Branch)',
+      `<div class="fields"><label class="field"><span>${isRename ? 'Yeni dal adı' : 'Dal adı'}</span><input name="name" required maxlength="120" autofocus value="${isRename ? esc(repoInfo?.branch || '') : ''}" placeholder="Örn. feat/ajan-ofisi"></label></div>`,
+      btn('close', 'Vazgeç', '', 'mini') + `<button type="submit" class="primary">${icon('git-branch')}${isRename ? 'Yeniden adlandır' : 'Oluştur ve geç'}</button>`,
+      async f => {
+        const name = String(f.get('name') || '').trim();
+        repoInfo = await api('gitAction', { kind: isRename ? 'renameBranch' : 'createBranch', name });
+        nav(); gitPage(false); toast(isRename ? 'Dal adı güncellendi: ' + name : 'Yeni dal oluşturuldu: ' + name);
+      }, { glyph: 'git-branch' });
+    return;
+  }
+  if (act === 'mergeBranchModal' || act === 'deleteBranchModal') {
+    const isDel = act === 'deleteBranchModal';
+    const others = (repoInfo?.branches || []).filter(b => b !== repoInfo?.branch);
+    if (!others.length) { toast('İşlem yapılabilecek başka yerel dal yok.'); return }
+    const opts = others.map(b => `<option value="${esc(b)}">${esc(b)}</option>`).join('');
+    modal(isDel ? 'Dalı sil (Delete Branch)' : 'Dal birleştir (Merge Branch)',
+      `<div class="fields"><label class="field"><span>Hedef dal</span><select name="name">${opts}</select></label>${isDel ? '<label class="checkrow"><input type="checkbox" name="force"><span>Birleşmemiş olsa bile zorla sil (-D)</span></label>' : ''}</div>`,
+      btn('close', 'Vazgeç', '', 'mini') + `<button type="submit" class="${isDel ? 'danger' : 'primary'}">${icon(isDel ? 'trash-2' : 'git-merge')}${isDel ? 'Dalı sil' : 'Birleştir'}</button>`,
+      async f => {
+        const name = String(f.get('name') || '').trim();
+        repoInfo = await api('gitAction', { kind: isDel ? 'deleteBranch' : 'mergeBranch', name, force: f.has('force') });
+        nav(); gitPage(false); toast(isDel ? name + ' dalı silindi.' : name + ' dalı mevcut dala birleştirildi.');
+      }, { glyph: isDel ? 'trash-2' : 'git-merge' });
+    return;
+  }
+  if (act === 'addRemoteModal') {
+    modal('Uzak depo ekle (Add Remote)',
+      `<div class="fields">
+        <label class="field"><span>Uzak depo adı</span><input name="name" required maxlength="80" value="origin"></label>
+        <label class="field"><span>Uzak depo URL</span><input name="url" required maxlength="500" autofocus placeholder="https://github.com/kullanici/depo.git"></label>
+      </div>`,
+      btn('close', 'Vazgeç', '', 'mini') + `<button type="submit" class="primary">${icon('cloud')}Ekle</button>`,
+      async f => {
+        const name = String(f.get('name') || '').trim(), url = String(f.get('url') || '').trim();
+        repoInfo = await api('gitAction', { kind: 'addRemote', name, url });
+        gitPage(false); toast(name + ' uzak deposu eklendi.');
+      }, { glyph: 'cloud' });
+    return;
+  }
+  if (act === 'removeRemoteModal') {
+    const remotes = repoInfo?.remotes || [];
+    if (!remotes.length) { toast('Kayıtlı uzak depo (remote) bulunamadı.'); return }
+    const opts = remotes.map(r => `<option value="${esc(r.name)}">${esc(r.name)} (${esc(r.url)})</option>`).join('');
+    modal('Uzak depoyu kaldır (Remove Remote)',
+      `<div class="fields"><label class="field"><span>Silinecek uzak depo</span><select name="name">${opts}</select></label></div>`,
+      btn('close', 'Vazgeç', '', 'mini') + `<button type="submit" class="danger">${icon('trash-2')}Kaldır</button>`,
+      async f => {
+        const name = String(f.get('name') || '').trim();
+        repoInfo = await api('gitAction', { kind: 'removeRemote', name });
+        gitPage(false); toast(name + ' uzak deposu kaldırıldı.');
+      }, { glyph: 'trash-2' });
+    return;
+  }
+  if (act === 'stashModal' || act === 'stashUntrackedModal') {
+    const inc = act === 'stashUntrackedModal';
+    modal(inc ? 'Takipsiz dosyalarla zulala (Stash Include Untracked)' : 'Değişiklikleri zulala (Stash Changes)',
+      `<div class="fields"><label class="field"><span>Zula notu (isteğe bağlı)</span><input name="message" maxlength="240" autofocus placeholder="Örn. WIP: arayüz düzenlemesi"></label></div>`,
+      btn('close', 'Vazgeç', '', 'mini') + `<button type="submit" class="primary">${icon('archive')}Zulala</button>`,
+      async f => {
+        repoInfo = await api('gitAction', { kind: inc ? 'stashPushUntracked' : 'stashPush', message: String(f.get('message') || '').trim() });
+        nav(); gitPage(false); toast('Değişiklikler zulaya alındı.');
+      }, { glyph: 'archive' });
+    return;
+  }
+  if (act === 'stashManage') { gitTab = 'stash'; gitPage(false); return }
+  if (act === 'createTagModal') {
+    modal('Etiket oluştur (Create Tag)',
+      `<div class="fields">
+        <label class="field"><span>Etiket adı</span><input name="name" required maxlength="120" autofocus placeholder="Örn. v1.5.1"></label>
+        <label class="field"><span>Açıklama (isteğe bağlı)</span><input name="message" maxlength="400" placeholder="Sürüm notu"></label>
+      </div>`,
+      btn('close', 'Vazgeç', '', 'mini') + `<button type="submit" class="primary">${icon('tag')}Etiket oluştur</button>`,
+      async f => {
+        const name = String(f.get('name') || '').trim(), message = String(f.get('message') || '').trim();
+        repoInfo = await api('gitAction', { kind: 'createTag', name, message });
+        gitPage(false); toast(name + ' etiketi oluşturuldu.');
+      }, { glyph: 'tag' });
+    return;
+  }
+  if (act === 'deleteTagModal') {
+    const tags = repoInfo?.tags || [];
+    if (!tags.length) { toast('Bu depoda kayıtlı etiket (tag) yok.'); return }
+    const opts = tags.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join('');
+    modal('Etiket sil (Delete Tag)',
+      `<div class="fields"><label class="field"><span>Silinecek etiket</span><select name="name">${opts}</select></label></div>`,
+      btn('close', 'Vazgeç', '', 'mini') + `<button type="submit" class="danger">${icon('trash-2')}Etiketi sil</button>`,
+      async f => {
+        const name = String(f.get('name') || '').trim();
+        repoInfo = await api('gitAction', { kind: 'deleteTag', name });
+        gitPage(false); toast(name + ' etiketi silindi.');
+      }, { glyph: 'trash-2' });
+    return;
+  }
+  if (act === 'cloneModal') {
+    modal('Depo klonla (Clone Repository)',
+      `<div class="fields">
+        <label class="field"><span>Depo URL</span><input name="url" required maxlength="600" autofocus placeholder="https://github.com/kullanici/depo.git"></label>
+        <label class="field"><span>Hedef alt klasör (isteğe bağlı)</span><input name="folder" maxlength="200" placeholder="Boş bırakılırsa depo adıyla açılır"></label>
+      </div>`,
+      btn('close', 'Vazgeç', '', 'mini') + `<button type="submit" class="primary">${icon('download')}Klonla</button>`,
+      async f => {
+        const url = String(f.get('url') || '').trim(), folder = String(f.get('folder') || '').trim();
+        repoInfo = await api('gitAction', { kind: 'clone', url, folder });
+        gitPage(false); toast('Depo klonlandı.');
+      }, { glyph: 'download' });
+    return;
+  }
+  if (act === 'showGitOutput') {
+    const logs = await api('gitOutput', {});
+    const rows = Array.isArray(logs) && logs.length
+      ? logs.slice().reverse().map(l => `<div class="sc-out-entry${l.isErr ? ' is-err' : ''}"><div class="sc-out-cmd mono"><span>[${esc(l.time)}]</span> <b>$ ${esc(l.cmd)}</b></div>${l.text ? `<pre class="sc-out-txt mono">${esc(l.text)}</pre>` : ''}</div>`).join('')
+      : '<div class="empty">Henüz kaydedilmiş Git komutu çıktısı yok.</div>';
+    modal('Git Çıktısı (Git Output)', `<div class="sc-out-box">${rows}</div>`, btn('close', 'Kapat', '', 'mini'), null, { glyph: 'terminal' });
+  }
 }
 function endTermUI() { terminalWorkspace.reset() }
 window.katman.onTerminal(({ id, data }) => { if (page === 'operations' && id.startsWith('op-')) refreshOperationLogs(); terminalWorkspace.onData({ id, data }) });
@@ -1681,20 +2384,31 @@ async function dispatch(action, d) {
     const isAgent = action === 'confirmDeleteAgent';
     const entry = (isAgent ? s.agents : s.teams).find(item => item.id === id); if (!entry) return;
     const teams = isAgent ? s.teams.filter(t => t.members.includes(id)) : [];
+    const inGlobalTeam = isAgent && s.teams.some(t => t.scope === 'global' && t.members.includes(id));
+    const canProjectOnly = isAgent && entry.scope === 'global' && !inGlobalTeam;
     const assignments = teams.filter(t => t.lead === id).map(t => {
-      if (t.members.length === 1) return '<label class="checkrow"><input type="checkbox" name="emptyTeam" value="' + esc(t.id) + '" required> ' + esc(t.name) + ' tek üyeli. Takımı da sil.</label>';
+      if (t.members.length === 1) return '<label class="checkrow"><input type="checkbox" name="emptyTeam" value="' + esc(t.id) + '" checked required> ' + esc(t.name) + ' tek üyeli. Takımı da sil.</label>';
       const candidates = s.agents.filter(a => a.id !== id && a.enabled && t.members.includes(a.id));
       return '<label class="field">' + esc(t.name) + ' için yeni lider<select name="lead:' + esc(t.id) + '" required>' + option('', 'Lider seç') + candidates.map(a => option(a.id, a.name)).join('') + '</select></label>';
     }).join('');
-    const scope = entry.scope === 'global' ? ' Tüm projeler etkilenir.' : '';
-    const message = isAgent ? 'Ajan profili silinecek ve takım üyelikleri kaldırılacak.' : 'Takım silinecek. Ajan profilleri kullanılabilir kalacak.';
+    const scopeChoices = canProjectOnly
+      ? '<div class="fields" style="gap:8px;margin-top:4px">'
+        + '<label class="checkrow"><input type="radio" name="deleteScope" value="project" checked><span><b>Yalnız bu projeden kaldır</b><small style="display:block">Diğer projelerdeki profil ve takımlar korunur.</small></span></label>'
+        + '<label class="checkrow"><input type="radio" name="deleteScope" value="global"><span><b>Tüm projelerden kalıcı sil</b><small style="display:block">Başka projelerde lider olduğu takımlarda lider otomatik devredilir veya tek üyeli takım kaldırılır.</small></span></label>'
+        + '</div>'
+      : '';
+    const scope = !canProjectOnly && entry.scope === 'global' ? ' Tüm projeler etkilenir.' : '';
+    const message = isAgent
+      ? (canProjectOnly ? 'Bu ajan tüm projelerde paylaşılan (Global) bir profil.' : 'Ajan profili silinecek ve takım üyelikleri kaldırılacak.')
+      : 'Takım silinecek. Ajan profilleri kullanılabilir kalacak.';
     const affected = teams.length ? '<small>Etkilenen takımlar · ' + esc(teams.map(t => t.name).join(', ')) + '</small>' : '';
     modal(isAgent ? 'Ajanı sil' : 'Takımı sil',
-      '<div class="fields"><h3>' + esc(entry.name) + '</h3><p>' + message + scope + '</p>' + affected + assignments + '<small>Mevcut görev kartları ve raporlar saklanır.</small></div>',
+      '<div class="fields"><h3>' + esc(entry.name) + '</h3><p>' + message + scope + '</p>' + scopeChoices + affected + assignments + '<small>Mevcut görev kartları ve raporlar saklanır.</small></div>',
       btn(isAgent ? 'agent' : 'team', 'Vazgeç', '', 'mini', idAttr(id)) + '<button type="submit" class="danger">' + (isAgent ? 'Ajanı sil' : 'Takımı sil') + '</button>',
       async data => {
         const leaders = Object.fromEntries([...data].filter(([key]) => key.startsWith('lead:')).map(([key, value]) => [key.slice(5), value]));
-        apply(await api(isAgent ? 'deleteAgent' : 'deleteTeam', { id, leaders, removeTeams: data.getAll('emptyTeam') }));
+        const delMode = data.get('deleteScope') || 'global';
+        apply(await api(isAgent ? 'deleteAgent' : 'deleteTeam', { id, ...(isAgent ? { mode: delMode } : {}), leaders, removeTeams: data.getAll('emptyTeam') }));
       }, { glyph: 'trash-2' });
     return;
   }
@@ -1794,6 +2508,31 @@ async function dispatch(action, d) {
     pollLiveQuotas(true);
     return;
   }
+  const renderFreshContext = async () => {
+    const ctxPane = $('#ctxContextPanel');
+    const tag = ctxPane?.querySelector('.ctx-source-tag');
+    if (tag) tag.textContent = 'Yenileniyor…';
+    try {
+      const fresh = await api('refreshContext');
+      if (fresh?.agents) s = fresh;
+    } catch { }
+    const pane = $('#ctxContextPanel');
+    const pctEl = $('#chatInspector .insp-tab-pct');
+    if (chatId === NORMAL_TARGET) {
+      const nc = (s.normalChats || []).find(c => c.id === selectedNormalId) || s.normalChats?.[0] || null;
+      if (pane && inspectorTab === 'context') updateContextPanePreservingScroll(pane, contextInspectorHtml(s, { mode: 'normal', chat: nc }));
+      if (pctEl && nc) pctEl.textContent = computeContextSnapshot(s, { mode: 'normal', chat: nc }).usedPct + '%';
+    } else {
+      const session = sessionId(), view = scope(s, chatId, session), team = s.teams.find(t => t.id === chatId);
+      const selMem = team ? inspectorMembers.get(chatKey()) || '' : '';
+      if (pane && inspectorTab === 'context') updateContextPanePreservingScroll(pane, contextInspectorHtml(view, { mode: team ? 'team' : 'individual', target: chatId, session, selectedMember: selMem }));
+      if (pctEl) pctEl.textContent = computeContextSnapshot(view, { mode: team ? 'team' : 'individual', target: chatId, session, selectedMember: selMem }).usedPct + '%';
+    }
+  };
+  if (action === 'refreshContext') {
+    void renderFreshContext();
+    return;
+  }
   if (action === 'inspectorTab') {
     inspectorTab = d.tab === 'context' ? 'context' : 'status';
     const insp = $('#chatInspector');
@@ -1816,6 +2555,8 @@ async function dispatch(action, d) {
             const session = sessionId(), view = scope(s, chatId, session), team = s.teams.find(t => t.id === chatId);
             ctxPane.innerHTML = contextInspectorHtml(view, { mode: team ? 'team' : 'individual', target: chatId, session, selectedMember: team ? inspectorMembers.get(chatKey()) || '' : '' });
           }
+          // Her Bağlam sekmesi açılışında diskteki gerçek MEMORY.md / CLAUDE.md / beceri boyutlarını anında tazele
+          void renderFreshContext();
         }
       }
     }
@@ -1917,6 +2658,8 @@ async function dispatch(action, d) {
     return;
   }
   if (action === 'normalChatStop') { await api('normalChatStop', { id }); return }
+  if (action === 'normalChatBgStop') { apply(await api('normalChatBgAction', { id, mode: 'stop' })); toast('Arka plan işlemi durduruldu; oturum iptal bilgisiyle devam ediyor.'); return }
+  if (action === 'normalChatBgCheck') { apply(await api('normalChatBgAction', { id, mode: 'check' })); toast('Arka plan işlemi kontrol ediliyor…'); return }
   if (action === 'normalChatUnqueue') { apply(await api('normalChatUnqueue', { id, queueId: d.queue })); return }
   if (action === 'normalChatQueueMove') { apply(await api('normalChatQueueMove', { id, queueId: d.queue, dir: d.dir || 'up' })); return }
   if (action === 'normalChatQueueSendNow') { apply(await api('normalChatQueueSendNow', { id, queueId: d.queue })); toast('Sıradaki mesaj şimdi gönderiliyor.'); return }
@@ -1955,6 +2698,26 @@ async function dispatch(action, d) {
   if (action === 'normalChatInstruction') {
     const nc = (s.normalChats || []).find(c => c.id === id); if (!nc) return;
     return modal('CLI sohbet talimatı', '<div class="bodytext">Bu normal CLI oturumundaki her mesaja eklenecek özel talimat.</div><label class="field"><span>Talimat</span><textarea name="text" rows="5" maxlength="4000" autofocus>' + esc(nc.instruction || '') + '</textarea></label>', '<button class="primary" type="submit">' + icon('check') + 'Kaydet</button>', async f => { apply(await api('normalChatConfigure', { id: nc.id, instruction: String(f.get('text') || '') })) }, { glyph: 'scroll-text' });
+  }
+  if (action === 'normalChatTools') {
+    const nc = (s.normalChats || []).find(c => c.id === (id || selectedNormalId)); if (!nc) return;
+    return openChatToolsModal({ s, mode: 'normal', chat: nc, api, apply, toast, errorMsg });
+  }
+  if (action === 'chatTools') {
+    if (chatId === NORMAL_TARGET) {
+      const nc = (s.normalChats || []).find(c => c.id === selectedNormalId); if (!nc) return;
+      return openChatToolsModal({ s, mode: 'normal', chat: nc, api, apply, toast, errorMsg });
+    }
+    const team = s.teams.find(t => t.id === chatId);
+    if (team) {
+      const key = chatKey();
+      const focusMember = inspectorMembers.get(key) || soloMembers.get(key) || team.lead;
+      return openChatToolsModal({ s, mode: 'team', target: team.id, initialMemberId: focusMember, api, apply, toast, errorMsg });
+    }
+    const key = chatKey();
+    const targetAgent = responders.get(key) || chatId;
+    if (!getAgent(targetAgent)) return;
+    return openChatToolsModal({ s, mode: 'individual', target: targetAgent, api, apply, toast, errorMsg });
   }
   if (action === 'normalReplyCopy') {
     const nc = (s.normalChats || []).find(c => c.id === id);
@@ -2115,10 +2878,22 @@ async function dispatch(action, d) {
   }
   if (action === 'watchTerminal') { pendingTermSession = id; $('#modal').close(); go('terminal'); return }
   if (action === 'closeTermAgent') { await api('termClose', { id }); focusedAgent = ''; $('#modal').close(); s = await api('state'); return office() }
+  if (action === 'replaySplash') { replaySplash(); return }
+  if (action === 'assistantMiniOpen') { return assistantCtrl.openMiniMascot() }
 }
 document.addEventListener('click', async e => {
   for (const pop of document.querySelectorAll('details[open].composer-permissions,details[open].chat-agent-pick,details[open].chat-recipient,details[open].team-target-pick,details[open].normal-model-picker,details[open].normal-cli-mode,details[open].session-new,details[open].term-profile-pop,#chatContext details[open]')) {
     if (!pop.contains(e.target)) pop.open = false;
+  }
+  if ((gitUiState.moreMenuOpen || gitUiState.commitMenuOpen) && !e.target.closest('.sc-menu-anchor')) {
+    gitUiState.moreMenuOpen = false;
+    gitUiState.commitMenuOpen = false;
+    if (page === 'git') gitPage(false);
+  }
+  const scBtn = e.target.closest('[data-sc-act]');
+  if (scBtn && !scBtn.disabled) {
+    try { await handleScAction(scBtn.dataset.scAct, scBtn.dataset) } catch (err) { toast(errorMsg(err)) }
+    return;
   }
   const b = e.target.closest('[data-action],[data-page]'); if (!b || b.disabled) return;
   b.closest('details.chat-agent-pick,details.team-target-pick,details.session-new,details.term-profile-pop')?.removeAttribute('open');
@@ -2161,12 +2936,20 @@ document.addEventListener('drop', async e => {
   justDroppedId = id;
   try { apply(await api('move', { id, status: lane.dataset.lane })) } catch (x) { justDroppedId = ''; toast(errorMsg(x)) }
 });
+const splash = initSplash();
+splash.whenExiting?.().then(() => {
+  if (!splashHold) return;
+  splashHold = false;
+  if (s) render(true);
+});
 applyPanels();
 document.body.classList.remove('dir-closed');
 for (const node of document.querySelectorAll('[data-ico]')) node.style.setProperty('--icon', `url('../node_modules/lucide/icons/${node.dataset.ico}.svg')`);
 initTools({ api, toast, rerender: () => { if (page === 'motors') render(true) } });
 initGlobalImageCopy({ api, toast });
 window.katman.onState(apply); apply(await api('state'));
+void loadRepo();
+splash.ready();
 { // Crash recovery: offer to resume tasks cut off when the app last closed.
   const cut = (s.tasks || []).filter(t => t.interrupted && t.status === 'Beklemede');
   if (cut.length) {
@@ -2180,6 +2963,17 @@ window.addEventListener('katman-open-terminal', e => {
   const sid = e?.detail?.id || '';
   if (sid) pendingTermSession = sid;
   go('terminal');
+});
+window.addEventListener('katman-open-chat', async e => {
+  const detail = e?.detail || {};
+  try { s = await api('state') } catch { }
+  if (detail.target === NORMAL_TARGET) {
+    await openSession(NORMAL_TARGET, detail.sessionId || s.normalChats?.[0]?.id || '');
+    return;
+  }
+  if (detail.target) {
+    await openSession(detail.target, detail.sessionId || '');
+  }
 });
 window.katman.onFocusChat?.(id => { if (id) dispatch('openChat', { id }).catch(e => toast(e.message)) });
 

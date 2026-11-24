@@ -1,0 +1,2230 @@
+<!DOCTYPE html>
+<html lang="tr" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>DİKTE — Sesli Görev Planlayıcı</title>
+
+    <!-- Fonts: Inter & JetBrains Mono -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+                        mono: ['JetBrains Mono', 'monospace'],
+                    },
+                    colors: {
+                        studio: {
+                            bg: '#0C0D10',
+                            surface: '#13151A',
+                            elevated: '#1B1E25',
+                            dock: '#161618',
+                            border: 'rgba(255, 255, 255, 0.075)',
+                        },
+                        paper: {
+                            bg: '#F7F7F5',
+                            surface: '#FFFFFF',
+                            elevated: '#F0F0EC',
+                            border: 'rgba(17, 17, 19, 0.08)',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+
+    <style>
+        /* Base refinements and smooth interaction tokens */
+        * {
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            overflow-x: hidden;
+        }
+
+        /* Subtle scrollbars */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: rgba(128, 128, 140, 0.25);
+            border-radius: 9999px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: rgba(128, 128, 140, 0.45);
+        }
+
+        /* Smooth task entrance */
+        @keyframes taskSlideIn {
+            from {
+                opacity: 0;
+                transform: translateY(8px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+        .animate-task-in {
+            animation: taskSlideIn 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+        }
+
+        /* Recording dot pulse */
+        @keyframes recPulse {
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.45; transform: scale(0.88); }
+        }
+        .rec-dot {
+            animation: recPulse 1.3s ease-in-out infinite;
+        }
+
+        /* Hide scrollbars on horizontal filter strip */
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+
+        /* High-DPI responsive canvas */
+        #waveformCanvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+    </style>
+</head>
+<body class="bg-paper-bg text-[#141416] dark:bg-studio-bg dark:text-[#F2F3F5] min-h-screen flex flex-col transition-colors duration-200 selection:bg-zinc-900 selection:text-white dark:selection:bg-zinc-100 dark:selection:text-zinc-950">
+
+    <!-- ==================== TOP HEADER ==================== -->
+    <header class="sticky top-0 z-30 backdrop-blur-md bg-paper-bg/85 dark:bg-studio-bg/85 border-b border-black/[0.07] dark:border-white/[0.07]">
+        <div class="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
+            <!-- Brand & Date -->
+            <div class="flex items-center gap-3.5 min-w-0">
+                <div class="flex items-center gap-2.5 shrink-0">
+                    <!-- Minimal geometric waveform emblem -->
+                    <div class="w-7 h-7 rounded-lg bg-zinc-900 dark:bg-zinc-100 flex items-center justify-center gap-[2px] px-1.5">
+                        <span class="w-[2px] h-2 bg-white dark:bg-zinc-900 rounded-full"></span>
+                        <span class="w-[2px] h-3.5 bg-white dark:bg-zinc-900 rounded-full"></span>
+                        <span class="w-[2px] h-2.5 bg-white dark:bg-zinc-900 rounded-full"></span>
+                        <span class="w-[2px] h-1.5 bg-white dark:bg-zinc-900 rounded-full"></span>
+                    </div>
+                    <span class="font-semibold tracking-tight text-[15px]">DİKTE</span>
+                </div>
+                <span class="hidden sm:inline-block h-4 w-[1px] bg-black/10 dark:bg-white/10"></span>
+                <span id="currentDateLabel" class="hidden sm:inline-block text-xs font-medium text-zinc-500 dark:text-zinc-400 truncate"></span>
+            </div>
+
+            <!-- Right Header Controls -->
+            <div class="flex items-center gap-1.5 sm:gap-2">
+                <!-- Persistent Memory Status Badge -->
+                <div id="syncStatusBadge" title="Görevleriniz otomatik olarak kalıcı hafızada saklanır" class="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-black/[0.035] dark:bg-white/[0.04] border border-black/[0.05] dark:border-white/[0.06] text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                    <span id="syncStatusDot" class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+                    <span id="syncStatusText" class="hidden sm:inline">Hazırlanıyor</span>
+                </div>
+
+                <!-- Progress pill -->
+                <div class="hidden md:flex items-center gap-2.5 px-3 py-1.5 rounded-lg bg-black/[0.04] dark:bg-white/[0.04] border border-black/[0.05] dark:border-white/[0.06] mr-1">
+                    <span id="headerProgressText" class="text-xs font-mono text-zinc-600 dark:text-zinc-300">0/0</span>
+                    <div class="w-16 h-1.5 bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
+                        <div id="headerProgressBar" class="h-full bg-zinc-900 dark:bg-zinc-100 rounded-full transition-all duration-300" style="width: 0%"></div>
+                    </div>
+                </div>
+
+                <!-- Copy checklist button -->
+                <button id="copyListBtn" title="Görev listesini panoya kopyala" class="p-2 sm:px-3 sm:py-1.5 rounded-lg text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.06] transition flex items-center gap-1.5">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24">
+                        <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                    </svg>
+                    <span class="hidden sm:inline">Kopyala</span>
+                </button>
+
+                <!-- Quick manual text / note button -->
+                <button id="openManualModalBtn" title="Manuel görev veya metin ekle" class="p-2 sm:px-3 sm:py-1.5 rounded-lg text-xs font-medium bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950 hover:opacity-90 transition flex items-center gap-1.5">
+                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />
+                    </svg>
+                    <span class="hidden sm:inline">Metin / Görev</span>
+                </button>
+
+                <!-- Theme toggle -->
+                <button id="themeToggleBtn" title="Tema Değiştir" class="p-2 rounded-lg text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-black/[0.05] dark:hover:bg-white/[0.06] transition">
+                    <svg id="sunIcon" class="w-4 h-4 hidden dark:block" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24">
+                        <circle cx="12" cy="12" r="4"></circle>
+                        <path stroke-linecap="round" d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+                    </svg>
+                    <svg id="moonIcon" class="w-4 h-4 block dark:hidden" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+                    </svg>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- ==================== MOBILE VIEW SWITCHER ==================== -->
+    <div class="lg:hidden sticky top-14 z-20 bg-paper-bg/95 dark:bg-studio-bg/95 backdrop-blur border-b border-black/[0.06] dark:border-white/[0.06] px-4 py-2">
+        <div class="grid grid-cols-2 p-1 rounded-xl bg-black/[0.05] dark:bg-white/[0.05]">
+            <button id="mobileTabTasks" class="py-1.5 text-xs font-medium rounded-lg bg-white dark:bg-studio-elevated text-zinc-900 dark:text-white shadow-sm transition">
+                Görevler <span id="mobileTaskBadge" class="ml-1 font-mono text-[11px] opacity-70">0</span>
+            </button>
+            <button id="mobileTabInspector" class="py-1.5 text-xs font-medium rounded-lg text-zinc-500 dark:text-zinc-400 transition">
+                Dikte &amp; Özet
+            </button>
+        </div>
+    </div>
+
+    <!-- ==================== MAIN WORKSPACE ==================== -->
+    <main class="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 pt-5 pb-40 sm:pb-36">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+            <!-- LEFT COLUMN: ACTIONABLE TASKS -->
+            <section id="tasksPanel" class="lg:col-span-7 xl:col-span-8 flex flex-col gap-4">
+                <!-- Executive Title Row & Controls -->
+                <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                    <div>
+                        <h1 class="text-xl sm:text-2xl font-semibold tracking-tight text-zinc-900 dark:text-white">
+                            Günlük Plan
+                        </h1>
+                        <p id="workspaceSubtitle" class="text-xs sm:text-sm text-zinc-500 dark:text-zinc-400 mt-0.5">
+                            Konuşmalarınızdan süzülen net aksiyon maddeleri.
+                        </p>
+                    </div>
+
+                    <!-- Status segmented filter -->
+                    <div class="flex items-center gap-1 p-1 rounded-lg bg-black/[0.04] dark:bg-white/[0.04] border border-black/[0.05] dark:border-white/[0.06] self-start sm:self-auto">
+                        <button data-status="all" class="status-filter-btn px-2.5 py-1 rounded-md text-xs font-medium bg-white dark:bg-studio-elevated text-zinc-900 dark:text-white shadow-sm transition">Tümü</button>
+                        <button data-status="active" class="status-filter-btn px-2.5 py-1 rounded-md text-xs font-medium text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white transition">Aktif</button>
+                        <button data-status="completed" class="status-filter-btn px-2.5 py-1 rounded-md text-xs font-medium text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white transition">Biten</button>
+                    </div>
+                </div>
+
+                <!-- Category Filter Strip & Search -->
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <div id="categoryFilterBar" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+                        <!-- Dynamically rendered category pills -->
+                    </div>
+
+                    <div class="relative shrink-0 sm:w-48">
+                        <svg class="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <circle cx="11" cy="11" r="8"></circle>
+                            <path stroke-linecap="round" d="m21 21-4.35-4.35"></path>
+                        </svg>
+                        <input id="searchInput" type="text" placeholder="Görevlerde ara..." class="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg bg-paper-surface dark:bg-studio-surface border border-black/[0.08] dark:border-white/[0.08] text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none focus:border-zinc-400 dark:focus:border-zinc-500 transition">
+                    </div>
+                </div>
+
+                <!-- Task List Card -->
+                <div class="rounded-2xl bg-paper-surface dark:bg-studio-surface border border-black/[0.07] dark:border-white/[0.07] overflow-hidden shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:shadow-none">
+                    <div id="taskListContainer" class="divide-y divide-black/[0.06] dark:divide-white/[0.06]">
+                        <!-- Populated via JS -->
+                    </div>
+
+                    <!-- Footer utility bar -->
+                    <div id="taskListFooter" class="hidden px-4 py-2.5 bg-black/[0.015] dark:bg-white/[0.015] border-t border-black/[0.06] dark:border-white/[0.06] flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400">
+                        <span id="taskFooterStats" class="font-mono text-[11px]">0 aktif görev</span>
+                        <div class="flex items-center gap-3">
+                            <button id="clearCompletedBtn" class="hidden hover:text-zinc-900 dark:hover:text-zinc-200 transition">Tamamlananları Temizle</button>
+                            <button id="clearAllBtn" class="hover:text-red-500 transition">Tümünü Sıfırla</button>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- RIGHT COLUMN: DICTATION & AI ANALYSIS INSPECTOR -->
+            <aside id="inspectorPanel" class="hidden lg:flex lg:col-span-5 xl:col-span-4 flex-col gap-4">
+                <!-- Executive AI Summary Card -->
+                <div class="rounded-2xl bg-paper-surface dark:bg-studio-surface border border-black/[0.07] dark:border-white/[0.07] p-4 sm:p-5">
+                    <div class="flex items-center justify-between mb-3">
+                        <div class="flex items-center gap-2">
+                            <span class="w-1.5 h-1.5 rounded-full bg-zinc-900 dark:bg-zinc-100"></span>
+                            <h2 class="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">Son Dikte Analizi</h2>
+                        </div>
+                        <span id="filterRatioBadge" class="hidden text-[11px] font-mono px-2 py-0.5 rounded-md bg-black/[0.05] dark:bg-white/[0.06] text-zinc-600 dark:text-zinc-300"></span>
+                    </div>
+
+                    <!-- AI Summary Text -->
+                    <div id="aiSummaryBox" class="text-sm text-zinc-700 dark:text-zinc-200 leading-relaxed">
+                        <p class="text-zinc-400 dark:text-zinc-500 text-xs leading-relaxed">
+                            Henüz bir sesli kayıt işlenmedi. Aşağıdaki ses çubuğundan konuşmaya başlayın; gereksiz cümleler filtrelenip özetlenecektir.
+                        </p>
+                    </div>
+
+                    <!-- Raw Transcript Section -->
+                    <div id="transcriptSection" class="hidden mt-4 pt-4 border-t border-black/[0.06] dark:border-white/[0.06]">
+                        <div class="flex items-center justify-between mb-2">
+                            <span class="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">Ham Ses Dökümü</span>
+                            <button id="reprocessTranscriptBtn" class="text-[11px] text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-200 transition underline underline-offset-2">
+                                Düzenle &amp; Yeniden Ayıkla
+                            </button>
+                        </div>
+                        <p id="rawTranscriptText" class="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed max-h-36 overflow-y-auto pr-1 italic"></p>
+                    </div>
+                </div>
+
+                <!-- Quick Text-to-Task Distillation Box -->
+                <div class="rounded-2xl bg-paper-surface dark:bg-studio-surface border border-black/[0.07] dark:border-white/[0.07] p-4 sm:p-5">
+                    <div class="flex items-center justify-between mb-2.5">
+                        <h2 class="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">Hızlı Metin Ayıklama</h2>
+                        <span class="text-[11px] font-mono text-zinc-400 dark:text-zinc-500">Gemini 3 Flash</span>
+                    </div>
+                    <textarea id="quickDumpInput" rows="3" placeholder="Aklınızdakileri dağınık biçimde yazıp yapıştırabilirsiniz. Örn: 'Bugün çok yorgunum ama akşam marketten yağ alacağım, bir de müşteri projesini teslim etmem lazım...'" class="w-full rounded-xl bg-paper-bg dark:bg-studio-bg border border-black/[0.07] dark:border-white/[0.08] p-3 text-xs text-zinc-800 dark:text-zinc-200 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none focus:border-zinc-400 dark:focus:border-zinc-500 resize-none leading-relaxed transition"></textarea>
+                    <div class="flex items-center justify-between mt-2.5 gap-2">
+                        <button id="runDemoBtn" class="text-[11px] font-medium text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-200 transition">
+                            Örnek Sesli Senaryo Dene →
+                        </button>
+                        <button id="analyzeTextBtn" class="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950 hover:opacity-90 disabled:opacity-40 transition flex items-center gap-1.5">
+                            <span>Görevlere Ayır</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Session History -->
+                <div class="rounded-2xl bg-paper-surface dark:bg-studio-surface border border-black/[0.07] dark:border-white/[0.07] p-4 sm:p-5">
+                    <div class="flex items-center justify-between mb-3">
+                        <h2 class="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">Dikte Geçmişi</h2>
+                        <span id="historyCountLabel" class="text-[11px] font-mono text-zinc-400 dark:text-zinc-500">0 kayıt</span>
+                    </div>
+                    <div id="sessionHistoryList" class="space-y-2 max-h-56 overflow-y-auto pr-0.5">
+                        <p class="text-xs text-zinc-400 dark:text-zinc-500">Kayıt geçmişi burada listelenir.</p>
+                    </div>
+                </div>
+            </aside>
+        </div>
+    </main>
+
+    <!-- ==================== SIGNATURE FLOATING VOICE DOCK ==================== -->
+    <div class="fixed bottom-0 inset-x-0 z-40 pointer-events-none px-3 sm:px-6 pb-3 sm:pb-5">
+        <div class="max-w-3xl mx-auto flex flex-col items-center gap-2.5">
+
+            <!-- Live Floating Transcript / Status Pill -->
+            <div id="liveCaptionPill" class="pointer-events-auto hidden max-w-2xl w-full px-4 py-2.5 rounded-xl bg-[#161618]/95 backdrop-blur-md border border-white/10 shadow-2xl text-zinc-200 transition-all duration-200">
+                <div class="flex items-start gap-2.5">
+                    <span id="liveCaptionDot" class="mt-1.5 w-2 h-2 rounded-full bg-red-500 rec-dot shrink-0"></span>
+                    <div class="min-w-0 flex-1">
+                        <div class="flex items-center justify-between gap-2 mb-0.5">
+                            <span id="liveStatusTitle" class="text-[11px] font-medium uppercase tracking-wider text-zinc-400">Dinleniyor</span>
+                            <span id="liveStatusHint" class="text-[11px] font-mono text-zinc-500">Bitirmek için durdurun</span>
+                        </div>
+                        <p id="liveCaptionText" class="text-xs sm:text-[13px] text-zinc-100 leading-relaxed line-clamp-3">
+                            Konuşmaya başlayabilirsiniz...
+                        </p>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Main Matte Studio Charcoal Waveform Bar -->
+            <div id="voiceDock" class="pointer-events-auto w-full bg-[#161618] border border-white/[0.1] rounded-2xl shadow-[0_20px_50px_rgba(0,0,0,0.45)] px-3 sm:px-4 h-[68px] sm:h-[74px] flex items-center gap-3 sm:gap-4 transition-all duration-200">
+
+                <!-- Left: Record / Stop Primary Action Button -->
+                <button id="recordToggleBtn" aria-label="Sesli dikteyi başlat veya durdur" class="group relative w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-white text-zinc-950 hover:bg-zinc-200 active:scale-95 transition-all flex items-center justify-center shrink-0 focus:outline-none">
+                    <!-- Mic Icon (Idle) -->
+                    <svg id="micIcon" class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 18.75a6 6 0 0 0 6-6v-1.5m-6 7.5a6 6 0 0 1-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 0 1-3-3V4.5a3 3 0 1 1 6 0v8.25a3 3 0 0 1-3 3Z" />
+                    </svg>
+                    <!-- Stop Square Icon (Recording) -->
+                    <span id="stopIcon" class="hidden w-3.5 h-3.5 rounded-[3px] bg-white"></span>
+                    <!-- Spinner Icon (Processing) -->
+                    <svg id="spinnerIcon" class="hidden w-5 h-5 animate-spin text-zinc-900" fill="none" viewBox="0 0 24 24">
+                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="3"></circle>
+                        <path class="opacity-90" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"></path>
+                    </svg>
+                </button>
+
+                <!-- Center: High-Precision Real-Time Frequency Waveform Canvas -->
+                <div id="waveformWrapper" class="relative flex-1 h-11 sm:h-12 flex items-center justify-center overflow-hidden cursor-pointer select-none" title="Sesli dikteyi başlat / durdur">
+                    <canvas id="waveformCanvas"></canvas>
+                </div>
+
+                <!-- Right: Timer / Cancel / Shortcut Hint -->
+                <div class="flex items-center gap-2 shrink-0">
+                    <!-- Timer shown during recording -->
+                    <span id="recordTimer" class="hidden font-mono text-xs text-zinc-300 tabular-nums px-1.5">00:00</span>
+
+                    <!-- Cancel button shown during recording -->
+                    <button id="cancelRecordBtn" title="Kaydı iptal et" class="hidden p-2.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] text-zinc-300 hover:text-white transition">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12" />
+                        </svg>
+                    </button>
+
+                    <!-- Idle State Hint -->
+                    <div id="dockIdleMeta" class="flex items-center gap-2">
+                        <span class="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white/[0.06] border border-white/[0.08] font-mono text-[10px] text-zinc-400">
+                            SPACE
+                        </span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== MANUAL TASK / TEXT MODAL ==================== -->
+    <div id="manualModal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+        <div class="w-full max-w-lg rounded-2xl bg-paper-surface dark:bg-studio-surface border border-black/[0.08] dark:border-white/[0.1] shadow-2xl overflow-hidden">
+            <div class="px-5 py-4 border-b border-black/[0.06] dark:border-white/[0.06] flex items-center justify-between">
+                <h3 class="text-sm font-semibold text-zinc-900 dark:text-white">Görev veya Dikte Metni Ekle</h3>
+                <button id="closeManualModalBtn" class="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-900 dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/5 transition">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12" />
+                    </svg>
+                </button>
+            </div>
+
+            <!-- Modal Tabs -->
+            <div class="px-5 pt-4">
+                <div class="grid grid-cols-2 p-1 rounded-xl bg-black/[0.05] dark:bg-white/[0.05]">
+                    <button id="modalTabAiText" class="py-1.5 text-xs font-medium rounded-lg bg-white dark:bg-studio-elevated text-zinc-900 dark:text-white shadow-sm transition">
+                        Yapay Zeka ile Ayıkla
+                    </button>
+                    <button id="modalTabDirectTask" class="py-1.5 text-xs font-medium rounded-lg text-zinc-500 dark:text-zinc-400 transition">
+                        Tekil Görev Ekle
+                    </button>
+                </div>
+            </div>
+
+            <!-- Tab 1: AI Text Extraction -->
+            <div id="modalAiTextBody" class="p-5 space-y-3">
+                <p class="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
+                    Düzensiz notlarınızı, mesajlarınızı veya günlük düşüncelerinizi yazın. Gemini gereksiz ifadeleri çıkarıp net görevlere dönüştürsün.
+                </p>
+                <textarea id="modalTranscriptInput" rows="5" placeholder="Örn: Ya bugün baya iş var, önce login sayfasındaki hatayı düzelteceğim, sonra akşam eve geçerken markete uğrayıp zeytinyağı ve kahve alacağım. Bir de saat 4 gibi müşteriye sunumu mail atmam gerekiyor..." class="w-full rounded-xl bg-paper-bg dark:bg-studio-bg border border-black/[0.08] dark:border-white/[0.08] p-3.5 text-sm text-zinc-900 dark:text-zinc-100 placeholder-zinc-400 dark:placeholder-zinc-500 focus:outline-none focus:border-zinc-400 dark:focus:border-zinc-500 resize-none leading-relaxed"></textarea>
+                <div class="flex items-center justify-end gap-2 pt-1">
+                    <button id="modalCancelBtn1" class="px-4 py-2 rounded-xl text-xs font-medium text-zinc-600 dark:text-zinc-400 hover:bg-black/5 dark:hover:bg-white/5 transition">İptal</button>
+                    <button id="modalSubmitAiBtn" class="px-4 py-2 rounded-xl text-xs font-medium bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950 hover:opacity-90 transition">
+                        Analiz Et ve Görevlere Ekle
+                    </button>
+                </div>
+            </div>
+
+            <!-- Tab 2: Direct Single Task -->
+            <form id="modalDirectTaskBody" class="hidden p-5 space-y-3.5">
+                <div>
+                    <label class="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1.5">Görev Başlığı</label>
+                    <input id="directTaskTitle" type="text" required placeholder="Örn: Müşteriye son revizyon teslim edilecek" class="w-full rounded-xl bg-paper-bg dark:bg-studio-bg border border-black/[0.08] dark:border-white/[0.08] px-3.5 py-2.5 text-sm text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-zinc-400 dark:focus:border-zinc-500">
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1.5">Kategori</label>
+                        <select id="directTaskCategory" class="w-full rounded-xl bg-paper-bg dark:bg-studio-bg border border-black/[0.08] dark:border-white/[0.08] px-3 py-2.5 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none">
+                            <option value="İş & Proje">İş &amp; Proje</option>
+                            <option value="Yazılım">Yazılım</option>
+                            <option value="Alışveriş">Alışveriş</option>
+                            <option value="Kişisel">Kişisel</option>
+                            <option value="Toplantı">Toplantı</option>
+                            <option value="Diğer">Diğer</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1.5">Öncelik</label>
+                        <select id="directTaskPriority" class="w-full rounded-xl bg-paper-bg dark:bg-studio-bg border border-black/[0.08] dark:border-white/[0.08] px-3 py-2.5 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none">
+                            <option value="medium">Orta</option>
+                            <option value="high">Yüksek</option>
+                            <option value="low">Normal</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1.5">Zaman (İsteğe bağlı)</label>
+                        <input id="directTaskTime" type="text" placeholder="Örn: Bugün 17:00" class="w-full rounded-xl bg-paper-bg dark:bg-studio-bg border border-black/[0.08] dark:border-white/[0.08] px-3 py-2 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1.5">Kısa Not (İsteğe bağlı)</label>
+                        <input id="directTaskDetail" type="text" placeholder="Örn: PDF formatında" class="w-full rounded-xl bg-paper-bg dark:bg-studio-bg border border-black/[0.08] dark:border-white/[0.08] px-3 py-2 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none">
+                    </div>
+                </div>
+                <div class="flex items-center justify-end gap-2 pt-2">
+                    <button type="button" id="modalCancelBtn2" class="px-4 py-2 rounded-xl text-xs font-medium text-zinc-600 dark:text-zinc-400 hover:bg-black/5 dark:hover:bg-white/5 transition">İptal</button>
+                    <button type="submit" class="px-4 py-2 rounded-xl text-xs font-medium bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950 hover:opacity-90 transition">
+                        Listeye Ekle
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ==================== CONFIRMATION MODAL ==================== -->
+    <div id="confirmModal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
+        <div class="w-full max-w-sm rounded-2xl bg-paper-surface dark:bg-studio-surface border border-black/[0.08] dark:border-white/[0.1] shadow-2xl p-5">
+            <h3 id="confirmModalTitle" class="text-sm font-semibold text-zinc-900 dark:text-white">Emin misiniz?</h3>
+            <p id="confirmModalMessage" class="text-xs text-zinc-500 dark:text-zinc-400 mt-1.5 leading-relaxed"></p>
+            <div class="flex items-center justify-end gap-2 mt-5">
+                <button id="confirmCancelBtn" class="px-3.5 py-2 rounded-xl text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:bg-black/5 dark:hover:bg-white/5 transition">Vazgeç</button>
+                <button id="confirmAcceptBtn" class="px-3.5 py-2 rounded-xl text-xs font-medium bg-red-600 text-white hover:bg-red-500 transition">Onayla</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==================== TOAST NOTIFICATION ==================== -->
+    <div id="toastContainer" class="fixed top-16 right-4 sm:right-6 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+    <!-- ==================== APPLICATION LOGIC ==================== -->
+    <script type="module">
+        /**
+         * DİKTE — Executive Voice Task Planner
+         * Real-time Web Audio Frequency Visualizer + Gemini 3 Flash Extraction
+         * Dual Persistent Memory: Cloud Firestore (when configured) + LocalStorage backup
+         */
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, updateDoc, deleteDoc, onSnapshot, collection, writeBatch } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // ===================== CONFIGURATION & CONSTANTS =====================
+        const apiKey = ""; // Provided automatically at runtime
+        const GEMINI_MODEL = "gemini-3-flash-preview";
+        const GEMINI_URL = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${apiKey}`;
+
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'dikte-default-app';
+        const LOCAL_STORAGE_KEY = `dikte_planner_v2_${appId}`;
+
+        let db = null;
+        let auth = null;
+        let currentUser = null;
+        let cloudReady = false;
+
+        const CATEGORIES = ['Tümü', 'İş & Proje', 'Yazılım', 'Alışveriş', 'Kişisel', 'Toplantı', 'Diğer'];
+
+        const PRIORITY_META = {
+            high: {
+                label: 'Yüksek',
+                dot: 'bg-red-500',
+                badge: 'text-red-600 dark:text-red-400 bg-red-500/10 border-red-500/20'
+            },
+            medium: {
+                label: 'Orta',
+                dot: 'bg-amber-500',
+                badge: 'text-amber-700 dark:text-amber-400 bg-amber-500/10 border-amber-500/20'
+            },
+            low: {
+                label: 'Normal',
+                dot: 'bg-zinc-400',
+                badge: 'text-zinc-600 dark:text-zinc-400 bg-zinc-500/10 border-zinc-500/15'
+            }
+        };
+
+        const DEMO_SCENARIOS = [
+            {
+                text: "Ya bugün gerçekten kafam çok dağınık, sabah kahvemi bile soğuk içtim. Neyse odaklanalım; önce şu ödeme ekranındaki API hatasını düzeltmem gerekiyor, kod tarafı öğlene kadar bitmeli. Bir de saat 16:00'da müşteriye güncel prototipi teslim edeceğim, linkleri kontrol etmeyi unutmayayım. Akşam eve geçerken de mutlaka markete uğrayıp zeytinyağı, süt ve filtre kahve alacağım. Hava da bayağı soğudu aslında ama yapacak bir şey yok."
+            },
+            {
+                text: "Of dün gece hiç uyuyamadım ama bugünkü işleri toparlamam lazım. İlk olarak yeni gelen mobil tasarım dosyasını inceleyip ekip arkadaşlarına geri bildirim yazacağım. Öğleden sonra 14:30'da proje durum toplantısına katılmam gerekiyor. Bir de akşamüstü elektrik faturasını ödeyip spor çantamı hazırlasam iyi olur, yoksa yarın sabah yine geç kalırım."
+            }
+        ];
+
+        // ===================== APPLICATION STATE =====================
+        const state = {
+            tasks: [],
+            sessions: [],
+            activeSessionId: null,
+            recentTaskIds: new Set(),
+            activeCategory: 'Tümü',
+            activeStatus: 'all', // 'all' | 'active' | 'completed'
+            searchQuery: '',
+            dockState: 'idle', // 'idle' | 'recording' | 'processing' | 'demo'
+            recordingSeconds: 0,
+            liveTranscript: '',
+            interimTranscript: '',
+            pendingConfirmCallback: null
+        };
+
+        // ===================== AUDIO & WAVEFORM STATE =====================
+        let audioContext = null;
+        let analyser = null;
+        let micStream = null;
+        let mediaRecorder = null;
+        let audioChunks = [];
+        let speechRecognition = null;
+        let timerInterval = null;
+        let isRecordingCancelled = false;
+        let demoInterval = null;
+
+        let canvasCtx = null;
+        let canvasWidth = 0;
+        let canvasHeight = 0;
+        let barCount = 46;
+        let smoothedBars = new Float32Array(barCount).fill(0.08);
+        let freqDataArray = null;
+        let waveformFrameId = null;
+
+        // ===================== DOM REFERENCES =====================
+        const els = {
+            syncStatusDot: document.getElementById('syncStatusDot'),
+            syncStatusText: document.getElementById('syncStatusText'),
+            currentDateLabel: document.getElementById('currentDateLabel'),
+            headerProgressText: document.getElementById('headerProgressText'),
+            headerProgressBar: document.getElementById('headerProgressBar'),
+            copyListBtn: document.getElementById('copyListBtn'),
+            openManualModalBtn: document.getElementById('openManualModalBtn'),
+            themeToggleBtn: document.getElementById('themeToggleBtn'),
+
+            mobileTabTasks: document.getElementById('mobileTabTasks'),
+            mobileTabInspector: document.getElementById('mobileTabInspector'),
+            mobileTaskBadge: document.getElementById('mobileTaskBadge'),
+            tasksPanel: document.getElementById('tasksPanel'),
+            inspectorPanel: document.getElementById('inspectorPanel'),
+
+            categoryFilterBar: document.getElementById('categoryFilterBar'),
+            searchInput: document.getElementById('searchInput'),
+            taskListContainer: document.getElementById('taskListContainer'),
+            taskListFooter: document.getElementById('taskListFooter'),
+            taskFooterStats: document.getElementById('taskFooterStats'),
+            clearCompletedBtn: document.getElementById('clearCompletedBtn'),
+            clearAllBtn: document.getElementById('clearAllBtn'),
+
+            filterRatioBadge: document.getElementById('filterRatioBadge'),
+            aiSummaryBox: document.getElementById('aiSummaryBox'),
+            transcriptSection: document.getElementById('transcriptSection'),
+            rawTranscriptText: document.getElementById('rawTranscriptText'),
+            reprocessTranscriptBtn: document.getElementById('reprocessTranscriptBtn'),
+            quickDumpInput: document.getElementById('quickDumpInput'),
+            runDemoBtn: document.getElementById('runDemoBtn'),
+            analyzeTextBtn: document.getElementById('analyzeTextBtn'),
+            historyCountLabel: document.getElementById('historyCountLabel'),
+            sessionHistoryList: document.getElementById('sessionHistoryList'),
+
+            liveCaptionPill: document.getElementById('liveCaptionPill'),
+            liveCaptionDot: document.getElementById('liveCaptionDot'),
+            liveStatusTitle: document.getElementById('liveStatusTitle'),
+            liveStatusHint: document.getElementById('liveStatusHint'),
+            liveCaptionText: document.getElementById('liveCaptionText'),
+            voiceDock: document.getElementById('voiceDock'),
+            recordToggleBtn: document.getElementById('recordToggleBtn'),
+            micIcon: document.getElementById('micIcon'),
+            stopIcon: document.getElementById('stopIcon'),
+            spinnerIcon: document.getElementById('spinnerIcon'),
+            waveformWrapper: document.getElementById('waveformWrapper'),
+            waveformCanvas: document.getElementById('waveformCanvas'),
+            recordTimer: document.getElementById('recordTimer'),
+            cancelRecordBtn: document.getElementById('cancelRecordBtn'),
+            dockIdleMeta: document.getElementById('dockIdleMeta'),
+
+            manualModal: document.getElementById('manualModal'),
+            closeManualModalBtn: document.getElementById('closeManualModalBtn'),
+            modalTabAiText: document.getElementById('modalTabAiText'),
+            modalTabDirectTask: document.getElementById('modalTabDirectTask'),
+            modalAiTextBody: document.getElementById('modalAiTextBody'),
+            modalDirectTaskBody: document.getElementById('modalDirectTaskBody'),
+            modalTranscriptInput: document.getElementById('modalTranscriptInput'),
+            modalCancelBtn1: document.getElementById('modalCancelBtn1'),
+            modalSubmitAiBtn: document.getElementById('modalSubmitAiBtn'),
+            modalCancelBtn2: document.getElementById('modalCancelBtn2'),
+            directTaskTitle: document.getElementById('directTaskTitle'),
+            directTaskCategory: document.getElementById('directTaskCategory'),
+            directTaskPriority: document.getElementById('directTaskPriority'),
+            directTaskTime: document.getElementById('directTaskTime'),
+            directTaskDetail: document.getElementById('directTaskDetail'),
+
+            confirmModal: document.getElementById('confirmModal'),
+            confirmModalTitle: document.getElementById('confirmModalTitle'),
+            confirmModalMessage: document.getElementById('confirmModalMessage'),
+            confirmCancelBtn: document.getElementById('confirmCancelBtn'),
+            confirmAcceptBtn: document.getElementById('confirmAcceptBtn'),
+            toastContainer: document.getElementById('toastContainer')
+        };
+
+        // ===================== INITIALIZATION =====================
+        async function initApp() {
+            renderDateLabel();
+            loadLocalMemory();
+            initCanvas();
+            bindEvents();
+            renderAll();
+            startWaveformLoop();
+            await initCloudMemory();
+        }
+
+        function renderDateLabel() {
+            try {
+                const formatted = new Intl.DateTimeFormat('tr-TR', {
+                    weekday: 'long',
+                    day: 'numeric',
+                    month: 'long',
+                    year: 'numeric'
+                }).format(new Date());
+                els.currentDateLabel.textContent = formatted.charAt(0).toUpperCase() + formatted.slice(1);
+            } catch (e) {
+                els.currentDateLabel.textContent = new Date().toLocaleDateString('tr-TR');
+            }
+        }
+
+        // ===================== DUAL PERSISTENT MEMORY (LOCAL + CLOUD) =====================
+        function loadLocalMemory() {
+            try {
+                const raw = localStorage.getItem(LOCAL_STORAGE_KEY);
+                if (!raw) return;
+                const parsed = JSON.parse(raw);
+                if (Array.isArray(parsed.tasks)) {
+                    state.tasks = parsed.tasks;
+                }
+                if (Array.isArray(parsed.sessions)) {
+                    state.sessions = parsed.sessions;
+                }
+                if (parsed.theme === 'light') {
+                    document.documentElement.classList.remove('dark');
+                } else if (parsed.theme === 'dark') {
+                    document.documentElement.classList.add('dark');
+                }
+                updateSyncBadge('local');
+            } catch (err) {
+                // Ignore storage quota or malformed cache errors
+            }
+        }
+
+        function saveLocalMemory() {
+            try {
+                const theme = document.documentElement.classList.contains('dark') ? 'dark' : 'light';
+                const payload = {
+                    tasks: state.tasks.map(({ isNew, ...clean }) => clean),
+                    sessions: state.sessions.slice(0, 20),
+                    theme
+                };
+                localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(payload));
+            } catch (err) {
+                // LocalStorage unavailable
+            }
+        }
+
+        function updateSyncBadge(status) {
+            if (!els.syncStatusDot || !els.syncStatusText) return;
+            if (status === 'synced') {
+                els.syncStatusDot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-500';
+                els.syncStatusText.textContent = 'Hafıza Aktif';
+            } else if (status === 'local') {
+                els.syncStatusDot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-500';
+                els.syncStatusText.textContent = 'Yerel Hafıza';
+            } else if (status === 'syncing') {
+                els.syncStatusDot.className = 'w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse';
+                els.syncStatusText.textContent = 'Kaydediliyor';
+            } else {
+                els.syncStatusDot.className = 'w-1.5 h-1.5 rounded-full bg-zinc-400';
+                els.syncStatusText.textContent = 'Çevrimdışı';
+            }
+        }
+
+        async function initCloudMemory() {
+            try {
+                if (typeof __firebase_config === 'undefined' || !__firebase_config) {
+                    updateSyncBadge('local');
+                    return;
+                }
+                const firebaseConfig = JSON.parse(__firebase_config);
+                const app = initializeApp(firebaseConfig);
+                auth = getAuth(app);
+                db = getFirestore(app);
+
+                updateSyncBadge('syncing');
+
+                if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                    await signInWithCustomToken(auth, __initial_auth_token);
+                } else {
+                    await signInAnonymously(auth);
+                }
+
+                currentUser = auth.currentUser;
+                if (!currentUser) {
+                    updateSyncBadge('local');
+                    return;
+                }
+
+                cloudReady = true;
+                subscribeToUserMemory(currentUser.uid);
+            } catch (err) {
+                cloudReady = false;
+                updateSyncBadge('local');
+            }
+        }
+
+        function subscribeToUserMemory(userId) {
+            if (!db || !userId) return;
+
+            const tasksCol = collection(db, 'artifacts', appId, 'users', userId, 'tasks');
+            onSnapshot(tasksCol, (snapshot) => {
+                const loadedTasks = [];
+                snapshot.forEach((docSnap) => {
+                    const d = docSnap.data();
+                    loadedTasks.push({
+                        id: docSnap.id,
+                        title: d.title || '',
+                        category: d.category || 'Diğer',
+                        priority: d.priority || 'medium',
+                        timeframe: d.timeframe || '',
+                        detail: d.detail || '',
+                        completed: Boolean(d.completed),
+                        createdAt: Number(d.createdAt || Date.now()),
+                        isNew: state.recentTaskIds.has(docSnap.id)
+                    });
+                });
+                state.tasks = loadedTasks;
+                saveLocalMemory();
+                updateSyncBadge('synced');
+                renderAll();
+            }, () => {
+                updateSyncBadge('local');
+            });
+
+            const sessionsCol = collection(db, 'artifacts', appId, 'users', userId, 'sessions');
+            onSnapshot(sessionsCol, (snapshot) => {
+                const loadedSessions = [];
+                snapshot.forEach((docSnap) => {
+                    const d = docSnap.data();
+                    loadedSessions.push({
+                        id: docSnap.id,
+                        timestamp: Number(d.timestamp || Date.now()),
+                        transcript: d.transcript || '',
+                        summary: d.summary || '',
+                        filteredOutCount: Number(d.filteredOutCount || 0),
+                        taskCount: Number(d.taskCount || 0)
+                    });
+                });
+                loadedSessions.sort((a, b) => b.timestamp - a.timestamp);
+                state.sessions = loadedSessions.slice(0, 20);
+                saveLocalMemory();
+                renderInspector();
+            }, () => {});
+
+            const prefsDoc = doc(db, 'artifacts', appId, 'users', userId, 'settings', 'preferences');
+            onSnapshot(prefsDoc, (docSnap) => {
+                if (!docSnap.exists()) return;
+                const theme = docSnap.data()?.theme;
+                if (theme === 'light') document.documentElement.classList.remove('dark');
+                else if (theme === 'dark') document.documentElement.classList.add('dark');
+                saveLocalMemory();
+            }, () => {});
+        }
+
+        async function toggleTheme() {
+            const isDark = document.documentElement.classList.toggle('dark');
+            const themeVal = isDark ? 'dark' : 'light';
+            saveLocalMemory();
+            if (!cloudReady || !currentUser || !db) return;
+            try {
+                const prefsDoc = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'settings', 'preferences');
+                await setDoc(prefsDoc, { theme: themeVal }, { merge: true });
+            } catch (e) {}
+        }
+
+        async function saveTasksToCloud(tasksList) {
+            saveLocalMemory();
+            if (!cloudReady || !currentUser || !db || !tasksList.length) return;
+            updateSyncBadge('syncing');
+            try {
+                const batch = writeBatch(db);
+                tasksList.forEach((t) => {
+                    const ref = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'tasks', t.id);
+                    batch.set(ref, {
+                        title: t.title,
+                        category: t.category,
+                        priority: t.priority,
+                        timeframe: t.timeframe,
+                        detail: t.detail,
+                        completed: t.completed,
+                        createdAt: t.createdAt
+                    });
+                });
+                await batch.commit();
+                updateSyncBadge('synced');
+            } catch (e) {
+                updateSyncBadge('local');
+            }
+        }
+
+        async function saveSessionToCloud(sessionRecord) {
+            saveLocalMemory();
+            if (!cloudReady || !currentUser || !db) return;
+            try {
+                const ref = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'sessions', sessionRecord.id);
+                await setDoc(ref, {
+                    timestamp: sessionRecord.timestamp,
+                    transcript: sessionRecord.transcript,
+                    summary: sessionRecord.summary,
+                    filteredOutCount: sessionRecord.filteredOutCount,
+                    taskCount: sessionRecord.taskCount
+                });
+            } catch (e) {}
+        }
+
+        // ===================== REAL-TIME FREQUENCY WAVEFORM CANVAS =====================
+        function initCanvas() {
+            canvasCtx = els.waveformCanvas.getContext('2d');
+            resizeCanvas();
+
+            if (typeof ResizeObserver !== 'undefined') {
+                const observer = new ResizeObserver(() => resizeCanvas());
+                observer.observe(els.waveformWrapper);
+            } else {
+                window.addEventListener('resize', resizeCanvas);
+            }
+        }
+
+        function resizeCanvas() {
+            if (!els.waveformWrapper || !els.waveformCanvas) return;
+            const rect = els.waveformWrapper.getBoundingClientRect();
+            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+            canvasWidth = Math.max(120, rect.width);
+            canvasHeight = Math.max(36, rect.height);
+
+            els.waveformCanvas.width = Math.floor(canvasWidth * dpr);
+            els.waveformCanvas.height = Math.floor(canvasHeight * dpr);
+            canvasCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+            // Calculate bar count dynamically to maintain crisp studio spacing like the reference image
+            const targetPitch = canvasWidth < 360 ? 7.5 : 9.5;
+            const nextCount = Math.max(24, Math.min(64, Math.floor((canvasWidth - 16) / targetPitch)));
+            if (nextCount !== barCount) {
+                barCount = nextCount;
+                smoothedBars = new Float32Array(barCount).fill(0.08);
+            }
+        }
+
+        function startWaveformLoop() {
+            if (waveformFrameId) cancelAnimationFrame(waveformFrameId);
+
+            const draw = (timestamp) => {
+                waveformFrameId = requestAnimationFrame(draw);
+                if (!canvasCtx || canvasWidth <= 0 || canvasHeight <= 0) return;
+
+                canvasCtx.clearRect(0, 0, canvasWidth, canvasHeight);
+
+                const t = timestamp * 0.001;
+                const centerY = canvasHeight / 2;
+                const maxBarHeight = canvasHeight * 0.84;
+                const minBarHeight = 4;
+                const barWidth = canvasWidth < 360 ? 2.4 : 2.8;
+                const totalSpan = canvasWidth - 16;
+                const step = barCount > 1 ? totalSpan / (barCount - 1) : 0;
+                const startX = (canvasWidth - totalSpan) / 2;
+
+                // Pull live microphone spectrum when recording
+                if (state.dockState === 'recording' && analyser && freqDataArray) {
+                    analyser.getByteFrequencyData(freqDataArray);
+                }
+
+                for (let i = 0; i < barCount; i++) {
+                    // Normalized distance from center (-1 to 1) for authentic bell taper envelope
+                    const normPos = (i / (barCount - 1)) * 2 - 1;
+                    const bellEnvelope = Math.exp(-2.35 * normPos * normPos);
+                    const edgeFloor = 0.14 + 0.86 * bellEnvelope;
+
+                    let targetLevel = 0.08;
+
+                    if (state.dockState === 'recording' && analyser && freqDataArray) {
+                        // Mirror speech frequencies symmetrically around the center for balanced studio readout
+                        const distFromCenter = Math.abs(normPos);
+                        const usableBins = Math.floor(freqDataArray.length * 0.58);
+                        const binIndex = Math.min(
+                            usableBins - 1,
+                            Math.max(1, Math.floor(distFromCenter * usableBins))
+                        );
+
+                        // Sample local neighborhood for smooth frequency response
+                        const rawVal = (
+                            freqDataArray[binIndex] * 0.6 +
+                            freqDataArray[Math.max(0, binIndex - 1)] * 0.2 +
+                            freqDataArray[Math.min(usableBins - 1, binIndex + 1)] * 0.2
+                        ) / 255;
+
+                        // Voice dynamics boost + subtle micro-variation
+                        const boosted = Math.pow(rawVal, 0.82) * 1.18;
+                        const ripple = 0.04 * Math.sin(t * 7 + i * 0.7);
+                        targetLevel = Math.min(1, Math.max(0.09, (boosted + ripple) * edgeFloor));
+                    } else if (state.dockState === 'demo') {
+                        // Natural speech cadence envelope during demo playback
+                        const speechGate = Math.max(0, Math.sin(t * 3.1) * 0.5 + Math.sin(t * 7.3) * 0.35 + 0.45);
+                        const waveA = Math.abs(Math.sin(t * 8.5 + i * 0.52));
+                        const waveB = Math.abs(Math.cos(t * 5.2 - i * 0.31));
+                        targetLevel = Math.min(0.95, (0.1 + (waveA * 0.55 + waveB * 0.35) * speechGate) * edgeFloor);
+                    } else if (state.dockState === 'processing') {
+                        // Calm scanning pulse while Gemini extracts tasks
+                        const sweep = Math.sin(t * 4.5 - i * 0.25) * 0.5 + 0.5;
+                        targetLevel = (0.12 + sweep * 0.34) * edgeFloor;
+                    } else {
+                        // Subtle resting studio idle silhouette (matches screenshot aesthetic)
+                        const breathe = 0.07 + 0.06 * Math.sin(t * 1.45 + i * 0.28);
+                        const staticShape = 0.14 * Math.abs(Math.sin(i * 0.95 + 0.4));
+                        targetLevel = (breathe + staticShape) * edgeFloor;
+                    }
+
+                    // Smooth interpolation (fast attack, controlled decay)
+                    const attack = targetLevel > smoothedBars[i] ? 0.38 : 0.16;
+                    smoothedBars[i] += (targetLevel - smoothedBars[i]) * attack;
+
+                    const barHeight = Math.max(minBarHeight, smoothedBars[i] * maxBarHeight);
+                    const x = startX + i * step - barWidth / 2;
+                    const y = centerY - barHeight / 2;
+
+                    // Crisp silver-white studio bars with subtle center emphasis
+                    let alpha = 0.36 + bellEnvelope * 0.36;
+                    if (state.dockState === 'recording' || state.dockState === 'demo') {
+                        alpha = Math.min(0.96, 0.42 + smoothedBars[i] * 0.56);
+                    } else if (state.dockState === 'processing') {
+                        alpha = 0.35 + smoothedBars[i] * 0.5;
+                    }
+
+                    canvasCtx.fillStyle = `rgba(226, 228, 233, ${alpha.toFixed(3)})`;
+                    drawRoundedBar(canvasCtx, x, y, barWidth, barHeight, barWidth / 2);
+                }
+            };
+
+            waveformFrameId = requestAnimationFrame(draw);
+        }
+
+        function drawRoundedBar(ctx, x, y, w, h, r) {
+            const radius = Math.min(r, w / 2, h / 2);
+            ctx.beginPath();
+            ctx.moveTo(x + radius, y);
+            ctx.lineTo(x + w - radius, y);
+            ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+            ctx.lineTo(x + w, y + h - radius);
+            ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+            ctx.lineTo(x + radius, y + h);
+            ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+            ctx.lineTo(x, y + radius);
+            ctx.quadraticCurveTo(x, y, x + radius, y);
+            ctx.closePath();
+            ctx.fill();
+        }
+
+        // ===================== VOICE RECORDING & SPEECH CAPTURE =====================
+        function setDockState(nextState, statusTitle = '', statusHint = '', captionText = '') {
+            state.dockState = nextState;
+
+            els.micIcon.classList.add('hidden');
+            els.stopIcon.classList.add('hidden');
+            els.spinnerIcon.classList.add('hidden');
+            els.recordTimer.classList.add('hidden');
+            els.cancelRecordBtn.classList.add('hidden');
+            els.dockIdleMeta.classList.add('hidden');
+
+            if (nextState === 'idle') {
+                els.micIcon.classList.remove('hidden');
+                els.dockIdleMeta.classList.remove('hidden');
+                els.recordToggleBtn.className = 'group relative w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-white text-zinc-950 hover:bg-zinc-200 active:scale-95 transition-all flex items-center justify-center shrink-0 focus:outline-none';
+                els.recordToggleBtn.disabled = false;
+                els.liveCaptionPill.classList.add('hidden');
+            } else if (nextState === 'recording') {
+                els.stopIcon.classList.remove('hidden');
+                els.recordTimer.classList.remove('hidden');
+                els.cancelRecordBtn.classList.remove('hidden');
+                els.recordToggleBtn.className = 'group relative w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-red-600 text-white hover:bg-red-500 active:scale-95 transition-all flex items-center justify-center shrink-0 focus:outline-none';
+                els.recordToggleBtn.disabled = false;
+                els.liveCaptionDot.className = 'mt-1.5 w-2 h-2 rounded-full bg-red-500 rec-dot shrink-0';
+                els.liveStatusTitle.textContent = statusTitle || 'Dinleniyor';
+                els.liveStatusHint.textContent = statusHint || 'Durdurmak için tıklayın';
+                if (captionText) els.liveCaptionText.textContent = captionText;
+                els.liveCaptionPill.classList.remove('hidden');
+            } else if (nextState === 'demo') {
+                els.stopIcon.classList.remove('hidden');
+                els.cancelRecordBtn.classList.remove('hidden');
+                els.recordToggleBtn.className = 'group relative w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-zinc-200 text-zinc-950 transition-all flex items-center justify-center shrink-0 focus:outline-none';
+                els.recordToggleBtn.disabled = true;
+                els.liveCaptionDot.className = 'mt-1.5 w-2 h-2 rounded-full bg-emerald-400 rec-dot shrink-0';
+                els.liveStatusTitle.textContent = statusTitle || 'Örnek Sesli Dikte';
+                els.liveStatusHint.textContent = statusHint || 'Canlı simülasyon';
+                if (captionText) els.liveCaptionText.textContent = captionText;
+                els.liveCaptionPill.classList.remove('hidden');
+            } else if (nextState === 'processing') {
+                els.spinnerIcon.classList.remove('hidden');
+                els.recordToggleBtn.className = 'group relative w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-zinc-200 text-zinc-900 transition-all flex items-center justify-center shrink-0 focus:outline-none cursor-wait';
+                els.recordToggleBtn.disabled = true;
+                els.liveCaptionDot.className = 'mt-1.5 w-2 h-2 rounded-full bg-amber-400 animate-pulse shrink-0';
+                els.liveStatusTitle.textContent = statusTitle || 'Gemini Analiz Ediyor';
+                els.liveStatusHint.textContent = statusHint || 'Gereksiz detaylar ayıklanıyor...';
+                if (captionText) els.liveCaptionText.textContent = captionText;
+                els.liveCaptionPill.classList.remove('hidden');
+            }
+        }
+
+        async function startVoiceRecording() {
+            if (state.dockState !== 'idle') return;
+
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                showToast('Tarayıcınız mikrofon erişimini desteklemiyor. Sağdaki metin alanını kullanabilirsiniz.', 'error');
+                return;
+            }
+
+            try {
+                isRecordingCancelled = false;
+                state.liveTranscript = '';
+                state.interimTranscript = '';
+                state.recordingSeconds = 0;
+                audioChunks = [];
+
+                micStream = await navigator.mediaDevices.getUserMedia({
+                    audio: {
+                        echoCancellation: true,
+                        noiseSuppression: true,
+                        autoGainControl: true
+                    }
+                });
+
+                // Setup Web Audio API AnalyserNode for real-time frequency bars
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                audioContext = new AudioCtx();
+                if (audioContext.state === 'suspended') {
+                    await audioContext.resume();
+                }
+                const source = audioContext.createMediaStreamSource(micStream);
+                analyser = audioContext.createAnalyser();
+                analyser.fftSize = 256;
+                analyser.smoothingTimeConstant = 0.72;
+                source.connect(analyser);
+                freqDataArray = new Uint8Array(analyser.frequencyBinCount);
+
+                // Setup MediaRecorder to capture raw audio for Gemini multimodal transcription
+                const preferredTypes = [
+                    'audio/webm;codecs=opus',
+                    'audio/webm',
+                    'audio/mp4',
+                    'audio/ogg;codecs=opus'
+                ];
+                const mimeType = preferredTypes.find(t => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(t)) || '';
+
+                mediaRecorder = mimeType
+                    ? new MediaRecorder(micStream, { mimeType })
+                    : new MediaRecorder(micStream);
+
+                mediaRecorder.ondataavailable = (event) => {
+                    if (event.data && event.data.size > 0) {
+                        audioChunks.push(event.data);
+                    }
+                };
+
+                mediaRecorder.onstop = async () => {
+                    const capturedChunks = [...audioChunks];
+                    const recorderMime = mediaRecorder?.mimeType || 'audio/webm';
+                    const fallbackText = `${state.liveTranscript} ${state.interimTranscript}`.trim();
+
+                    cleanupAudioResources();
+
+                    if (isRecordingCancelled) {
+                        setDockState('idle');
+                        showToast('Kayıt iptal edildi.', 'info');
+                        return;
+                    }
+
+                    const audioBlob = new Blob(capturedChunks, { type: recorderMime });
+                    if (audioBlob.size < 600 && !fallbackText) {
+                        setDockState('idle');
+                        showToast('Ses algılanmadı. Lütfen biraz daha net konuşun.', 'info');
+                        return;
+                    }
+
+                    await processRecordedAudio(audioBlob, recorderMime, fallbackText);
+                };
+
+                mediaRecorder.start(250);
+
+                // Optional real-time Turkish live caption preview using Web Speech API
+                startLiveSpeechPreview();
+
+                // Update timer
+                els.recordTimer.textContent = '00:00';
+                timerInterval = setInterval(() => {
+                    state.recordingSeconds += 1;
+                    const mins = String(Math.floor(state.recordingSeconds / 60)).padStart(2, '0');
+                    const secs = String(state.recordingSeconds % 60).padStart(2, '0');
+                    els.recordTimer.textContent = `${mins}:${secs}`;
+                }, 1000);
+
+                setDockState('recording', 'Dinleniyor', 'Bitirmek için durdurun veya SPACE', 'Konuşmaya başlayabilirsiniz...');
+            } catch (err) {
+                cleanupAudioResources();
+                setDockState('idle');
+                showToast('Mikrofon izni alınamadı. Tarayıcı izinlerini kontrol edin veya metin girişi kullanın.', 'error');
+            }
+        }
+
+        function startLiveSpeechPreview() {
+            const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+            if (!SpeechRec) return;
+
+            try {
+                speechRecognition = new SpeechRec();
+                speechRecognition.lang = 'tr-TR';
+                speechRecognition.continuous = true;
+                speechRecognition.interimResults = true;
+
+                speechRecognition.onresult = (event) => {
+                    let finalStr = '';
+                    let interimStr = '';
+                    for (let i = 0; i < event.results.length; i++) {
+                        const res = event.results[i];
+                        if (res.isFinal) {
+                            finalStr += res[0].transcript + ' ';
+                        } else {
+                            interimStr += res[0].transcript;
+                        }
+                    }
+                    state.liveTranscript = finalStr.trim();
+                    state.interimTranscript = interimStr.trim();
+                    const preview = `${state.liveTranscript} ${state.interimTranscript}`.trim();
+                    if (preview && state.dockState === 'recording') {
+                        els.liveCaptionText.textContent = preview;
+                    }
+                };
+
+                speechRecognition.onerror = () => {
+                    // MediaRecorder audio will still be transcribed by Gemini
+                };
+
+                speechRecognition.start();
+            } catch (e) {
+                speechRecognition = null;
+            }
+        }
+
+        function stopVoiceRecording(cancel = false) {
+            if (state.dockState === 'demo') {
+                if (demoInterval) clearInterval(demoInterval);
+                demoInterval = null;
+                setDockState('idle');
+                showToast('Örnek simülasyon durduruldu.', 'info');
+                return;
+            }
+
+            if (state.dockState !== 'recording') return;
+            isRecordingCancelled = cancel;
+
+            if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+                mediaRecorder.stop();
+            } else {
+                cleanupAudioResources();
+                setDockState('idle');
+            }
+        }
+
+        function cleanupAudioResources() {
+            if (timerInterval) {
+                clearInterval(timerInterval);
+                timerInterval = null;
+            }
+            if (speechRecognition) {
+                try { speechRecognition.stop(); } catch (e) {}
+                speechRecognition = null;
+            }
+            if (micStream) {
+                micStream.getTracks().forEach(track => track.stop());
+                micStream = null;
+            }
+            if (audioContext) {
+                try { audioContext.close(); } catch (e) {}
+                audioContext = null;
+            }
+            analyser = null;
+            freqDataArray = null;
+            mediaRecorder = null;
+            audioChunks = [];
+        }
+
+        function blobToBase64(blob) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onloadend = () => {
+                    const dataUrl = reader.result || '';
+                    const base64 = String(dataUrl).split(',')[1] || '';
+                    resolve(base64);
+                };
+                reader.onerror = reject;
+                reader.readAsDataURL(blob);
+            });
+        }
+
+        // ===================== GEMINI 3 FLASH TASK DISTILLATION =====================
+        const SYSTEM_INSTRUCTION = `Sen profesyonel bir yönetici asistanı ve görev ayıklama motorusun.
+Kullanıcı sana sesli dikte (ses kaydı) veya dağınık konuşma metni gönderecek.
+Görevin:
+1. Eğer ses gönderildiyse, önce konuşmayı doğal ve doğru Türkçe ile yazıya dök ("transcript"). Metin gönderildiyse metni koru.
+2. Kullanıcının yakındığı, dert yandığı, boş sohbet ettiği, hava durumundan bahsettiği, yorgunluk anlattığı gereksiz tüm cümleleri AYIKLA ve çöpe at.
+3. Yalnızca somut, yapılabilir, aksiyona dönük görevleri ("...yapılacak", "...alınacak", "...bakılacak", "...teslim edilecek", "...yazılacak", "...incelenecek" vb.) kısa, net ve profesyonel maddeler halinde çıkar ("tasks").
+4. Her görev başlığı kısa, net ve doğrudan aksiyon odaklı olsun (Örn: "Marketten zeytinyağı ve süt alınacak" veya "Ödeme ekranı API hatası düzeltilecek").
+5. Her görev için şu kategorilerden en uygun olanı seç: "İş & Proje", "Yazılım", "Alışveriş", "Kişisel", "Toplantı", "Diğer".
+6. Öncelik belirle: "high" (acil / teslim / kritik), "medium" (standart günlük iş), "low" (ikincil).
+7. Eğer saat veya zaman belirtilmişse "timeframe" alanına kısa yaz (Örn: "Bugün 16:00", "Öğlene kadar", "Akşam"), belirtilmemişse boş string "" bırak.
+8. Ek ufak detay varsa (Örn: "Linkler kontrol edilecek") "detail" alanına yaz, yoksa "" bırak.
+9. "summary" alanına 1-2 cümlelik çok net bir yönetici özeti yaz.
+10. "filteredOutCount" alanına konuşmadan elediğin gereksiz/sohbet cümle sayısını tam sayı olarak yaz.
+Yanıtını KESİNLİKLE geçerli JSON formatında ver.`;
+
+        const RESPONSE_SCHEMA = {
+            type: "OBJECT",
+            properties: {
+                transcript: { type: "STRING" },
+                summary: { type: "STRING" },
+                filteredOutCount: { type: "INTEGER" },
+                tasks: {
+                    type: "ARRAY",
+                    items: {
+                        type: "OBJECT",
+                        properties: {
+                            title: { type: "STRING" },
+                            category: { type: "STRING" },
+                            priority: { type: "STRING" },
+                            timeframe: { type: "STRING" },
+                            detail: { type: "STRING" }
+                        },
+                        required: ["title", "category", "priority"]
+                    }
+                }
+            },
+            required: ["transcript", "summary", "filteredOutCount", "tasks"]
+        };
+
+        async function callGeminiWithRetry(payload, maxRetries = 3) {
+            let lastError = null;
+            for (let attempt = 0; attempt < maxRetries; attempt++) {
+                try {
+                    const response = await fetch(GEMINI_URL, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+
+                    if (!response.ok) {
+                        const errBody = await response.text().catch(() => '');
+                        throw new Error(`HTTP ${response.status}: ${errBody.slice(0, 140)}`);
+                    }
+
+                    const data = await response.json();
+                    const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+                    if (!rawText) throw new Error('Boş model yanıtı alındı.');
+
+                    const cleanedJson = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
+                    return JSON.parse(cleanedJson);
+                } catch (err) {
+                    lastError = err;
+                    if (attempt < maxRetries - 1) {
+                        await new Promise(res => setTimeout(res, 700 * Math.pow(2, attempt)));
+                    }
+                }
+            }
+            throw lastError;
+        }
+
+        async function processRecordedAudio(audioBlob, mimeType, fallbackText) {
+            setDockState(
+                'processing',
+                'Ses İşleniyor',
+                'Gemini dikteyi çözümlüyor ve görevleri ayıklıyor...',
+                fallbackText || 'Ses kaydı metne dönüştürülüyor...'
+            );
+
+            try {
+                const base64Audio = await blobToBase64(audioBlob);
+                const cleanMime = (mimeType || 'audio/webm').split(';')[0];
+
+                const userPrompt = fallbackText
+                    ? `Bu Türkçe ses kaydını dikkatlice dikte et, gereksiz konuşmaları çıkarıp net görevlere dönüştür. Tarayıcı ön izleme notu (sadece referans): "${fallbackText}"`
+                    : 'Bu Türkçe ses kaydını dikkatlice dikte et, gereksiz konuşmaları çıkarıp sadece somut yapılacak görevleri madde madde ayıkla.';
+
+                const payload = {
+                    systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
+                    contents: [
+                        {
+                            role: "user",
+                            parts: [
+                                { text: userPrompt },
+                                {
+                                    inlineData: {
+                                        mimeType: cleanMime,
+                                        data: base64Audio
+                                    }
+                                }
+                            ]
+                        }
+                    ],
+                    generationConfig: {
+                        temperature: 0.2,
+                        responseMimeType: "application/json",
+                        responseSchema: RESPONSE_SCHEMA
+                    }
+                };
+
+                const result = await callGeminiWithRetry(payload);
+                applyGeminiResult(result);
+            } catch (err) {
+                // If multimodal audio failed but we captured live browser speech transcript, try text extraction
+                if (fallbackText && fallbackText.length > 5) {
+                    await processRawText(fallbackText, true);
+                } else {
+                    showToast('Ses kaydı analiz edilemedi. Lütfen tekrar deneyin veya metin alanını kullanın.', 'error');
+                }
+            } finally {
+                setDockState('idle');
+            }
+        }
+
+        async function processRawText(rawText, silentDock = false) {
+            const cleaned = (rawText || '').trim();
+            if (!cleaned) {
+                showToast('Analiz edilecek bir metin girin.', 'info');
+                return;
+            }
+
+            if (!silentDock) {
+                setDockState('processing', 'Metin Ayıklanıyor', 'Gereksiz ifadeler eleniyor...', cleaned);
+            }
+
+            try {
+                const payload = {
+                    systemInstruction: { parts: [{ text: SYSTEM_INSTRUCTION }] },
+                    contents: [
+                        {
+                            role: "user",
+                            parts: [{ text: `Aşağıdaki konuşma/not metnini analiz et, gereksiz kısımları ele ve yalnızca net yapılacak görevleri çıkar:\n\n"${cleaned}"` }]
+                        }
+                    ],
+                    generationConfig: {
+                        temperature: 0.2,
+                        responseMimeType: "application/json",
+                        responseSchema: RESPONSE_SCHEMA
+                    }
+                };
+
+                const result = await callGeminiWithRetry(payload);
+                if (!result.transcript) result.transcript = cleaned;
+                applyGeminiResult(result);
+            } catch (err) {
+                // Graceful offline heuristic fallback so user never loses their input
+                const fallbackResult = localHeuristicExtract(cleaned);
+                applyGeminiResult(fallbackResult);
+                showToast('API bağlantısı kurulamadı; metin yerel ayıklayıcı ile görevlere ayrıldı.', 'info');
+            } finally {
+                if (!silentDock) {
+                    setDockState('idle');
+                }
+            }
+        }
+
+        function localHeuristicExtract(text) {
+            const chunks = text
+                .split(/[.!?\n;]+/)
+                .map(s => s.trim())
+                .filter(s => s.length > 6);
+
+            const actionPattern = /(alacağ|alınac|yapacağ|yapılac|bakacağ|bakılac|düzelt|teslim|yazacağ|yazılac|incel|öde|hazırla|katıl|gönder|ara|bitir|lazım|gerekiyor|unutma)/i;
+            const tasks = [];
+            let filteredOutCount = 0;
+
+            chunks.forEach(chunk => {
+                if (actionPattern.test(chunk)) {
+                    let category = 'Diğer';
+                    if (/market|yağ|süt|kahve|alışveriş|alacağ/i.test(chunk)) category = 'Alışveriş';
+                    else if (/kod|api|hata|yazılım|bug|ekran|login/i.test(chunk)) category = 'Yazılım';
+                    else if (/müşteri|proje|teslim|prototip|tasarım|sunum/i.test(chunk)) category = 'İş & Proje';
+                    else if (/toplantı|görüşme/i.test(chunk)) category = 'Toplantı';
+                    else if (/fatura|spor|ev|kişisel/i.test(chunk)) category = 'Kişisel';
+
+                    const timeMatch = chunk.match(/(\d{1,2}[:.]\d{2}|öğlene kadar|akşam|sabah|bugün|yarın)/i);
+                    tasks.push({
+                        title: chunk.charAt(0).toUpperCase() + chunk.slice(1),
+                        category,
+                        priority: /acil|teslim|hata|mutlaka|kritik/i.test(chunk) ? 'high' : 'medium',
+                        timeframe: timeMatch ? timeMatch[0] : '',
+                        detail: ''
+                    });
+                } else {
+                    filteredOutCount += 1;
+                }
+            });
+
+            return {
+                transcript: text,
+                summary: tasks.length
+                    ? `Metinden ${tasks.length} adet aksiyon maddesi ayrıştırıldı.`
+                    : 'Net bir görev maddesi tespit edilemedi.',
+                filteredOutCount,
+                tasks
+            };
+        }
+
+        function applyGeminiResult(result) {
+            const now = Date.now();
+            const newTasks = (result.tasks || []).map((t, index) => ({
+                id: `task_${now}_${index}_${Math.random().toString(36).slice(2, 6)}`,
+                title: (t.title || '').trim(),
+                category: CATEGORIES.includes(t.category) ? t.category : 'Diğer',
+                priority: ['high', 'medium', 'low'].includes(t.priority) ? t.priority : 'medium',
+                timeframe: (t.timeframe || '').trim(),
+                detail: (t.detail || '').trim(),
+                completed: false,
+                createdAt: now,
+                isNew: true
+            })).filter(t => t.title.length > 0);
+
+            if (newTasks.length > 0) {
+                newTasks.forEach(t => state.recentTaskIds.add(t.id));
+                state.tasks = [...newTasks, ...state.tasks];
+                saveTasksToCloud(newTasks);
+            }
+
+            const sessionRecord = {
+                id: `sess_${now}`,
+                timestamp: now,
+                transcript: (result.transcript || '').trim(),
+                summary: (result.summary || '').trim(),
+                filteredOutCount: Number(result.filteredOutCount || 0),
+                taskCount: newTasks.length
+            };
+
+            state.sessions = [sessionRecord, ...state.sessions].slice(0, 20);
+            state.activeSessionId = sessionRecord.id;
+            saveSessionToCloud(sessionRecord);
+            renderAll();
+
+            setTimeout(() => {
+                newTasks.forEach(t => state.recentTaskIds.delete(t.id));
+                state.tasks.forEach(t => { t.isNew = false; });
+            }, 600);
+
+            if (newTasks.length > 0) {
+                showToast(`${newTasks.length} net görev ayıklandı ve hafızaya kaydedildi.`, 'success');
+            } else {
+                showToast('Konuşma çözümlendi ancak net bir görev aksiyonu tespit edilmedi.', 'info');
+            }
+        }
+
+        function runDemoScenario(index = 0) {
+            if (state.dockState !== 'idle') return;
+            const scenario = DEMO_SCENARIOS[index % DEMO_SCENARIOS.length];
+            const words = scenario.text.split(' ');
+            let cursor = 0;
+
+            setDockState('demo', 'Örnek Sesli Dikte', 'Gerçek zamanlı ses dalgası simülasyonu', '');
+
+            demoInterval = setInterval(async () => {
+                cursor += 3;
+                const partial = words.slice(0, cursor).join(' ');
+                els.liveCaptionText.textContent = partial;
+
+                if (cursor >= words.length) {
+                    clearInterval(demoInterval);
+                    demoInterval = null;
+                    await processRawText(scenario.text);
+                }
+            }, 130);
+        }
+
+        // ===================== RENDERING =====================
+        function renderAll() {
+            renderHeaderProgress();
+            renderCategoryFilters();
+            renderTaskList();
+            renderInspector();
+        }
+
+        function renderHeaderProgress() {
+            const total = state.tasks.length;
+            const completed = state.tasks.filter(t => t.completed).length;
+            const active = total - completed;
+            const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
+
+            els.headerProgressText.textContent = `${completed}/${total}`;
+            els.headerProgressBar.style.width = `${pct}%`;
+            els.mobileTaskBadge.textContent = String(active);
+        }
+
+        function renderCategoryFilters() {
+            const counts = {};
+            CATEGORIES.forEach(c => { counts[c] = 0; });
+            state.tasks.forEach(t => {
+                counts['Tümü'] += 1;
+                if (counts[t.category] !== undefined) counts[t.category] += 1;
+                else counts['Diğer'] += 1;
+            });
+
+            els.categoryFilterBar.innerHTML = CATEGORIES.map(cat => {
+                const isActive = state.activeCategory === cat;
+                const count = counts[cat] || 0;
+                const activeClasses = 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950 border-transparent';
+                const idleClasses = 'bg-paper-surface dark:bg-studio-surface text-zinc-600 dark:text-zinc-400 border-black/[0.07] dark:border-white/[0.08] hover:text-zinc-900 dark:hover:text-zinc-200';
+                return `
+                    <button data-category="${escapeHtml(cat)}" class="category-pill shrink-0 px-2.5 py-1 rounded-lg border text-xs font-medium transition flex items-center gap-1.5 ${isActive ? activeClasses : idleClasses}">
+                        <span>${escapeHtml(cat)}</span>
+                        ${count > 0 ? `<span class="font-mono text-[10px] opacity-70">${count}</span>` : ''}
+                    </button>
+                `;
+            }).join('');
+        }
+
+        function getFilteredTasks() {
+            const q = state.searchQuery.trim().toLowerCase();
+            const priorityWeight = { high: 0, medium: 1, low: 2 };
+
+            return state.tasks
+                .filter(task => {
+                    if (state.activeCategory !== 'Tümü' && task.category !== state.activeCategory) return false;
+                    if (state.activeStatus === 'active' && task.completed) return false;
+                    if (state.activeStatus === 'completed' && !task.completed) return false;
+                    if (q) {
+                        const hay = `${task.title} ${task.category} ${task.timeframe} ${task.detail}`.toLowerCase();
+                        if (!hay.includes(q)) return false;
+                    }
+                    return true;
+                })
+                .sort((a, b) => {
+                    if (a.completed !== b.completed) return a.completed ? 1 : -1;
+                    const pwDiff = (priorityWeight[a.priority] ?? 1) - (priorityWeight[b.priority] ?? 1);
+                    if (pwDiff !== 0) return pwDiff;
+                    return (b.createdAt || 0) - (a.createdAt || 0);
+                });
+        }
+
+        function renderTaskList() {
+            const filtered = getFilteredTasks();
+            const totalTasks = state.tasks.length;
+            const completedCount = state.tasks.filter(t => t.completed).length;
+            const activeCount = totalTasks - completedCount;
+
+            if (totalTasks > 0) {
+                els.taskListFooter.classList.remove('hidden');
+                els.taskFooterStats.textContent = `${activeCount} aktif · ${completedCount} tamamlanan`;
+                if (completedCount > 0) els.clearCompletedBtn.classList.remove('hidden');
+                else els.clearCompletedBtn.classList.add('hidden');
+            } else {
+                els.taskListFooter.classList.add('hidden');
+            }
+
+            if (totalTasks === 0) {
+                els.taskListContainer.innerHTML = `
+                    <div class="px-6 py-14 text-center">
+                        <div class="w-11 h-11 mx-auto rounded-2xl bg-black/[0.04] dark:bg-white/[0.05] border border-black/[0.06] dark:border-white/[0.08] flex items-center justify-center mb-4">
+                            <svg class="w-5 h-5 text-zinc-500 dark:text-zinc-400" fill="none" stroke="currentColor" stroke-width="1.75" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M12 18.75a6 6 0 0 0 6-6v-1.5m-6 7.5a6 6 0 0 1-6-6v-1.5m6 7.5v3.75m-3.75 0h7.5M12 15.75a3 3 0 0 1-3-3V4.5a3 3 0 1 1 6 0v8.25a3 3 0 0 1-3 3Z" />
+                            </svg>
+                        </div>
+                        <h3 class="text-sm font-semibold text-zinc-900 dark:text-white">Sesli dikte ile planınızı oluşturun</h3>
+                        <p class="text-xs text-zinc-500 dark:text-zinc-400 max-w-md mx-auto mt-1.5 leading-relaxed">
+                            Aşağıdaki mikrofona basıp gün içindeki tüm işlerinizi serbestçe anlatın. Gereksiz cümleler elenerek yalnızca net görevler listelenir.
+                        </p>
+                        <div class="mt-6 flex flex-col sm:flex-row items-center justify-center gap-2">
+                            <button data-demo="0" class="w-full sm:w-auto px-3.5 py-2 rounded-xl text-xs font-medium bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950 hover:opacity-90 transition">
+                                Örnek 1: Kod, Teslimat &amp; Alışveriş
+                            </button>
+                            <button data-demo="1" class="w-full sm:w-auto px-3.5 py-2 rounded-xl text-xs font-medium bg-black/[0.04] dark:bg-white/[0.06] text-zinc-700 dark:text-zinc-200 hover:bg-black/[0.08] dark:hover:bg-white/[0.1] transition">
+                                Örnek 2: Proje &amp; Günlük Plan
+                            </button>
+                        </div>
+                    </div>
+                `;
+                return;
+            }
+
+            if (filtered.length === 0) {
+                els.taskListContainer.innerHTML = `
+                    <div class="px-6 py-12 text-center">
+                        <p class="text-xs text-zinc-500 dark:text-zinc-400">Seçili filtre veya arama kriterine uyan görev bulunamadı.</p>
+                    </div>
+                `;
+                return;
+            }
+
+            els.taskListContainer.innerHTML = filtered.map(task => {
+                const pMeta = PRIORITY_META[task.priority] || PRIORITY_META.medium;
+                const animClass = task.isNew ? 'animate-task-in' : '';
+                return `
+                    <div data-id="${escapeHtml(task.id)}" class="task-row group px-4 py-3.5 flex items-start gap-3 hover:bg-black/[0.018] dark:hover:bg-white/[0.02] transition ${animClass}">
+                        <!-- Checkbox -->
+                        <button data-action="toggle" aria-label="Görevi tamamla" class="mt-0.5 w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition ${
+                            task.completed
+                                ? 'bg-zinc-900 border-zinc-900 text-white dark:bg-zinc-100 dark:border-zinc-100 dark:text-zinc-950'
+                                : 'border-zinc-300 dark:border-zinc-600 hover:border-zinc-500 dark:hover:border-zinc-400'
+                        }">
+                            ${task.completed ? `
+                                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2.6" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="m4.5 12.75 6 6 9-13.5" />
+                                </svg>
+                            ` : ''}
+                        </button>
+
+                        <!-- Content -->
+                        <div class="min-w-0 flex-1">
+                            <div class="flex items-start justify-between gap-2">
+                                <p data-action="edit" title="Düzenlemek için tıklayın" class="text-[14px] font-medium leading-snug cursor-text break-words ${
+                                    task.completed
+                                        ? 'line-through text-zinc-400 dark:text-zinc-500'
+                                        : 'text-zinc-900 dark:text-zinc-100'
+                                }">
+                                    ${escapeHtml(task.title)}
+                                </p>
+
+                                <!-- Delete button -->
+                                <button data-action="delete" title="Görevi sil" class="opacity-100 sm:opacity-0 sm:group-hover:opacity-100 p-1 rounded-md text-zinc-400 hover:text-red-500 hover:bg-red-500/10 transition shrink-0">
+                                    <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12" />
+                                    </svg>
+                                </button>
+                            </div>
+
+                            ${task.detail ? `
+                                <p class="text-xs text-zinc-500 dark:text-zinc-400 mt-1 leading-relaxed">${escapeHtml(task.detail)}</p>
+                            ` : ''}
+
+                            <!-- Metadata pills -->
+                            <div class="flex flex-wrap items-center gap-1.5 mt-2">
+                                <span class="px-2 py-0.5 rounded-md text-[11px] font-medium bg-black/[0.045] dark:bg-white/[0.06] text-zinc-600 dark:text-zinc-300">
+                                    ${escapeHtml(task.category)}
+                                </span>
+
+                                <button data-action="cycle-priority" title="Önceliği değiştirmek için tıklayın" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium transition ${pMeta.badge}">
+                                    <span class="w-1.5 h-1.5 rounded-full ${pMeta.dot}"></span>
+                                    <span>${pMeta.label}</span>
+                                </button>
+
+                                ${task.timeframe ? `
+                                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-mono bg-black/[0.03] dark:bg-white/[0.04] text-zinc-500 dark:text-zinc-400">
+                                        <svg class="w-3 h-3 opacity-75" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                            <circle cx="12" cy="12" r="9"></circle>
+                                            <path stroke-linecap="round" d="M12 7v5l3 2"></path>
+                                        </svg>
+                                        ${escapeHtml(task.timeframe)}
+                                    </span>
+                                ` : ''}
+                            </div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function renderInspector() {
+            els.historyCountLabel.textContent = `${state.sessions.length} kayıt`;
+
+            const activeSession = state.sessions.find(s => s.id === state.activeSessionId) || state.sessions[0] || null;
+
+            if (!activeSession) {
+                els.filterRatioBadge.classList.add('hidden');
+                els.transcriptSection.classList.add('hidden');
+                els.aiSummaryBox.innerHTML = `
+                    <p class="text-zinc-400 dark:text-zinc-500 text-xs leading-relaxed">
+                        Henüz bir sesli kayıt işlenmedi. Aşağıdaki ses çubuğundan konuşmaya başlayın; gereksiz cümleler filtrelenip özetlenecektir.
+                    </p>
+                `;
+                els.sessionHistoryList.innerHTML = `<p class="text-xs text-zinc-400 dark:text-zinc-500">Kayıt geçmişi burada listelenir.</p>`;
+                return;
+            }
+
+            if (activeSession.filteredOutCount > 0) {
+                els.filterRatioBadge.textContent = `${activeSession.filteredOutCount} gereksiz ifade elendi`;
+                els.filterRatioBadge.classList.remove('hidden');
+            } else {
+                els.filterRatioBadge.classList.add('hidden');
+            }
+
+            els.aiSummaryBox.innerHTML = `<p class="text-[13px] text-zinc-700 dark:text-zinc-200 leading-relaxed">${escapeHtml(activeSession.summary || 'Kayıt başarıyla görevlere dönüştürüldü.')}</p>`;
+
+            if (activeSession.transcript) {
+                els.transcriptSection.classList.remove('hidden');
+                els.rawTranscriptText.textContent = `“${activeSession.transcript}”`;
+            } else {
+                els.transcriptSection.classList.add('hidden');
+            }
+
+            els.sessionHistoryList.innerHTML = state.sessions.map(sess => {
+                const isSelected = sess.id === activeSession.id;
+                const timeStr = new Intl.DateTimeFormat('tr-TR', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    day: '2-digit',
+                    month: 'short'
+                }).format(new Date(sess.timestamp));
+
+                return `
+                    <button data-session-id="${escapeHtml(sess.id)}" class="session-history-item w-full text-left p-2.5 rounded-xl border transition ${
+                        isSelected
+                            ? 'bg-black/[0.04] dark:bg-white/[0.06] border-black/15 dark:border-white/15'
+                            : 'bg-transparent border-black/[0.05] dark:border-white/[0.06] hover:bg-black/[0.025] dark:hover:bg-white/[0.03]'
+                    }">
+                        <div class="flex items-center justify-between gap-2 mb-1">
+                            <span class="font-mono text-[10px] text-zinc-500 dark:text-zinc-400">${escapeHtml(timeStr)}</span>
+                            <span class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-black/[0.05] dark:bg-white/[0.08] text-zinc-600 dark:text-zinc-300">${sess.taskCount} görev</span>
+                        </div>
+                        <p class="text-xs text-zinc-700 dark:text-zinc-300 line-clamp-2 leading-relaxed">
+                            ${escapeHtml(sess.summary || sess.transcript)}
+                        </p>
+                    </button>
+                `;
+            }).join('');
+        }
+
+        // ===================== TASK CRUD & INLINE EDITING =====================
+        async function toggleTask(id) {
+            const task = state.tasks.find(t => t.id === id);
+            if (!task) return;
+            task.completed = !task.completed;
+            saveLocalMemory();
+            renderAll();
+
+            if (!cloudReady || !currentUser || !db) return;
+            updateSyncBadge('syncing');
+            try {
+                const ref = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'tasks', id);
+                await updateDoc(ref, { completed: task.completed });
+                updateSyncBadge('synced');
+            } catch (e) {
+                updateSyncBadge('local');
+            }
+        }
+
+        async function deleteTask(id) {
+            state.tasks = state.tasks.filter(t => t.id !== id);
+            saveLocalMemory();
+            renderAll();
+
+            if (!cloudReady || !currentUser || !db) return;
+            updateSyncBadge('syncing');
+            try {
+                const ref = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'tasks', id);
+                await deleteDoc(ref);
+                updateSyncBadge('synced');
+            } catch (e) {
+                updateSyncBadge('local');
+            }
+        }
+
+        async function cycleTaskPriority(id) {
+            const task = state.tasks.find(t => t.id === id);
+            if (!task) return;
+            const order = ['low', 'medium', 'high'];
+            const next = order[(order.indexOf(task.priority) + 1) % order.length];
+            task.priority = next;
+            saveLocalMemory();
+            renderAll();
+
+            if (!cloudReady || !currentUser || !db) return;
+            updateSyncBadge('syncing');
+            try {
+                const ref = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'tasks', id);
+                await updateDoc(ref, { priority: next });
+                updateSyncBadge('synced');
+            } catch (e) {
+                updateSyncBadge('local');
+            }
+        }
+
+        function startInlineEdit(id, titleEl) {
+            const task = state.tasks.find(t => t.id === id);
+            if (!task || titleEl.dataset.editing === 'true') return;
+            titleEl.dataset.editing = 'true';
+
+            const input = document.createElement('input');
+            input.type = 'text';
+            input.value = task.title;
+            input.className = 'w-full bg-paper-bg dark:bg-studio-bg border border-zinc-400 dark:border-zinc-500 rounded-md px-2 py-0.5 text-[14px] font-medium text-zinc-900 dark:text-zinc-100 focus:outline-none';
+
+            let committed = false;
+            const commit = async () => {
+                if (committed) return;
+                committed = true;
+                const updated = input.value.trim();
+                if (updated && updated !== task.title) {
+                    task.title = updated;
+                    saveLocalMemory();
+                    renderAll();
+                    if (cloudReady && currentUser && db) {
+                        updateSyncBadge('syncing');
+                        try {
+                            const ref = doc(db, 'artifacts', appId, 'users', currentUser.uid, 'tasks', id);
+                            await updateDoc(ref, { title: updated });
+                            updateSyncBadge('synced');
+                        } catch (e) {
+                            updateSyncBadge('local');
+                        }
+                    }
+                    return;
+                }
+                renderAll();
+            };
+
+            input.addEventListener('blur', commit);
+            input.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    commit();
+                } else if (e.key === 'Escape') {
+                    committed = true;
+                    renderAll();
+                }
+            });
+
+            titleEl.textContent = '';
+            titleEl.appendChild(input);
+            input.focus();
+            input.select();
+        }
+
+        // ===================== MODALS, CLIPBOARD & TOASTS =====================
+        function openManualModal(tab = 'ai', prefillText = '') {
+            els.manualModal.classList.remove('hidden');
+            els.manualModal.classList.add('flex');
+            switchManualTab(tab);
+            if (prefillText) {
+                els.modalTranscriptInput.value = prefillText;
+            }
+            setTimeout(() => {
+                if (tab === 'ai') els.modalTranscriptInput.focus();
+                else els.directTaskTitle.focus();
+            }, 50);
+        }
+
+        function closeManualModal() {
+            els.manualModal.classList.add('hidden');
+            els.manualModal.classList.remove('flex');
+        }
+
+        function switchManualTab(tab) {
+            const activeTabClass = 'py-1.5 text-xs font-medium rounded-lg bg-white dark:bg-studio-elevated text-zinc-900 dark:text-white shadow-sm transition';
+            const idleTabClass = 'py-1.5 text-xs font-medium rounded-lg text-zinc-500 dark:text-zinc-400 transition';
+
+            if (tab === 'ai') {
+                els.modalTabAiText.className = activeTabClass;
+                els.modalTabDirectTask.className = idleTabClass;
+                els.modalAiTextBody.classList.remove('hidden');
+                els.modalDirectTaskBody.classList.add('hidden');
+            } else {
+                els.modalTabDirectTask.className = activeTabClass;
+                els.modalTabAiText.className = idleTabClass;
+                els.modalDirectTaskBody.classList.remove('hidden');
+                els.modalAiTextBody.classList.add('hidden');
+            }
+        }
+
+        function openConfirmModal(title, message, onConfirm) {
+            els.confirmModalTitle.textContent = title;
+            els.confirmModalMessage.textContent = message;
+            state.pendingConfirmCallback = onConfirm;
+            els.confirmModal.classList.remove('hidden');
+            els.confirmModal.classList.add('flex');
+        }
+
+        function closeConfirmModal() {
+            els.confirmModal.classList.add('hidden');
+            els.confirmModal.classList.remove('flex');
+            state.pendingConfirmCallback = null;
+        }
+
+        function copyTasksToClipboard() {
+            if (state.tasks.length === 0) {
+                showToast('Kopyalanacak görev bulunmuyor.', 'info');
+                return;
+            }
+
+            const lines = state.tasks.map(t => {
+                const check = t.completed ? '[x]' : '[ ]';
+                const time = t.timeframe ? ` (${t.timeframe})` : '';
+                return `${check} ${t.title}${time} — ${t.category}`;
+            });
+            const text = `DİKTE — Günlük Görev Planı\n\n${lines.join('\n')}`;
+
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.setAttribute('readonly', '');
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            try {
+                document.execCommand('copy');
+                showToast('Görev listesi panoya kopyalandı.', 'success');
+            } catch (e) {
+                showToast('Panoya kopyalama başarısız oldu.', 'error');
+            }
+            document.body.removeChild(ta);
+        }
+
+        function showToast(message, type = 'info') {
+            const toast = document.createElement('div');
+            const dotColor = type === 'success'
+                ? 'bg-emerald-500'
+                : type === 'error'
+                    ? 'bg-red-500'
+                    : 'bg-zinc-400';
+
+            toast.className = 'pointer-events-auto max-w-xs px-3.5 py-2.5 rounded-xl bg-zinc-900 dark:bg-zinc-100 text-white dark:text-zinc-950 shadow-xl text-xs font-medium flex items-center gap-2.5 animate-task-in';
+            toast.innerHTML = `<span class="w-2 h-2 rounded-full ${dotColor} shrink-0"></span><span>${escapeHtml(message)}</span>`;
+
+            els.toastContainer.appendChild(toast);
+            setTimeout(() => {
+                toast.style.opacity = '0';
+                toast.style.transition = 'opacity 220ms ease';
+                setTimeout(() => toast.remove(), 240);
+            }, 3000);
+        }
+
+        function escapeHtml(str) {
+            return String(str || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        // ===================== EVENT BINDINGS =====================
+        function bindEvents() {
+            // Header controls
+            els.themeToggleBtn.addEventListener('click', toggleTheme);
+            els.copyListBtn.addEventListener('click', copyTasksToClipboard);
+            els.openManualModalBtn.addEventListener('click', () => openManualModal('ai'));
+
+            // Mobile view switcher
+            const mobileActiveCls = 'py-1.5 text-xs font-medium rounded-lg bg-white dark:bg-studio-elevated text-zinc-900 dark:text-white shadow-sm transition';
+            const mobileIdleCls = 'py-1.5 text-xs font-medium rounded-lg text-zinc-500 dark:text-zinc-400 transition';
+
+            els.mobileTabTasks.addEventListener('click', () => {
+                els.mobileTabTasks.className = mobileActiveCls;
+                els.mobileTabInspector.className = mobileIdleCls;
+                els.tasksPanel.classList.remove('hidden');
+                els.inspectorPanel.classList.add('hidden');
+            });
+
+            els.mobileTabInspector.addEventListener('click', () => {
+                els.mobileTabInspector.className = mobileActiveCls;
+                els.mobileTabTasks.className = mobileIdleCls;
+                els.tasksPanel.classList.add('hidden');
+                els.inspectorPanel.classList.remove('hidden');
+                els.inspectorPanel.classList.add('flex');
+            });
+
+            // Status filter buttons
+            document.querySelectorAll('.status-filter-btn').forEach(btn => {
+                btn.addEventListener('click', () => {
+                    state.activeStatus = btn.dataset.status || 'all';
+                    document.querySelectorAll('.status-filter-btn').forEach(b => {
+                        const active = b.dataset.status === state.activeStatus;
+                        b.className = active
+                            ? 'status-filter-btn px-2.5 py-1 rounded-md text-xs font-medium bg-white dark:bg-studio-elevated text-zinc-900 dark:text-white shadow-sm transition'
+                            : 'status-filter-btn px-2.5 py-1 rounded-md text-xs font-medium text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-white transition';
+                    });
+                    renderTaskList();
+                });
+            });
+
+            // Category filter strip delegation
+            els.categoryFilterBar.addEventListener('click', (e) => {
+                const pill = e.target.closest('.category-pill');
+                if (!pill) return;
+                state.activeCategory = pill.dataset.category || 'Tümü';
+                renderCategoryFilters();
+                renderTaskList();
+            });
+
+            // Search input
+            els.searchInput.addEventListener('input', (e) => {
+                state.searchQuery = e.target.value || '';
+                renderTaskList();
+            });
+
+            // Task list delegation (toggle, delete, edit, priority, demo buttons)
+            els.taskListContainer.addEventListener('click', (e) => {
+                const demoBtn = e.target.closest('[data-demo]');
+                if (demoBtn) {
+                    runDemoScenario(Number(demoBtn.dataset.demo || 0));
+                    return;
+                }
+
+                const row = e.target.closest('.task-row');
+                if (!row) return;
+                const id = row.dataset.id;
+                const actionEl = e.target.closest('[data-action]');
+                if (!actionEl) return;
+
+                const action = actionEl.dataset.action;
+                if (action === 'toggle') toggleTask(id);
+                else if (action === 'delete') deleteTask(id);
+                else if (action === 'cycle-priority') cycleTaskPriority(id);
+                else if (action === 'edit') startInlineEdit(id, actionEl);
+            });
+
+            // Footer bulk actions
+            els.clearCompletedBtn.addEventListener('click', async () => {
+                const completedIds = state.tasks.filter(t => t.completed).map(t => t.id);
+                state.tasks = state.tasks.filter(t => !t.completed);
+                saveLocalMemory();
+                renderAll();
+                showToast('Tamamlanan görevler temizlendi.', 'info');
+
+                if (!cloudReady || !currentUser || !db || !completedIds.length) return;
+                updateSyncBadge('syncing');
+                try {
+                    const batch = writeBatch(db);
+                    completedIds.forEach(id => {
+                        batch.delete(doc(db, 'artifacts', appId, 'users', currentUser.uid, 'tasks', id));
+                    });
+                    await batch.commit();
+                    updateSyncBadge('synced');
+                } catch (e) {
+                    updateSyncBadge('local');
+                }
+            });
+
+            els.clearAllBtn.addEventListener('click', () => {
+                openConfirmModal(
+                    'Tüm görevleri sıfırla',
+                    'Listede bulunan tüm görevler kalıcı olarak silinecektir. Devam etmek istiyor musunuz?',
+                    async () => {
+                        const allIds = state.tasks.map(t => t.id);
+                        state.tasks = [];
+                        saveLocalMemory();
+                        renderAll();
+                        showToast('Görev listesi sıfırlandı.', 'info');
+
+                        if (!cloudReady || !currentUser || !db || !allIds.length) return;
+                        updateSyncBadge('syncing');
+                        try {
+                            const batch = writeBatch(db);
+                            allIds.forEach(id => {
+                                batch.delete(doc(db, 'artifacts', appId, 'users', currentUser.uid, 'tasks', id));
+                            });
+                            await batch.commit();
+                            updateSyncBadge('synced');
+                        } catch (e) {
+                            updateSyncBadge('local');
+                        }
+                    }
+                );
+            });
+
+            // Inspector actions
+            els.analyzeTextBtn.addEventListener('click', async () => {
+                const txt = els.quickDumpInput.value.trim();
+                if (!txt) {
+                    showToast('Lütfen ayıklamak için bir metin yazın.', 'info');
+                    return;
+                }
+                els.analyzeTextBtn.disabled = true;
+                await processRawText(txt);
+                els.quickDumpInput.value = '';
+                els.analyzeTextBtn.disabled = false;
+            });
+
+            els.runDemoBtn.addEventListener('click', () => {
+                runDemoScenario(Math.floor(Math.random() * DEMO_SCENARIOS.length));
+            });
+
+            els.reprocessTranscriptBtn.addEventListener('click', () => {
+                const activeSession = state.sessions.find(s => s.id === state.activeSessionId) || state.sessions[0];
+                if (activeSession?.transcript) {
+                    openManualModal('ai', activeSession.transcript);
+                }
+            });
+
+            els.sessionHistoryList.addEventListener('click', (e) => {
+                const item = e.target.closest('.session-history-item');
+                if (!item) return;
+                state.activeSessionId = item.dataset.sessionId;
+                renderInspector();
+            });
+
+            // Voice Dock controls
+            const toggleDictation = () => {
+                if (state.dockState === 'idle') startVoiceRecording();
+                else if (state.dockState === 'recording') stopVoiceRecording(false);
+            };
+
+            els.recordToggleBtn.addEventListener('click', toggleDictation);
+            els.waveformWrapper.addEventListener('click', toggleDictation);
+            els.cancelRecordBtn.addEventListener('click', () => stopVoiceRecording(true));
+
+            // Manual Modal controls
+            els.closeManualModalBtn.addEventListener('click', closeManualModal);
+            els.modalCancelBtn1.addEventListener('click', closeManualModal);
+            els.modalCancelBtn2.addEventListener('click', closeManualModal);
+            els.modalTabAiText.addEventListener('click', () => switchManualTab('ai'));
+            els.modalTabDirectTask.addEventListener('click', () => switchManualTab('direct'));
+
+            els.manualModal.addEventListener('click', (e) => {
+                if (e.target === els.manualModal) closeManualModal();
+            });
+
+            els.modalSubmitAiBtn.addEventListener('click', async () => {
+                const txt = els.modalTranscriptInput.value.trim();
+                if (!txt) {
+                    showToast('Analiz edilecek metni girin.', 'info');
+                    return;
+                }
+                closeManualModal();
+                els.modalTranscriptInput.value = '';
+                await processRawText(txt);
+            });
+
+            els.modalDirectTaskBody.addEventListener('submit', (e) => {
+                e.preventDefault();
+                const title = els.directTaskTitle.value.trim();
+                if (!title) return;
+
+                const now = Date.now();
+                const newTask = {
+                    id: `task_${now}_${Math.random().toString(36).slice(2, 6)}`,
+                    title,
+                    category: els.directTaskCategory.value || 'Diğer',
+                    priority: els.directTaskPriority.value || 'medium',
+                    timeframe: els.directTaskTime.value.trim(),
+                    detail: els.directTaskDetail.value.trim(),
+                    completed: false,
+                    createdAt: now,
+                    isNew: true
+                };
+
+                state.recentTaskIds.add(newTask.id);
+                state.tasks = [newTask, ...state.tasks];
+                saveTasksToCloud([newTask]);
+                renderAll();
+                els.modalDirectTaskBody.reset();
+                closeManualModal();
+                showToast('Görev kalıcı hafızaya eklendi.', 'success');
+            });
+
+            // Confirm Modal controls
+            els.confirmCancelBtn.addEventListener('click', closeConfirmModal);
+            els.confirmModal.addEventListener('click', (e) => {
+                if (e.target === els.confirmModal) closeConfirmModal();
+            });
+            els.confirmAcceptBtn.addEventListener('click', () => {
+                const cb = state.pendingConfirmCallback;
+                closeConfirmModal();
+                if (typeof cb === 'function') cb();
+            });
+
+            // Keyboard shortcuts (Space to toggle voice dictation, Esc to close/cancel)
+            document.addEventListener('keydown', (e) => {
+                const tag = document.activeElement?.tagName;
+                const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || document.activeElement?.isContentEditable;
+
+                if (e.key === 'Escape') {
+                    if (!els.manualModal.classList.contains('hidden')) closeManualModal();
+                    else if (!els.confirmModal.classList.contains('hidden')) closeConfirmModal();
+                    else if (state.dockState === 'recording' || state.dockState === 'demo') stopVoiceRecording(true);
+                    return;
+                }
+
+                if (e.code === 'Space' && !isTyping && els.manualModal.classList.contains('hidden') && els.confirmModal.classList.contains('hidden')) {
+                    e.preventDefault();
+                    toggleDictation();
+                }
+            });
+        }
+
+        // Start cleanly after window load
+        window.addEventListener('load', () => {
+            initApp();
+        });
+    </script>
+</body>
+</html>

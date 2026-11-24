@@ -4,6 +4,7 @@ import {appearanceColors,appearanceColorNames,genderAppearanceOptions,appearance
 import {fileLink,reportFiles} from './file-link.js';
 import {verifyBadge} from './verify.js';
 import {formatRichReport} from './chat-view.js';
+import {openChatDestinations,resolveTaskDestination,describeDestination,buildSendPayload} from './kanban-dest.js';
 const api=(op,p)=>window.katman.do(op,p);
 const input=(name,value='',extra='')=>`<input name="${name}" value="${esc(value)}" ${extra}>`;
 const area=(name,value='',extra='')=>`<textarea name="${name}" ${extra}>${esc(value)}</textarea>`;
@@ -1238,12 +1239,27 @@ export function forms(action,s,id,floor,extra={}){
   if(action==='task'){
     const stageColor={Yapılacak:'#9cb09e',Yapılıyor:'#ecac7e',Kontrol:'#b9a4de',Bitti:'#a8d98b',Beklemede:'#e69482'};
     const initStatus=extra.status&&statuses.includes(extra.status)?extra.status:'Yapılacak';
-    const t=s.tasks.find(x=>x.id===id)||{target:extra.target||s.teams[0]?.id,status:initStatus,title:extra.title,description:extra.description,files:extra.files},ctx=contextFor(t),active=s.running.includes(t.id);
+    const t=s.tasks.find(x=>x.id===id)||{target:extra.target||'',normalChatId:'',session:'',status:initStatus,title:extra.title,description:extra.description,files:extra.files},ctx=contextFor(t),active=s.running.includes(t.id)||Boolean(t.normalChatId&&(s.normalChatRunning||[]).includes(t.normalChatId)&&(s.normalChats||[]).find(c=>c.id===t.normalChatId)?.messages?.some(m=>m.running&&m.kanbanTaskId===t.id));
     const history=s.feed.filter(e=>t.id&&e.task===t.id).slice(-20);
     const lastTime=history.at(-1)?.time||t.created||0;
     let savedMdRel=t.markdownPath||'';
     let savedMdExists=false;
-    const stagePills=statuses.map(st=>`<button type="button" class="stage-pill" data-stage-pick="${esc(st)}" style="--st-c:${stageColor[st]||'#a8d98b'}" aria-pressed="${t.status===st}"><i class="dot"></i>${esc(st)}</button>`).join('');
+    let liveState=s;
+    let openDests=openChatDestinations(liveState);
+    let selectedDest=resolveTaskDestination(liveState,t,openDests);
+    let routingTab=openDests.length?'open':'new';
+    let routingNewKind='normal';
+    const engineIds=Object.keys(registry);
+    const defaultEngine=()=>{
+      const pref=liveState.normalChatDefaults?.engine;
+      if(pref&&registry[pref]&&liveState.engines?.[pref]?.installed)return pref;
+      return engineIds.find(k=>liveState.engines?.[k]?.installed)||pref||'claude';
+    };
+    let pickedNewEngine=defaultEngine();
+    let pickedNewModel='';
+    let pickedNewAgent=liveState.agents.find(a=>a.enabled)?.id||'';
+    let pickedNewTeam=liveState.teams[0]?.id||'';
+    const stagePills=statuses.map(st=>`<button type="button" class="stage-pill" data-stage-pick="${esc(st)}" style="--st-c:${stageColor[st]||'#a8d98b'}" aria-pressed="${(t.status||initStatus)===st}"><i class="dot"></i>${esc(st)}</button>`).join('');
     const content=`<div class="task-canvas-wrap">
       <div class="task-canvas-head">
         <div class="task-canvas-head-left">
@@ -1259,15 +1275,28 @@ export function forms(action,s,id,floor,extra={}){
         <div class="task-routing-anchor">
           <button type="button" id="taskRoutingToggle" class="task-routing-pill" aria-expanded="false" aria-controls="taskRoutingPop">
             <span class="task-routing-dot" id="taskRoutingDot"></span>
-            <span id="taskRoutingLabel">Atama · Yapılacak</span>
+            <span id="taskRoutingLabel">Gönderilecek yer seç · Yapılacak</span>
             ${icon('chevron-down')}
           </button>
           <div id="taskRoutingPop" class="task-routing-pop" hidden>
-            <div class="section-head"><h3>${icon('route')} Atama ve aşama</h3><p class="section-lead">Görevi yürütecek ekip veya ajan ile pano sütunu.</p></div>
+            <div class="section-head"><h3>${icon('send')} Gönderilecek yer</h3><p class="section-lead">Açık bir oturum seç veya yeni sohbet aç. Aşama otomatik ilerler.</p></div>
+            <input type="hidden" name="target" value="${esc(t.target||'')}">
+            <input type="hidden" name="normalChatId" value="${esc(t.normalChatId||'')}">
+            <input type="hidden" name="session" value="${esc(t.session||'')}">
+            <input type="hidden" name="status" value="${esc(t.status||initStatus)}">
             <div id="taskRecipient" class="task-recipient"></div>
-            ${label('Atanan',select('target',targets(s,t.target)))}
-            ${label('Aşama',select('status',statuses.map(n=>option(n,n,t.status)).join('')))}
-            <div class="stage-pills" role="group" aria-label="Hızlı aşama seçimi">${stagePills}</div>
+            <div id="taskRoutingBody" class="task-routing-body"></div>
+            <div class="task-auto-stage">
+              <div class="task-auto-stage-row">
+                <span>${icon('git-commit-horizontal')}Otomatik aşama</span>
+                <b id="taskStageBadge"><i class="dot"></i><span>${esc(t.status||initStatus)}</span></b>
+              </div>
+              <small>Gönderildiğinde kart otomatik <b>Yapılacak → Yapılıyor → Bitti</b> olarak ilerler.</small>
+              <details class="task-stage-override">
+                <summary>Pano sütununu elle değiştir</summary>
+                <div class="stage-pills" role="group" aria-label="Hızlı aşama seçimi">${stagePills}</div>
+              </details>
+            </div>
             <div class="task-meta-box" id="taskMetaBox">
               <div class="task-meta-row"><span>${icon('paperclip')}Ekler</span><b id="taskMetaFiles">0 dosya</b></div>
               <div class="task-meta-row"><span>${icon('list-checks')}Plan modu</span><b id="taskMetaPlan">${ctx.plan?'Açık':'Kapalı'}</b></div>
@@ -1301,43 +1330,191 @@ export function forms(action,s,id,floor,extra={}){
         <button type="button" id="taskSendCodexBtn" class="task-xfer-btn">${icon('cpu')}<span>Codex’e gönder</span></button>
         ${s.teams.length?`<button type="button" id="taskSendTeamBtn" class="task-xfer-btn">${icon('users')}<span>Agent takımına gönder</span></button>`:''}
         ${s.agents.some(a=>a.enabled)?`<button type="button" id="taskSendAgentBtn" class="task-xfer-btn">${icon('bot')}<span>Ajana gönder</span></button>`:''}
-        <button type="button" id="taskSendChatBtn" class="task-xfer-btn">${icon('message-square')}<span>Sohbete gönder</span></button>
+        <button type="button" id="taskSendChatBtn" class="task-xfer-btn is-chat-send">${icon('message-square')}<span>Sohbete gönder</span></button>
       </div>
       <div id="taskTransferDrawer" class="task-xfer-drawer" hidden></div>
     </div>
       <div class="task-history">
       ${(t.error?'<div class="taskcard-error" style="margin-bottom:10px">'+icon('triangle-alert')+'<span>'+esc(t.error)+'</span></div>':'')+(history.length?'<details class="task-history-card"><summary>'+icon('clock')+'<span>Görev geçmişi</span><span class="task-history-count">'+history.length+'</span><i class="ico hist-chevron" aria-hidden="true" style="--icon:url(\'../node_modules/lucide/icons/chevron-down.svg\')"></i></summary><div class="task-history-list">'+history.slice().reverse().map(e=>'<div class="task-history-item"><div class="task-history-top"><b>'+esc(e.title)+'</b><small>'+stamp(e.time)+'</small></div>'+(e.detail?'<div class="bodytext">'+esc(e.detail)+'</div>':'')+'</div>').join('')+'</div></details>':'')}</div>`;
-    const foot=active?btn('stop','Çalışmayı durdur','square','danger','data-id="'+t.id+'"'):(t.id?'<button type="button" id="deleteCard" class="danger subtle-danger">'+icon('trash-2')+'Kartı sil</button>':'<span class="task-foot-hint"><kbd>Ctrl</kbd>+<kbd>Enter</kbd> kaydet · <kbd>Ctrl</kbd>+<kbd>V</kbd> görsel/dosya</span>')+'<button type="submit" value="save">'+icon('save')+'Kaydet</button><button type="submit" class="primary" value="run">'+icon('send')+'Gönder</button>';
-    modal(t.id?'Görev kartı':'Yeni görev',content,extra.saveOnly?'<button class="primary">Panoya kaydet</button>':foot,async(f,method)=>api('task',{id:t.id,...Object.fromEntries(f),...ctx,markdownPath:savedMdExists?savedMdRel:'',run:!extra.saveOnly&&method==='run'}),{kind:'task',glyph:'list-todo'});
-    const form=$('#form'),target=form.elements.target,statusSel=form.elements.status;
-    const routingToggle=$('#taskRoutingToggle'),routingPop=$('#taskRoutingPop'),routingLabel=$('#taskRoutingLabel'),routingDot=$('#taskRoutingDot');
+    const foot=active?btn('stop','Çalışmayı durdur','square','danger','data-id="'+t.id+'"'):(t.id?'<button type="button" id="deleteCard" class="danger subtle-danger">'+icon('trash-2')+'Kartı sil</button>':'<span class="task-foot-hint"><kbd>Ctrl</kbd>+<kbd>Enter</kbd> kaydet · <kbd>Ctrl</kbd>+<kbd>V</kbd> görsel/dosya</span>')+'<button type="submit" value="save">'+icon('save')+'Kaydet</button><button type="button" id="taskSubmitRunBtn" class="primary">'+icon('send')+'Gönder</button>';
+    modal(t.id?'Görev kartı':'Yeni görev',content,extra.saveOnly?'<button class="primary">Panoya kaydet</button>':foot,async(f)=>api('task',{id:t.id,...Object.fromEntries(f),...ctx,markdownPath:savedMdExists?savedMdRel:'',run:false}),{kind:'task',glyph:'list-todo'});
+    const form=$('#form'),target=form.elements.target,normalChatInp=form.elements.normalChatId,sessionInp=form.elements.session,statusSel=form.elements.status;
+    const routingToggle=$('#taskRoutingToggle'),routingPop=$('#taskRoutingPop'),routingLabel=$('#taskRoutingLabel'),routingDot=$('#taskRoutingDot'),routingBody=$('#taskRoutingBody');
     const notify=msg=>{if(typeof window!=='undefined')window.dispatchEvent(new CustomEvent('katman-toast',{detail:msg}))};
     if(t.id){
       const st=active?'Çalışıyor':t.status,col=active?'#ecac7e':(stageColor[t.status]||'#a8d98b');
       $('.dialog-heading')?.insertAdjacentHTML('beforeend','<span class="task-head-status'+(active?' is-live':'')+'" style="--st-c:'+col+'"><i class="dot"></i>'+esc(st)+'</span>');
     }
+    const statusBadgeText=st=>st==='running'?'Çalışıyor':st==='done'?'Tamamlandı':st==='error'?'Hata':st==='question'?'Soru':st==='approval'?'Onay':'Hazır';
+    const destGlyphHtml=dest=>{
+      if(!dest)return '<span class="channel-team">'+icon('compass')+'</span>';
+      if(dest.kind==='normal')return `<span class="channel-team is-normal-cli">${mark(dest.engine||'claude')}</span>`;
+      if(dest.kind==='team')return '<span class="channel-team">'+icon('users')+'</span>';
+      const ag=liveState.agents.find(a=>a.id===dest.target);
+      return ag?avatar(ag):'<span class="channel-team">'+icon('bot')+'</span>';
+    };
+    const syncHiddenFields=()=>{
+      if(!selectedDest){target.value='';normalChatInp.value='';sessionInp.value='';return}
+      if(selectedDest.kind==='normal'){
+        target.value='';
+        normalChatInp.value=selectedDest.isNew?'':(selectedDest.sessionId||'');
+        sessionInp.value='';
+      }else{
+        target.value=selectedDest.target||'';
+        normalChatInp.value='';
+        sessionInp.value=selectedDest.isNew?'':(selectedDest.sessionId||'');
+      }
+    };
     const syncRoutingSummary=()=>{
-      const agent=s.agents.find(v=>v.id===target.value),team=s.teams.find(v=>v.id===target.value);
-      const who=agent?.name||team?.name||'Atama yok';
+      const info=describeDestination(selectedDest,registry);
       const st=statusSel.value||'Yapılacak';
-      if(routingLabel)routingLabel.textContent=`${who} · ${st}`;
+      if(routingLabel)routingLabel.textContent=`${info.shortLabel} · ${st}`;
       if(routingDot)routingDot.style.background=stageColor[st]||'#a8d98b';
+      const badge=$('#taskStageBadge');
+      if(badge){
+        const dot=badge.querySelector('.dot');
+        const sp=badge.querySelector('span');
+        if(dot)dot.style.background=stageColor[st]||'#a8d98b';
+        if(sp)sp.textContent=st;
+      }
     };
     const showRecipient=()=>{
-      const agent=s.agents.find(v=>v.id===target.value),team=s.teams.find(v=>v.id===target.value);
-      const badge=agent?avatar(agent):'<span class="channel-team">'+icon(team?'users':'user-round')+'</span>';
-      const detail=agent?(memberDisplay(s,agent).roleTitle+' · '+(registry[agent.engine]?.name||agent.engine)):team?team.members.length+' ekip üyesi':'Göndermeden önce bir hedef seç';
-      $('#taskRecipient').innerHTML=badge+'<div class="task-recipient-info"><strong>'+esc(agent?.name||team?.name||'Atama yok')+'</strong><small>'+esc(detail)+'</small></div>'+(agent?mark(agent.engine):'');
+      syncHiddenFields();
+      const info=describeDestination(selectedDest,registry);
+      $('#taskRecipient').innerHTML=destGlyphHtml(selectedDest)+'<div class="task-recipient-info"><strong>'+esc(info.label)+'</strong><small>'+esc(info.sub)+'</small></div>'+(info.kindLabel?'<span class="task-dest-pill">'+esc(info.kindLabel)+'</span>':'');
       syncRoutingSummary();
     };
     const syncStagePills=()=>{
       form.querySelectorAll('[data-stage-pick]').forEach(p=>p.setAttribute('aria-pressed',String(p.dataset.stagePick===statusSel.value)));
       syncRoutingSummary();
     };
+    const buildNewDest=(kind)=>{
+      if(kind==='normal'){
+        const eng=registry[pickedNewEngine]?pickedNewEngine:defaultEngine();
+        const models=modelsForEngine(liveState,eng);
+        const mod=pickedNewModel&&models.some(m=>m.id===pickedNewModel)?pickedNewModel:(models[0]?.id||'');
+        return {kind:'normal',mode:'normal',target:'__normal__',sessionId:'__new__',engine:eng,model:mod,title:registry[eng]?.name||eng,isNew:true,kindLabel:'Yeni Normal CLI'};
+      }
+      if(kind==='team'){
+        const team=liveState.teams.find(x=>x.id===pickedNewTeam)||liveState.teams[0];
+        if(!team)return null;
+        return {kind:'team',mode:'team',target:team.id,sessionId:'__new__',title:team.name,sub:`${team.members.length} ekip üyesi`,isNew:true,kindLabel:'Yeni Ekip'};
+      }
+      const ag=liveState.agents.find(a=>a.enabled&&a.id===pickedNewAgent)||liveState.agents.find(a=>a.enabled);
+      if(!ag)return null;
+      return {kind:'agent',mode:'individual',target:ag.id,sessionId:'__new__',title:ag.name,sub:memberDisplay(liveState,ag).roleTitle,engine:ag.engine,isNew:true,kindLabel:'Yeni Ajan'};
+    };
+    const renderNewControlsHtml=(prefix,kind)=>{
+      const enabledAgents=liveState.agents.filter(a=>a.enabled);
+      const teams=liveState.teams||[];
+      const modeBtns=`<div class="task-dest-modes" role="tablist" aria-label="Yeni oturum türü">
+        <button type="button" class="task-dest-mode${kind==='normal'?' is-active':''}" data-${prefix}-new-kind="normal">${icon('terminal')}<span>Normal sohbet</span></button>
+        <button type="button" class="task-dest-mode${kind==='agent'?' is-active':''}" data-${prefix}-new-kind="agent" ${enabledAgents.length?'':'disabled'}>${icon('bot')}<span>Bireysel ajan</span></button>
+        <button type="button" class="task-dest-mode${kind==='team'?' is-active':''}" data-${prefix}-new-kind="team" ${teams.length?'':'disabled'}>${icon('users')}<span>Ekip</span></button>
+      </div>`;
+      if(kind==='normal'){
+        const eng=registry[pickedNewEngine]?pickedNewEngine:defaultEngine();
+        pickedNewEngine=eng;
+        const models=modelsForEngine(liveState,eng);
+        if(!pickedNewModel||!models.some(m=>m.id===pickedNewModel))pickedNewModel=models[0]?.id||'';
+        const engChips=engineIds.map(k=>{
+          const inst=liveState.engines?.[k]?.installed;
+          return `<button type="button" class="task-eng-chip${eng===k?' is-active':''}" data-${prefix}-eng="${esc(k)}">${mark(k)}<span><b>${esc(registry[k].name)}</b><small>${inst?'Kurulu':'CLI'}</small></span></button>`;
+        }).join('');
+        const modelField=models.length
+          ? `<label class="task-dest-field"><span>Model</span><select data-${prefix}-model>${models.map(m=>`<option value="${esc(m.id)}" ${m.id===pickedNewModel?'selected':''}>${esc(m.label||m.id)}</option>`).join('')}</select></label>`
+          : '';
+        return `${modeBtns}<div class="task-eng-grid">${engChips}</div>${modelField}`;
+      }
+      if(kind==='team'){
+        if(!teams.length)return `${modeBtns}<p class="task-xfer-note">Henüz oluşturulmuş bir ekip yok.</p>`;
+        if(!teams.some(x=>x.id===pickedNewTeam))pickedNewTeam=teams[0].id;
+        return `${modeBtns}<div class="task-pick-list">${teams.map(tm=>`<button type="button" class="task-pick-row${pickedNewTeam===tm.id?' is-active':''}" data-${prefix}-team="${esc(tm.id)}"><span class="channel-team">${icon('users')}</span><span class="task-pick-copy"><b>${esc(tm.name)}</b><small>${tm.members.length} ekip üyesi · yeni oturum</small></span></button>`).join('')}</div>`;
+      }
+      if(!enabledAgents.length)return `${modeBtns}<p class="task-xfer-note">Etkin bireysel ajan bulunamadı.</p>`;
+      if(!enabledAgents.some(a=>a.id===pickedNewAgent))pickedNewAgent=enabledAgents[0].id;
+      return `${modeBtns}<div class="task-pick-list">${enabledAgents.map(ag=>`<button type="button" class="task-pick-row${pickedNewAgent===ag.id?' is-active':''}" data-${prefix}-agent="${esc(ag.id)}">${avatar(ag)}<span class="task-pick-copy"><b>${esc(ag.name)}</b><small>${esc(memberDisplay(liveState,ag).roleTitle)} · ${esc(registry[ag.engine]?.name||ag.engine)}</small></span></button>`).join('')}</div>`;
+    };
+    const openRowHtml=(d,isSelected,compact=false)=>`<div class="task-dest-row${isSelected?' is-active':''}" data-dest-key="${esc(d.key)}">
+      <button type="button" class="task-dest-row-main" data-pick-open="${esc(d.key)}">
+        ${destGlyphHtml(d)}
+        <span class="task-dest-row-copy">
+          <span class="task-dest-row-top"><b>${esc(d.title)}</b><span class="task-dest-kind is-${d.kind}">${esc(d.kindLabel)}</span></span>
+          <small>${esc(d.sub||d.kindLabel)} · <span class="task-dest-st is-${d.status}">${esc(statusBadgeText(d.status))}</span></small>
+        </span>
+      </button>
+      <button type="button" class="task-dest-send-mini" data-send-open="${esc(d.key)}" title="Bu oturuma hemen gönder">${icon('send')}${compact?'':'<span>Gönder</span>'}</button>
+    </div>`;
+    const renderRoutingPopBody=()=>{
+      if(!routingBody)return;
+      const tabs=`<div class="task-dest-tabs" role="tablist">
+        <button type="button" class="task-dest-tab${routingTab==='open'?' is-active':''}" data-rt-tab="open">${icon('messages-square')}<span>Açık oturumlar</span><em>${openDests.length}</em></button>
+        <button type="button" class="task-dest-tab${routingTab==='new'?' is-active':''}" data-rt-tab="new">${icon('plus')}<span>Yeni</span></button>
+      </div>`;
+      if(routingTab==='open'){
+        const listHtml=openDests.length
+          ? `<div class="task-dest-list">${openDests.map(d=>openRowHtml(d,Boolean(selectedDest&&!selectedDest.isNew&&selectedDest.key===d.key),true)).join('')}</div>`
+          : `<div class="task-dest-empty">${icon('inbox')}<span>Açık oturum yok.</span><button type="button" class="mini primary" data-rt-tab="new">${icon('plus')}Yeni sohbet aç</button></div>`;
+        routingBody.innerHTML=tabs+listHtml;
+      }else{
+        routingBody.innerHTML=tabs+`<div class="task-dest-new-box">
+          ${renderNewControlsHtml('rt',routingNewKind)}
+          <div class="task-dest-new-acts">
+            <button type="button" class="mini" id="rtSelectNewBtn">${icon('check')}Hedef seç</button>
+            <button type="button" class="mini primary" id="rtSendNewBtn">${icon('send')}Yeni aç ve gönder</button>
+          </div>
+        </div>`;
+      }
+      for(const b of routingBody.querySelectorAll('[data-rt-tab]'))b.onclick=()=>{routingTab=b.dataset.rtTab;renderRoutingPopBody()};
+      for(const b of routingBody.querySelectorAll('[data-pick-open]'))b.onclick=()=>{
+        const found=openDests.find(d=>d.key===b.dataset.pickOpen);
+        if(found){selectedDest=found;showRecipient();renderRoutingPopBody()}
+      };
+      for(const b of routingBody.querySelectorAll('[data-send-open]'))b.onclick=()=>{
+        const found=openDests.find(d=>d.key===b.dataset.sendOpen);
+        if(found)void sendTaskToDestination(found,b);
+      };
+      for(const b of routingBody.querySelectorAll('[data-rt-new-kind]'))b.onclick=()=>{routingNewKind=b.dataset.rtNewKind;renderRoutingPopBody()};
+      for(const b of routingBody.querySelectorAll('[data-rt-eng]'))b.onclick=()=>{pickedNewEngine=b.dataset.rtEng;pickedNewModel='';renderRoutingPopBody()};
+      const modSel=routingBody.querySelector('[data-rt-model]');
+      if(modSel)modSel.onchange=()=>{pickedNewModel=modSel.value};
+      for(const b of routingBody.querySelectorAll('[data-rt-agent]'))b.onclick=()=>{pickedNewAgent=b.dataset.rtAgent;renderRoutingPopBody()};
+      for(const b of routingBody.querySelectorAll('[data-rt-team]'))b.onclick=()=>{pickedNewTeam=b.dataset.rtTeam;renderRoutingPopBody()};
+      const selNewBtn=routingBody.querySelector('#rtSelectNewBtn');
+      if(selNewBtn)selNewBtn.onclick=()=>{
+        const d=buildNewDest(routingNewKind);
+        if(!d){notify('Geçerli bir hedef seç.');return}
+        selectedDest=d;showRecipient();setRoutingOpen(false);
+      };
+      const sendNewBtn=routingBody.querySelector('#rtSendNewBtn');
+      if(sendNewBtn)sendNewBtn.onclick=()=>{
+        const d=buildNewDest(routingNewKind);
+        if(!d){notify('Geçerli bir hedef seç.');return}
+        void sendTaskToDestination(d,sendNewBtn);
+      };
+    };
+    const refreshOpenDests=async()=>{
+      try{
+        const fresh=await api('state');
+        if(fresh&&form.isConnected){
+          liveState=fresh;
+          openDests=openChatDestinations(liveState);
+          if(selectedDest&&!selectedDest.isNew){
+            const match=openDests.find(d=>d.key===selectedDest.key);
+            if(match)selectedDest=match;
+          }
+        }
+      }catch{}
+    };
     const setRoutingOpen=open=>{
       if(!routingPop||!routingToggle)return;
       routingPop.hidden=!open;
       routingToggle.setAttribute('aria-expanded',String(open));
+      if(open){
+        routingTab=openDests.length?'open':'new';
+        renderRoutingPopBody();
+        void refreshOpenDests().then(()=>{if(form.isConnected&&!routingPop.hidden)renderRoutingPopBody()});
+      }
     };
     routingToggle?.addEventListener('click',e=>{e.stopPropagation();setRoutingOpen(routingPop.hidden)});
     routingPop?.addEventListener('click',e=>e.stopPropagation());
@@ -1356,6 +1533,41 @@ export function forms(action,s,id,floor,extra={}){
     };
     descEl?.addEventListener('input',growDesc);
     requestAnimationFrame(growDesc);
+
+    async function sendTaskToDestination(dest,triggerBtn=null){
+      if(!dest)return false;
+      const description=descEl.value.trim();
+      if(!description&&!ctx.files.length){notify('Göndermek için önce görev metni yaz veya dosya ekle.');descEl.focus();return false}
+      const payload=buildSendPayload(dest,{
+        id:t.id||'',
+        title:description?description.split('\n')[0].trim().slice(0,120):(ctx.files[0]?.name||'Görev'),
+        description,
+        files:ctx.files,
+        folders:ctx.folders,
+        markdownPath:savedMdExists?savedMdRel:'',
+        plan:!!ctx.plan
+      });
+      if(!payload)return false;
+      if(triggerBtn)triggerBtn.disabled=true;
+      try{
+        const res=await api('kanbanSendToChat',payload);
+        notify(res?.queued
+          ?'Görev sıraya alındı · otomatik ilerleyecek.'
+          :dest.isNew
+            ?'Yeni oturum açıldı ve görev gönderildi.'
+            :'Görev sohbete gönderildi · kart Yapılıyor aşamasına alındı.');
+        setRoutingOpen(false);
+        closeDrawer();
+        $('#modal')?.close();
+        window.dispatchEvent(new CustomEvent('katman-open-chat',{detail:{target:res.target,sessionId:res.sessionId}}));
+        return true;
+      }catch(err){
+        formError(err);
+        return false;
+      }finally{
+        if(triggerBtn&&triggerBtn.isConnected)triggerBtn.disabled=false;
+      }
+    }
 
     // Düzenle / Önizleme geçişi
     for(const mb of form.querySelectorAll('[data-task-mode]'))mb.onclick=()=>{
@@ -1556,10 +1768,7 @@ export function forms(action,s,id,floor,extra={}){
         const goBtn=drawer.querySelector('#deskGoBtn');goBtn.disabled=true;
         try{
           if(mode==='katman-cli'){
-            const nid=await api('normalChatNew',{engine:'codex'});
-            await api('normalChatSend',{id:nid,text,files:ctx.files,folders:ctx.folders,plan:!!ctx.plan});
-            notify('Görev Katman Normal Codex CLI sohbetine gönderildi.');
-            $('#modal').close();
+            await sendTaskToDestination({kind:'normal',mode:'normal',target:'__normal__',sessionId:'__new__',engine:'codex',model:'',title:'Codex',isNew:true},goBtn);
             return;
           }
           const res=await api('sendToDesktopApp',{app:appKey,mode,title:text.split('\n')[0].slice(0,120),text,files:ctx.files,folders:ctx.folders,markdownPath:savedMdExists?(mdPathTxt?.title||savedMdRel):'',newChat,submit});
@@ -1569,24 +1778,95 @@ export function forms(action,s,id,floor,extra={}){
       };
     }
 
-    function openInternalTargetDrawer(kind){
-      const key='int-'+kind;
-      if(activeDrawer===key){closeDrawer();return}
-      activeDrawer=key;drawer.hidden=false;
-      const list=kind==='team'?s.teams:s.agents.filter(a=>a.enabled);
-      const headingText=kind==='team'?'Agent takımına gönder':'Ajana gönder';
-      drawer.innerHTML=`<div class="task-xfer-head">
-          <div><strong>${icon(kind==='team'?'users':'bot')}${headingText}</strong><small>Hedefi seç; görev doğrudan başlatılır</small></div>
-          <button type="button" class="icon-btn mini" data-close-drawer>${icon('x')}</button>
-        </div>
-        <div class="task-xfer-chips">${list.map(item=>`<button type="button" class="task-xfer-pick" data-pick-target="${esc(item.id)}">${kind==='team'?icon('users'):avatar(item)}<span><b>${esc(item.name)}</b><small>${esc(kind==='team'?item.members.length+' üye':memberDisplay(s,item).roleTitle)}</small></span></button>`).join('')}</div>`;
-      drawer.querySelector('[data-close-drawer]').onclick=closeDrawer;
-      for(const pb of drawer.querySelectorAll('[data-pick-target]'))pb.onclick=()=>{
-        target.value=pb.dataset.pickTarget;
-        showRecipient();
-        closeDrawer();
-        form.querySelector('button[value="run"]')?.click();
+    let chatDrawerTab='open';
+    let chatDrawerNewKind='normal';
+    async function openSendToChatDrawer(initialMode='auto',presetNewKind=''){
+      const drawerKey=presetNewKind?('chat-new-'+presetNewKind):'chat';
+      if(activeDrawer===drawerKey&&initialMode!=='force'){closeDrawer();return}
+      setRoutingOpen(false);
+      activeDrawer=drawerKey;drawer.hidden=false;
+      await refreshOpenDests();
+      if(activeDrawer!==drawerKey||!drawer.isConnected)return;
+      if(presetNewKind){
+        chatDrawerTab='new';
+        chatDrawerNewKind=presetNewKind;
+      }else if(initialMode==='new'){
+        chatDrawerTab='new';
+      }else if(initialMode==='open'){
+        chatDrawerTab='open';
+      }else{
+        chatDrawerTab=openDests.length?'open':'new';
+      }
+      const renderChatDrawer=()=>{
+        if(!drawer.isConnected||activeDrawer!==drawerKey)return;
+        const enabledAgents=liveState.agents.filter(a=>a.enabled);
+        const teams=liveState.teams||[];
+        const isNew=chatDrawerTab==='new';
+        const headBtn=isNew
+          ?(openDests.length?`<button type="button" class="mini" id="chatDrBackOpen">${icon('arrow-left')}Açık oturumlar (${openDests.length})</button>`:'')
+          :`<button type="button" class="mini primary" id="chatDrOpenNew">${icon('plus')}Yeni</button>`;
+        const bodyHtml=isNew
+          ? `${!openDests.length?'<p class="task-xfer-note">Açık oturum bulunamadı. Aşağıdan yeni oturum açıp görevi doğrudan gönderebilirsin.</p>':''}
+            ${renderNewControlsHtml('dr',chatDrawerNewKind)}
+            <div class="task-xfer-controls">
+              <span class="task-xfer-note">Kart otomatik <b>Yapılacak → Yapılıyor → Bitti</b> olarak ilerler.</span>
+              <button type="button" class="primary mini" id="chatDrCreateSendBtn">${icon('send')}Yeni oturum aç ve gönder</button>
+            </div>`
+          : `<div class="task-dest-list is-drawer">${openDests.map(d=>openRowHtml(d,Boolean(selectedDest&&!selectedDest.isNew&&selectedDest.key===d.key),false)).join('')}</div>
+            <div class="task-xfer-controls">
+              <div class="task-dr-quick-new">
+                <span class="task-xfer-note">Yeni aç:</span>
+                <button type="button" class="mini" data-dr-quick-new="normal">${icon('plus')}Normal sohbet</button>
+                ${enabledAgents.length?`<button type="button" class="mini" data-dr-quick-new="agent">${icon('plus')}Bireysel ajan</button>`:''}
+                ${teams.length?`<button type="button" class="mini" data-dr-quick-new="team">${icon('plus')}Ekip</button>`:''}
+              </div>
+              <span class="task-xfer-note">Aşama otomatik ilerler</span>
+            </div>`;
+        drawer.innerHTML=`<div class="task-xfer-head">
+            <div><strong>${icon('message-square')}${isNew?'Yeni oturum aç ve gönder':'Sohbete gönder · Açık oturumlar'}</strong><small>${isNew?'Normal CLI sohbeti, bireysel ajan veya ekip için yeni oturum başlatır.':'Açık bir oturuma tıkla ya da Yeni butonundan yeni sohbet başlat.'}</small></div>
+            <div class="task-xfer-head-btns">
+              ${headBtn}
+              <button type="button" class="mini" id="chatDrRefresh" title="Oturumları yenile">${icon('refresh-cw')}</button>
+              <button type="button" class="icon-btn mini" data-close-drawer>${icon('x')}</button>
+            </div>
+          </div>
+          ${bodyHtml}`;
+        drawer.querySelector('[data-close-drawer]').onclick=closeDrawer;
+        const backBtn=drawer.querySelector('#chatDrBackOpen');
+        if(backBtn)backBtn.onclick=()=>{chatDrawerTab='open';renderChatDrawer()};
+        const openNewBtn=drawer.querySelector('#chatDrOpenNew');
+        if(openNewBtn)openNewBtn.onclick=()=>{chatDrawerTab='new';renderChatDrawer()};
+        const refBtn=drawer.querySelector('#chatDrRefresh');
+        if(refBtn)refBtn.onclick=async()=>{await refreshOpenDests();renderChatDrawer()};
+        for(const b of drawer.querySelectorAll('[data-pick-open]'))b.onclick=()=>{
+          const found=openDests.find(d=>d.key===b.dataset.pickOpen);
+          if(found){selectedDest=found;showRecipient();void sendTaskToDestination(found,b)}
+        };
+        for(const b of drawer.querySelectorAll('[data-send-open]'))b.onclick=()=>{
+          const found=openDests.find(d=>d.key===b.dataset.sendOpen);
+          if(found){selectedDest=found;showRecipient();void sendTaskToDestination(found,b)}
+        };
+        for(const b of drawer.querySelectorAll('[data-dr-quick-new]'))b.onclick=()=>{
+          chatDrawerNewKind=b.dataset.drQuickNew;
+          chatDrawerTab='new';
+          renderChatDrawer();
+        };
+        for(const b of drawer.querySelectorAll('[data-dr-new-kind]'))b.onclick=()=>{chatDrawerNewKind=b.dataset.drNewKind;renderChatDrawer()};
+        for(const b of drawer.querySelectorAll('[data-dr-eng]'))b.onclick=()=>{pickedNewEngine=b.dataset.drEng;pickedNewModel='';renderChatDrawer()};
+        const modSel=drawer.querySelector('[data-dr-model]');
+        if(modSel)modSel.onchange=()=>{pickedNewModel=modSel.value};
+        for(const b of drawer.querySelectorAll('[data-dr-agent]'))b.onclick=()=>{pickedNewAgent=b.dataset.drAgent;renderChatDrawer()};
+        for(const b of drawer.querySelectorAll('[data-dr-team]'))b.onclick=()=>{pickedNewTeam=b.dataset.drTeam;renderChatDrawer()};
+        const createBtn=drawer.querySelector('#chatDrCreateSendBtn');
+        if(createBtn)createBtn.onclick=()=>{
+          const d=buildNewDest(chatDrawerNewKind);
+          if(!d){notify('Önce geçerli bir hedef seç.');return}
+          selectedDest=d;showRecipient();
+          void sendTaskToDestination(d,createBtn);
+        };
       };
+      renderChatDrawer();
+      requestAnimationFrame(()=>drawer.scrollIntoView({behavior:'smooth',block:'nearest'}));
     }
 
     async function openKatmanTerminalDrawer(){
@@ -1639,15 +1919,15 @@ export function forms(action,s,id,floor,extra={}){
     if($('#taskSendKatmanTermBtn'))$('#taskSendKatmanTermBtn').onclick=()=>void openKatmanTerminalDrawer();
     if($('#taskSendClaudeBtn'))$('#taskSendClaudeBtn').onclick=()=>void openDesktopDrawer('claude');
     if($('#taskSendCodexBtn'))$('#taskSendCodexBtn').onclick=()=>void openDesktopDrawer('codex');
-    if($('#taskSendTeamBtn'))$('#taskSendTeamBtn').onclick=()=>openInternalTargetDrawer('team');
-    if($('#taskSendAgentBtn'))$('#taskSendAgentBtn').onclick=()=>openInternalTargetDrawer('agent');
-    if($('#taskSendChatBtn'))$('#taskSendChatBtn').onclick=()=>{
-      if(!target.value){notify('Önce üst sağdan bir ekip veya ajan seç.');setRoutingOpen(true);return}
-      form.querySelector('button[value="run"]')?.click();
+    if($('#taskSendTeamBtn'))$('#taskSendTeamBtn').onclick=()=>void openSendToChatDrawer('new','team');
+    if($('#taskSendAgentBtn'))$('#taskSendAgentBtn').onclick=()=>void openSendToChatDrawer('new','agent');
+    if($('#taskSendChatBtn'))$('#taskSendChatBtn').onclick=()=>void openSendToChatDrawer('auto');
+    const runFooterBtn=$('#taskSubmitRunBtn');
+    if(runFooterBtn)runFooterBtn.onclick=()=>{
+      if(selectedDest){void sendTaskToDestination(selectedDest,runFooterBtn);return}
+      void openSendToChatDrawer('force');
     };
 
-    target.onchange=showRecipient;
-    statusSel.onchange=syncStagePills;
     form.querySelectorAll('[data-stage-pick]').forEach(p=>p.onclick=()=>{statusSel.value=p.dataset.stagePick;syncStagePills()});
     showRecipient();
     syncStagePills();

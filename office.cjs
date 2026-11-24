@@ -2,15 +2,49 @@ const {randomUUID:id}=require('node:crypto');
 const {execute,activityKind}=require('./engine.cjs');
 const LIVE_THROTTLE_MS=250;
 const MAX_EDITED_FILES=40;
-// "Edit · C:\proje\src\a.js" → "src/a.js"; proje dışı veya yol olmayan hedefler null.
-function editedPath(text,root){
-  const first=String(text||'').split('\n')[0],i=first.indexOf(' · ');
-  let p=(i<0?'':first.slice(i+3)).trim().replace(/^["'`]|["'`]$/g,'').replace(/\\/g,'/');
+// "Edit · C:\proje\src\a.js (+10 -2)" → { add: 10, del: 2 } veya null.
+function extractInlineDiff(text){
+  const first=String(text||'').split('\n')[0];
+  const m=/\s*\(\+(\d+)(?:\s+-(\d+))?\)\s*$/.exec(first);
+  if(!m)return null;
+  return {add:Number(m[1])||0,del:Number(m[2])||0};
+}
+function cleanEditedSegment(raw,root){
+  let p=String(raw||'').trim()
+    .replace(/\s*\(\+\d+(?:\s+-\d+)?\)\s*$/,'')
+    .replace(/#L\d+(?:-\d+)?$/,'')
+    .trim()
+    .replace(/^["'`]|["'`]$/g,'')
+    .replace(/\\/g,'/');
   if(!p||p.length>300||/\s{2}|[<>|*?]/.test(p)||!/[^/]\.[\w-]{1,10}$|\/[^/.]+$/.test(p))return null;
   const r=String(root||'').replace(/\\/g,'/').replace(/\/+$/,'');
   if(/^([a-z]:)?\//i.test(p)){if(!r||!p.toLowerCase().startsWith(r.toLowerCase()+'/'))return null;p=p.slice(r.length+1)}
   p=p.replace(/^\.\//,'');
   return p&&!p.split('/').includes('..')?p:null;
+}
+// "Edit · src/a.js, src/b.js" veya "Edit · src/a.js (+4 -1)" → ["src/a.js", ...]
+function editedPaths(text,root){
+  const first=String(text||'').split('\n')[0],i=first.indexOf(' · ');
+  const body=(i<0?'':first.slice(i+3)).trim();
+  if(body.includes(',')){
+    const parts=body.split(',').map(part=>cleanEditedSegment(part,root));
+    if(parts.length>1&&parts.every(Boolean))return [...new Set(parts)];
+  }
+  const single=cleanEditedSegment(body,root);
+  if(single)return [single];
+  if(body.includes(',')){
+    const out=[];
+    for(const part of body.split(',')){
+      const hit=cleanEditedSegment(part,root);
+      if(hit&&!out.includes(hit))out.push(hit);
+    }
+    return out;
+  }
+  return [];
+}
+// "Edit · C:\proje\src\a.js (+10 -2)" → "src/a.js"; proje dışı veya yol olmayan hedefler null.
+function editedPath(text,root){
+  return editedPaths(text,root)[0]||null;
 }
 const {palette,roleTemplates:roles,hydrate,accessOf,memberRole,maySend,requireEdge,effectiveRoleDefinition,isTeamMember}=require('./profiles.cjs');
 const roleHash=text=>require('node:crypto').createHash('sha1').update(String(text||'')).digest('hex').slice(0,12);
@@ -268,13 +302,22 @@ class Office {
     this.s.live={...this.s.live,[agent]:{kind:activityKind(text),text,task,time:Date.now()}};
     this.event('tool','Araç kullanımı',agent,task,text,{kind:this.s.live[agent].kind},true);
     if(this.s.live[agent].kind!=='yazıyor')return;
-    const t=this.s.tasks.find(x=>x.id===task),rel=t&&editedPath(text,this.workdir(t));
-    if(rel&&!(t.edited||[]).includes(rel))t.edited=[...(t.edited||[]),rel].slice(-MAX_EDITED_FILES);
-    if(rel){ // Live guard: warn when another busy agent wrote the same file on this task.
+    const t=this.s.tasks.find(x=>x.id===task);
+    const rels=t?editedPaths(text,this.workdir(t)):[];
+    const inline=extractInlineDiff(text);
+    for(const rel of rels){
+      if(!(t.edited||[]).includes(rel))t.edited=[...(t.edited||[]),rel].slice(-MAX_EDITED_FILES);
+      if(inline){
+        t.editedStats||={};
+        const prevSt=t.editedStats[rel]||{add:0,del:0};
+        t.editedStats[rel]={add:prevSt.add+inline.add,del:prevSt.del+inline.del};
+      }
+      // Live guard: warn when another busy agent wrote the same file on this task.
       this.writers||=new Map();const key=task+'|'+rel,prev=this.writers.get(key);
       if(prev&&prev!==agent&&this.busy.has(prev)){const team=this.s.teams.find(x=>x.id===t.target);this.event('conflict','Aynı dosyaya eş zamanlı yazım',team?.lead||agent,task,rel+': '+(this.s.agents.find(a=>a.id===prev)?.name||prev)+' ve '+(this.s.agents.find(a=>a.id===agent)?.name||agent))}
       this.writers.set(key,agent);
     }
+    if(t&&rels.length)this.onTurnProgress?.(t);
     this.onWrite?.();
   }
   message(target,who,text,task){
@@ -288,14 +331,48 @@ class Office {
     const lead=this.s.agents.find(a=>a.id===team.lead);if(!lead||lead.id===agent.id)return null;
     return this.askLead(lead,team,task,agent,question,signal);
   }
+  recordCompaction(target,session='',agentId='',info={}){
+    this.s.compactionState||={};
+    const st=info.state==='running'?'running':'done';
+    const ts=Number(info.time)||Date.now();
+    const source=String(info.source||'cli');
+    const apply=key=>{
+      const prev=this.s.compactionState[key]||{count:0,lastDoneAt:0};
+      this.s.compactionState[key]={
+        state:st,
+        time:ts,
+        lastDoneAt:st==='done'?ts:(prev.lastDoneAt||0),
+        count:(prev.count||0)+(st==='done'?1:0),
+        source,
+        agent:agentId||prev.agent||''
+      };
+    };
+    apply(JSON.stringify([target,session||'']));
+    if(agentId)apply(JSON.stringify([target,session||'',agentId]));
+    if(st==='running')this.liveChanged();else this.changed();
+  }
+  finishRunningCompaction(target,session='',agentId=''){
+    const map=this.s.compactionState;if(!map)return;
+    const ts=Date.now();
+    let touched=false;
+    for(const key of [JSON.stringify([target,session||'']),...(agentId?[JSON.stringify([target,session||'',agentId])]:[])]){
+      if(map[key]?.state==='running'){
+        map[key]={...map[key],state:'done',time:ts,lastDoneAt:ts,count:(map[key].count||0)+1};
+        touched=true;
+      }
+    }
+    if(touched)this.changed();
+  }
   async compactLedger(lead,target,task,signal){
     const built=buildLedger(this.s,target,task);if(!built.dropped.length)return built.text;
     const prev=this.s.ledgerSummaries?.[built.key]?.text||'';
     const prompt=['You are '+lead.name+'. Summarize these earlier team tasks into a compact Turkish note (max 1200 characters) keeping goals, decisions, lessons and unfinished work. Respond solely with JSON {"summary":"..."}.',
       prev?'Existing summary:\n'+prev:'',built.dropped.map(e=>e.full).join('\n')].filter(Boolean).join('\n\n');
-    let data;try{const result=await this.runner({...lead,access:'read',write:false,resumeId:undefined},prompt,this.s.project,signal,()=>{},[]);data=unpack(result.text)}catch{signal.throwIfAborted();return built.text}
-    if(typeof data?.summary!=='string'||!data.summary.trim())return built.text;
+    this.recordCompaction(target,task.session||'',lead.id,{state:'running',source:'ledger'});
+    let data;try{const result=await this.runner({...lead,access:'read',write:false,resumeId:undefined},prompt,this.s.project,signal,()=>{},[]);data=unpack(result.text)}catch{this.finishRunningCompaction(target,task.session||'',lead.id);signal.throwIfAborted();return built.text}
+    if(typeof data?.summary!=='string'||!data.summary.trim()){this.finishRunningCompaction(target,task.session||'',lead.id);return built.text}
     this.s.ledgerSummaries||={};this.s.ledgerSummaries[built.key]={upTo:Math.max(...built.dropped.map(e=>e.created)),text:data.summary.trim().slice(0,1500),time:Date.now()};
+    this.recordCompaction(target,task.session||'',lead.id,{state:'done',source:'ledger'});
     this.event('ledger','Oturum defteri özetlendi',lead.id,task.id,built.dropped.length+' eski görev');this.changed();
     return ledger(this.s,target,task);
   }
@@ -357,7 +434,8 @@ class Office {
     const workdir=this.workdir(task);
     const roleDef=effectiveRoleDefinition(this.s,agent,inTeam?team:null);
     const nativeKey=JSON.stringify([target,task.session||'',...(workdir!==this.s.project?[workdir]:[]),agent.id,agent.engine,agent.model,agent.access,agent.disabled,agent.webMode,role.id,roleHash(roleDef),inTeam?agent.handoffs:null,this.s.memoryMcp||[],inTeam?team?.members:null,inTeam?team?.paused:null]);
-    agent={...agent,memoryMcp:this.s.memoryMcp||[],resumeId:this.s.nativeSessions[nativeKey],schema:link.schema||undefined};
+    const sysHint=!link.schema?'KATMAN WORKFLOW RULES: (1) For any multi-step coding, debugging, or analysis task, ALWAYS create a concise 3-6 step Turkish checklist right away using your native todo tool (TodoWrite, TaskCreate/TaskUpdate, update_steps, todo_list, todowrite) and update each step (in_progress -> completed) as you work. (2) Between major tool phases, write 1-2 short Turkish sentences updating the user on progress. (3) Headless mode: NEVER end your turn leaving a build/test/command running in the background; wait until it finishes and report the actual result.':'';
+    agent={...agent,memoryMcp:this.s.memoryMcp||[],resumeId:this.s.nativeSessions[nativeKey],schema:link.schema||undefined,systemHint:sysHint};
     // Team members get notes for their own job; leader and solo turns use the whole task.
     const mem=require('./memory.cjs'),isLead=inTeam&&team?.lead===agent.id,member=inTeam&&!isLead,memState=mem.read(this.s.project);
     const injected=mem.inject(this.s.project,task.title+' '+task.description+(member?' '+String(input).slice(0,600):''));
@@ -379,6 +457,9 @@ class Office {
       // Fresh CLI session (new fork/continuation or changed settings): carry earlier history as a ledger.
       !agent.resumeId?ledger(this.s,target,task):'',
       'Project tools: '+require('./memory-tools.cjs').guide(this.s.project).join(' | '),
+      !link.schema?'You are running in non-interactive headless mode: NEVER end your turn while a build, test, or command is still running in the background (the session cannot wake up on its own after you finish). Always wait synchronously or poll until commands finish, and report the actual final result in the same turn.':'',
+      !link.schema?'For any multi-step coding, debugging, or analysis task, ALWAYS start by creating a concise 3-6 step Turkish checklist using your native todo tool (TodoWrite, TaskCreate/TaskUpdate, update_steps, todo_list, todowrite) and update each step (in_progress -> completed) as you work. If no native todo tool exists, include a compact markdown checklist (- [ ] / - [~] / - [x]) in your progress updates.':'',
+      !link.schema?'During multi-step work, briefly write 1-2 short Turkish sentences between tool calls whenever you finish a phase or switch focus (e.g. what you found, what you finished, what you are doing next) so the user can follow progress live.':'',
       'User task: '+(task.description?.startsWith(task.title)?task.description:task.title+'\n'+task.description),
       task.files?.length?'Attachments (absolute local paths): '+task.files.map(f=>f.path).join('\n'):'',
       (agent.resumeId&&!inTeam?'':input)].filter(Boolean).join('\n\n');
@@ -394,15 +475,18 @@ class Office {
         if(budget?.maxCost&&budget.cost>=budget.maxCost)throw Error('Bildirilen oturum maliyeti sınırı doldu.');
         if(budget)budget.turns++;
         let result;
-        try{result=await this.runner(agent,prompt,workdir,signal,detail=>detail?.info?this.event('cli',String(detail.info.title||'CLI').slice(0,80),agent.id,task.id,String(detail.info.text||'').slice(0,600),detail.info.merge?{merge:true}:{},true):detail?.session?this.nativeSeen(nativeKey,agent.id,task,detail.session):detail?.todos?this.todos(agent.id,task,detail.todos):detail?.focus?this.focus(agent.id,task.id,detail.focus):detail?.test?this.verify(agent.id,task,detail.test):typeof detail==='string'&&this.activity(agent.id,task.id,detail),task.files||[])}
+        try{result=await this.runner(agent,prompt,workdir,signal,detail=>{if(detail?.bgTask){const bt=detail.bgTask;const prev=task.activeBg&&task.activeBg.id===bt.id?task.activeBg:null;task.activeBg={id:bt.id,agent:agent.id,label:bt.label||prev?.label||'Komut',command:bt.command||prev?.command||'',status:bt.status||'running',startedAt:prev?.startedAt||bt.time||Date.now(),endedAt:['done','failed','stopped'].includes(bt.status)?Date.now():null,output:bt.output||prev?.output||'',isBackground:Boolean(bt.isBackground||prev?.isBackground)};this.liveChanged();return}if(detail?.say){const txt=String(detail.say).trim().slice(0,2400);if(txt){const prev=this.s.feed.at(-1);if(!(prev?.type==='say'&&prev.task===task.id&&prev.agent===agent.id&&prev.detail===txt))this.event('say','Ara güncelleme',agent.id,task.id,txt,{},true)}return}if(detail?.compaction){this.recordCompaction(target,task.session||'',agent.id,detail.compaction);return}if(detail?.context){task.contextByAgent||={};task.contextByAgent[agent.id]={...(task.contextByAgent[agent.id]||{}),...detail.context};this.liveChanged();return}if(detail?.info)return this.event('cli',String(detail.info.title||'CLI').slice(0,80),agent.id,task.id,String(detail.info.text||'').slice(0,600),detail.info.merge?{merge:true}:{},true);if(detail?.session)return this.nativeSeen(nativeKey,agent.id,task,detail.session);if(detail?.todos)return this.todos(agent.id,task,detail.todos);if(detail?.focus)return this.focus(agent.id,task.id,detail.focus);if(detail?.test)return this.verify(agent.id,task,detail.test);if(typeof detail==='string')this.activity(agent.id,task.id,detail)},task.files||[])}
         catch(e){
           if(recovered||!agent.resumeId||signal.aborted||!CONTEXT_OVERFLOW.test(String(e?.message||e)))throw e;
           recovered=true;delete this.s.nativeSessions[nativeKey];agent={...agent,resumeId:undefined};const book=ledger(this.s,target,task);prompt=[resuming?fullPrompt:prompt,input&&!prompt.includes(input)?input:'',book&&!prompt.includes(book)?book:''].filter(Boolean).join('\n\n');
+          this.recordCompaction(target,task.session||'',agent.id,{state:'done',source:'recover'});
           this.event('turn-recover','Bağlam doldu · oturum yenilendi',agent.id,task.id,'');if(budget)budget.turns--;continue;
         }
         if(budget&&Number.isFinite(result.cost))budget.cost+=result.cost;
         if(result.sessionId){this.s.nativeSessions[nativeKey]=result.sessionId;agent.resumeId=result.sessionId;task.native={agent:agent.id,key:nativeKey}}
-        task.metrics||=[];const u=result.usage||{};task.metrics.push({agent:agent.id,engine:agent.engine,tokens:Number(u.total_tokens??u.total??u.totalTokens??((u.input_tokens??u.input??0)+(u.output_tokens??u.output??0)))||0,known:!!result.usage,cost:result.cost??null});
+        task.metrics||=[];const u=result.usage||{};const cx=result.context||task.contextByAgent?.[agent.id]||null;
+        if(cx){task.contextByAgent||={};task.contextByAgent[agent.id]=cx}
+        task.metrics.push({agent:agent.id,engine:agent.engine,tokens:Number(cx?.contextTokens||u.total_tokens||u.total||u.totalTokens||((u.input_tokens??u.input??0)+(u.output_tokens??u.output??0)))||0,input:cx?.input??null,output:cx?.output??null,cacheRead:cx?.cacheRead??null,cacheWrite:cx?.cacheWrite??null,cacheHitPct:cx?.cacheHitPct??null,contextTokens:cx?.contextTokens??null,contextWindow:cx?.contextWindow??null,resolvedModel:cx?.resolvedModel||'',known:!!(result.usage||cx?.reported),cost:result.cost??null});
         if(result.usage){const u=result.usage;const prev=this.s.usage[agent.id]||{tokens:0,turns:0};prev.tokens+=Number(u.total_tokens||u.total||u.totalTokens||((u.input_tokens||u.input||0)+(u.output_tokens||u.output||0)))||0;prev.turns++;this.s.usage[agent.id]=prev}
         const data=unpack(result.text);
         if(data?.question){const lead=team&&task.autoApprove?await this.leadAnswer(team,task,agent,String(data.question),signal):null;const answer=lead??await this.question(task,agent,data.question,signal);prompt+='\nSoru: '+data.question+'\n'+(lead?'Lider yanıtı: ':'Kullanıcı yanıtı: ')+answer;continue}
@@ -411,6 +495,7 @@ class Office {
         return result.text;
       }
     }finally{
+      this.finishRunningCompaction(target,task.session||'',agent.id);
       this.busy.delete(agent.id);if(this.s.live?.[agent.id]){const {[agent.id]:_,...rest}=this.s.live;this.s.live=rest}if(link.record)link.record({span,agent:agent.id});
       this.event('turn-end',stage,agent.id,task.id,'',{...fields,outcome:signal.aborted?'cancelled':outcome,durationMs:Date.now()-start});
     }
@@ -618,5 +703,5 @@ class Office {
     };return finish();
   }
 }
-module.exports={Office,sessionScope,sessionInstruction,fileMentions,splitConflicts,fresh,validatePlan,palette,unpack,ledger,parseHandoff,editedPath,buildSoloHandoffPackage};
+module.exports={Office,sessionScope,sessionInstruction,fileMentions,splitConflicts,fresh,validatePlan,palette,unpack,ledger,parseHandoff,editedPath,editedPaths,extractInlineDiff,buildSoloHandoffPackage};
 

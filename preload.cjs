@@ -4,6 +4,8 @@ contextBridge.exposeInMainWorld('katman',{
   do:(op,p)=>op==='dropAttachments'?Promise.reject(Error('Dosyaları sürükleyip bırak.')):ipcRenderer.invoke('office',op,p),
   onState:fn=>ipcRenderer.on('state',(_e,s)=>fn(s)),
   onTerminal:fn=>ipcRenderer.on('terminal',(_e,text)=>fn(text)),
-  onFocusChat:fn=>ipcRenderer.on('focus-chat',(_e,id)=>fn(String(id||'')))
+  onCodeRun:fn=>ipcRenderer.on('code-run',(_e,ev)=>fn(ev)),
+  onFocusChat:fn=>ipcRenderer.on('focus-chat',(_e,id)=>fn(String(id||''))),
+  onAssistantStream:fn=>ipcRenderer.on('assistant-stream',(_e,ev)=>fn(ev))
 });
 

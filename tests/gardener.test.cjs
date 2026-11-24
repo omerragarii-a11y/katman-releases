@@ -124,3 +124,34 @@ test('Olası yerini alan notlar: eski ve yeni sıralı',()=>{
  const [first]=garden.superseded(root);
  assert.equal(first.old.id,ids.Eski);assert.equal(first.fresh.title,'Yeni');
 });
+
+test('Sıkıştırma (compact), token tahmini, bütçe uyarısı ve canlı aktivite',async()=>{
+ const longBody=('Uzun mimari anlatım ve tekrarlı satırlar. ').repeat(80).trim();
+ const {root,ids}=project([
+  {title:'Detaylı',body:longBody,tags:['mimari']},
+  {title:'Kısa',body:'kısa bilgi',tags:['not']}
+ ]);
+ const st=garden.stats(root);
+ assert.ok(st.activeTokens>600,'aktif token hesaplanır');
+ assert.equal(st.targetTokens,garden.TARGET_TOKENS);
+ const acts=[];
+ const fake=runner(()=>JSON.stringify({
+  compact:[{id:ids['Detaylı'],title:'Detaylı (özet)',body:'Mimari özeti: tek satır.',tags:['mimari','ozet']}],
+  archive:[{id:ids['Kısa'],reason:'gereksiz'}]
+ }));
+ const r=await garden.analyze(root,root,fake,{engine:'claude',targetTokens:12000},signal,a=>acts.push(a));
+ assert.equal(r.plan.compact.length,1);
+ assert.ok(r.tokenEstimate.beforeTokens>r.tokenEstimate.afterTokens,'tahmini küçülme görünür');
+ assert.ok(r.tokenEstimate.savedTokens>400);
+ assert.ok(acts.length>=2,'canlı aktivite adımları gönderilir');
+ const applied=garden.apply(root,r.plan);
+ assert.equal(applied.applied,2);
+ assert.ok(applied.beforeTokens>applied.afterTokens);
+ assert.ok(applied.savedTokens>400);
+ const updated=memory.read(root).notes.find(n=>n.id===ids['Detaylı']);
+ assert.equal(updated.title,'Detaylı (özet)');
+ assert.equal(updated.body,'Mimari özeti: tek satır.');
+ garden.undo(root);
+ assert.equal(memory.read(root).notes.find(n=>n.id===ids['Detaylı']).body,longBody);
+ assert.equal(garden.due({notes:[{status:'active',title:'Dev',body:'x'.repeat(garden.TARGET_TOKENS*5)}],garden:{lastRun:Date.now(),notesAtLastRun:1}}),true);
+});

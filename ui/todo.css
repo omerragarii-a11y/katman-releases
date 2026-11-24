@@ -1,0 +1,360 @@
+/* ==========================================================================
+   KATMAN TO-DO LIST (DİKTE — Bağımsız Sesli Görev Planlayıcı)
+   ========================================================================== */
+
+.todo-page {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  padding-bottom: 76px;
+}
+
+.todo-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 22px;
+  background: rgba(13, 18, 14, .92);
+  backdrop-filter: blur(12px);
+  border-bottom: 1px solid rgba(255, 255, 255, .07);
+}
+
+.todo-brand { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.todo-brand-mark {
+  width: 28px; height: 28px; border-radius: 8px; background: var(--acid, #d2f47a);
+  display: flex; align-items: center; justify-content: center; gap: 2.5px;
+}
+.todo-brand-mark i { display: block; width: 2.4px; border-radius: 99px; background: #0d120e; }
+.todo-brand-mark i:nth-child(1) { height: 8px; }
+.todo-brand-mark i:nth-child(2) { height: 15px; }
+.todo-brand-mark i:nth-child(3) { height: 11px; }
+.todo-brand-mark i:nth-child(4) { height: 6px; }
+.todo-brand strong { font-size: 14.5px; letter-spacing: .04em; color: var(--olive-50, #f4f8ee); }
+.todo-brand-sub {
+  font-size: 10px; padding: 2px 6px; border-radius: 6px;
+  background: rgba(255, 255, 255, .06); color: var(--olive-300); letter-spacing: .06em;
+}
+.todo-brand-sep { width: 1px; height: 16px; background: rgba(255, 255, 255, .12); }
+.todo-brand-date { font-size: 12px; color: var(--olive-300); }
+
+.todo-engine-badge {
+  font: 600 10.5px var(--mono); padding: 3px 8px; border-radius: 999px;
+  background: rgba(255, 255, 255, .05); border: 1px solid rgba(255, 255, 255, .09); color: var(--olive-300);
+}
+.todo-engine-badge.is-ok {
+  background: rgba(52, 211, 153, .13); border-color: rgba(52, 211, 153, .32); color: #6ee7b7;
+}
+
+.todo-top-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.todo-prog-pill {
+  display: inline-flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 9px;
+  background: rgba(255, 255, 255, .04); border: 1px solid rgba(255, 255, 255, .07); font-size: 11.5px; color: var(--olive-200);
+}
+.todo-prog-track { width: 54px; height: 5px; border-radius: 99px; background: rgba(255, 255, 255, .1); overflow: hidden; }
+.todo-prog-track > i { display: block; height: 100%; background: var(--acid, #d2f47a); border-radius: 99px; transition: width .24s ease; }
+
+.todo-pill-btn {
+  display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; border-radius: 9px;
+  font-size: 11.5px; font-weight: 560; color: var(--olive-200);
+  background: rgba(255, 255, 255, .04); border: 1px solid rgba(255, 255, 255, .08); cursor: pointer;
+}
+.todo-pill-btn:hover { color: var(--olive-50, #f4f8ee); background: rgba(255, 255, 255, .09); }
+.todo-pill-btn.is-board { border-color: rgba(210, 244, 122, .32); background: rgba(210, 244, 122, .11); color: var(--acid); }
+.todo-pill-btn.is-danger { border-color: rgba(239, 68, 68, .28); background: rgba(239, 68, 68, .12); color: #fca5a5; }
+.todo-pill-btn .ico { width: 13px; height: 13px; }
+
+.todo-btn-primary {
+  display: inline-flex; align-items: center; gap: 6px; padding: 8px 13px; border-radius: 10px;
+  background: var(--acid, #d2f47a); color: #0d120e; font-size: 12px; font-weight: 660; cursor: pointer;
+}
+.todo-btn-primary:hover { filter: brightness(1.06); }
+.todo-btn-primary.is-sm { padding: 6px 11px; font-size: 11.5px; }
+.todo-btn-primary .ico, .todo-btn-ghost .ico { width: 13px; height: 13px; }
+.todo-btn-ghost {
+  display: inline-flex; align-items: center; gap: 6px; padding: 8px 13px; border-radius: 10px;
+  background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .09);
+  color: var(--olive-100); font-size: 12px; font-weight: 560; cursor: pointer;
+}
+.todo-btn-ghost:hover { background: rgba(255, 255, 255, .1); }
+
+/* Ana 2 sütun yerleşimi */
+.todo-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1.52fr) minmax(320px, 1fr);
+  gap: 20px;
+  padding: 20px 22px;
+  max-width: 1320px;
+  width: 100%;
+  margin: 0 auto;
+  align-items: start;
+}
+@media (max-width: 1020px) { .todo-workspace { grid-template-columns: 1fr; } }
+.todo-col-main, .todo-col-side { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+
+.todo-head-row { display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.todo-head-row h1 { margin: 0; font-size: 22px; font-weight: 660; color: var(--olive-50, #f4f8ee); letter-spacing: -.015em; }
+.todo-head-row p { margin: 3px 0 0; font-size: 12.5px; color: var(--olive-300); }
+
+.todo-seg {
+  display: inline-flex; padding: 3px; border-radius: 10px;
+  background: rgba(255, 255, 255, .04); border: 1px solid rgba(255, 255, 255, .07); gap: 2px;
+}
+.todo-seg button { padding: 5px 11px; border-radius: 7px; font-size: 11.5px; font-weight: 560; color: var(--olive-300); cursor: pointer; }
+.todo-seg button.is-active { background: rgba(34, 46, 36, .95); color: var(--acid); }
+
+.todo-filter-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+.todo-cats { display: flex; align-items: center; gap: 6px; overflow-x: auto; flex: 1 1 auto; padding-bottom: 2px; }
+.todo-cat-btn {
+  display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px; border-radius: 9px;
+  font-size: 11.5px; font-weight: 560; color: var(--olive-300); background: rgba(255, 255, 255, .035);
+  border: 1px solid rgba(255, 255, 255, .07); white-space: nowrap; cursor: pointer;
+}
+.todo-cat-btn.is-active { background: var(--olive-50, #f4f8ee); color: #0d120e; border-color: transparent; }
+.todo-cat-btn em { font-style: normal; font-size: 10px; opacity: .75; }
+
+.todo-search { position: relative; width: 195px; flex-shrink: 0; }
+.todo-search .ico { position: absolute; left: 9px; top: 50%; transform: translateY(-50%); width: 13px; height: 13px; color: var(--olive-400); pointer-events: none; }
+.todo-search input {
+  width: 100%; padding: 6px 10px 6px 29px; border-radius: 9px;
+  background: rgba(16, 22, 17, .9); border: 1px solid rgba(255, 255, 255, .08); color: var(--olive-100); font-size: 12px;
+}
+
+/* Toplu seçim çubuğu */
+.todo-bulk-bar {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;
+  padding: 8px 14px; border-radius: 12px;
+  background: rgba(16, 22, 17, .76); border: 1px solid rgba(255, 255, 255, .07);
+}
+.todo-bulk-bar.is-active {
+  background: rgba(28, 42, 30, .86); border-color: rgba(210, 244, 122, .34);
+}
+.todo-sel-all { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 560; color: var(--olive-100); cursor: pointer; }
+.todo-sel-all input, .todo-sel-cb { width: 15px; height: 15px; accent-color: var(--acid, #d2f47a); cursor: pointer; }
+.todo-bulk-acts { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.todo-bulk-hint { font-size: 11px; color: var(--olive-400); }
+
+/* Görev listesi kartı */
+.todo-list-card {
+  border-radius: 16px;
+  background: rgba(16, 22, 17, .84);
+  border: 1px solid rgba(255, 255, 255, .075);
+  overflow: hidden;
+}
+.todo-empty { padding: 42px 24px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+.todo-empty.is-compact { padding: 28px 20px; }
+.todo-empty-ico {
+  width: 46px; height: 46px; border-radius: 14px; background: rgba(255, 255, 255, .05);
+  border: 1px solid rgba(255, 255, 255, .08); display: grid; place-items: center; color: var(--olive-300);
+}
+.todo-empty-ico .ico { width: 20px; height: 20px; }
+.todo-empty h3 { margin: 0; font-size: 15px; color: var(--olive-50, #f4f8ee); }
+.todo-empty p { margin: 0; max-width: 470px; font-size: 12.2px; line-height: 1.55; color: var(--olive-300); }
+.todo-empty-demos { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 8px; }
+
+.todo-row {
+  display: flex; align-items: flex-start; gap: 10px; padding: 13px 16px;
+  border-top: 1px solid rgba(255, 255, 255, .055); transition: background .14s;
+}
+.todo-row:first-child { border-top: 0; }
+.todo-row:hover { background: rgba(255, 255, 255, .024); }
+.todo-row.is-selected { background: rgba(210, 244, 122, .06); }
+
+.todo-sel-wrap { display: inline-flex; align-items: center; padding-top: 4px; cursor: pointer; flex-shrink: 0; }
+.todo-done-btn {
+  width: 20px; height: 20px; margin-top: 2px; border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, .26); display: grid; place-items: center;
+  flex-shrink: 0; color: #0d120e; cursor: pointer; transition: border-color .14s, background .14s;
+}
+.todo-done-btn:hover { border-color: var(--acid); }
+.todo-done-btn.is-on { background: var(--acid); border-color: var(--acid); }
+.todo-done-btn .ico { width: 12px; height: 12px; }
+
+.todo-row-main { flex: 1 1 auto; min-width: 0; }
+.todo-row-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.todo-row-title { margin: 0; font-size: 13.6px; font-weight: 560; color: var(--olive-50, #f4f8ee); line-height: 1.42; cursor: text; }
+.todo-row.is-done .todo-row-title { text-decoration: line-through; color: var(--olive-400); }
+.todo-inline-edit {
+  width: 100%; padding: 3px 8px; border-radius: 7px; background: #0b0f0c;
+  border: 1px solid rgba(210, 244, 122, .45); color: var(--olive-50, #f4f8ee); font-size: 13.5px;
+}
+
+.todo-row-acts { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.todo-send-btn {
+  display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; border-radius: 8px;
+  font-size: 11px; font-weight: 600; color: var(--acid);
+  background: rgba(210, 244, 122, .1); border: 1px solid rgba(210, 244, 122, .24); cursor: pointer;
+}
+.todo-send-btn:hover { background: rgba(210, 244, 122, .2); border-color: rgba(210, 244, 122, .45); }
+.todo-send-btn .ico { width: 11.5px; height: 11.5px; }
+
+.todo-del-btn {
+  width: 24px; height: 24px; border-radius: 7px; display: grid; place-items: center;
+  color: var(--olive-400); cursor: pointer;
+}
+.todo-del-btn:hover { color: #fca5a5; background: rgba(239, 68, 68, .14); }
+.todo-del-btn .ico { width: 13px; height: 13px; }
+
+.todo-row-detail { margin: 4px 0 0; font-size: 12px; color: var(--olive-300); line-height: 1.45; }
+.todo-row-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.todo-cat-pill, .todo-prio-pill, .todo-time-pill, .todo-sent-pill {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 6px; font-size: 10.8px; font-weight: 560;
+}
+.todo-cat-pill { background: rgba(255, 255, 255, .06); color: var(--olive-200); }
+.todo-prio-pill { cursor: pointer; }
+.todo-prio-pill i { width: 6px; height: 6px; border-radius: 50%; }
+.todo-prio-pill.is-high { background: rgba(239, 68, 68, .12); border: 1px solid rgba(239, 68, 68, .26); color: #fca5a5; }
+.todo-prio-pill.is-high i { background: #ef4444; }
+.todo-prio-pill.is-med { background: rgba(245, 158, 11, .12); border: 1px solid rgba(245, 158, 11, .26); color: #fcd34d; }
+.todo-prio-pill.is-med i { background: #f59e0b; }
+.todo-prio-pill.is-low { background: rgba(255, 255, 255, .05); border: 1px solid rgba(255, 255, 255, .08); color: var(--olive-300); }
+.todo-prio-pill.is-low i { background: #94a3b8; }
+.todo-time-pill { background: rgba(255, 255, 255, .04); color: var(--olive-300); }
+.todo-time-pill .ico, .todo-sent-pill .ico { width: 11px; height: 11px; }
+.todo-sent-pill { background: rgba(52, 211, 153, .12); border: 1px solid rgba(52, 211, 153, .26); color: #6ee7b7; }
+
+.todo-list-foot {
+  display: flex; align-items: center; justify-content: space-between; padding: 10px 16px;
+  background: rgba(255, 255, 255, .02); border-top: 1px solid rgba(255, 255, 255, .06);
+  font-size: 11.5px; color: var(--olive-400);
+}
+.todo-foot-acts { display: flex; gap: 12px; }
+.todo-foot-acts button { font-size: 11.5px; color: var(--olive-300); cursor: pointer; }
+.todo-foot-acts button:hover { color: var(--olive-100); }
+.todo-foot-acts button.is-danger:hover { color: #f87171; }
+
+/* Sağ sütun: Analiz + Hızlı Metin + Geçmiş */
+.todo-side-card {
+  padding: 15px 16px; border-radius: 16px; background: rgba(16, 22, 17, .84);
+  border: 1px solid rgba(255, 255, 255, .075); display: flex; flex-direction: column; gap: 11px;
+}
+.todo-side-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.todo-side-title { display: inline-flex; align-items: center; gap: 7px; font-size: 11px; font-weight: 660; letter-spacing: .06em; color: var(--olive-300); }
+.todo-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--acid); }
+.todo-filter-badge { font-size: 10.5px; padding: 2px 7px; border-radius: 7px; background: rgba(210, 244, 122, .12); color: var(--acid); }
+.todo-model-tag { font-size: 10.5px; padding: 2px 7px; border-radius: 7px; background: rgba(255, 255, 255, .05); color: var(--olive-300); }
+
+.todo-summary-box p { margin: 0; font-size: 13px; line-height: 1.55; color: var(--olive-100); }
+.todo-muted { margin: 0; font-size: 12px; line-height: 1.5; color: var(--olive-400); }
+.todo-raw-transcript { padding-top: 10px; border-top: 1px solid rgba(255, 255, 255, .06); display: flex; flex-direction: column; gap: 6px; }
+.todo-raw-head { display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--olive-400); }
+.todo-raw-body { margin: 0; font-size: 11.8px; line-height: 1.5; color: var(--olive-300); font-style: italic; max-height: 120px; overflow-y: auto; }
+
+.todo-dump-ta {
+  width: 100%; padding: 10px 12px; border-radius: 12px; background: rgba(10, 14, 11, .86);
+  border: 1px solid rgba(255, 255, 255, .08); color: var(--olive-100); font-size: 12px; line-height: 1.5; resize: vertical;
+}
+.todo-dump-ta:focus { outline: none; border-color: rgba(210, 244, 122, .42); }
+.todo-dump-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.todo-link-btn { font-size: 11.5px; color: var(--olive-300); cursor: pointer; }
+.todo-link-btn:hover { color: var(--acid); }
+
+.todo-hist-r { display: flex; align-items: center; gap: 8px; }
+.todo-hist-cnt { font-size: 10.5px; color: var(--olive-400); }
+.todo-hist-clear { font-size: 10.5px; padding: 2px 7px; border-radius: 6px; background: rgba(239, 68, 68, .12); color: #fca5a5; cursor: pointer; }
+.todo-hist-list { display: flex; flex-direction: column; gap: 7px; max-height: 240px; overflow-y: auto; padding-right: 2px; }
+.todo-hist-row {
+  padding: 9px 10px; border-radius: 10px; background: rgba(10, 14, 11, .7);
+  border: 1px solid rgba(255, 255, 255, .06); cursor: pointer; display: flex; flex-direction: column; gap: 4px;
+}
+.todo-hist-row.is-active { border-color: rgba(210, 244, 122, .38); background: rgba(28, 40, 30, .82); }
+.todo-hist-top { display: flex; align-items: center; justify-content: space-between; font-size: 10.5px; color: var(--olive-400); }
+.todo-hist-top-r { display: flex; align-items: center; gap: 6px; }
+.todo-hist-top em { font-style: normal; color: var(--acid); }
+.todo-hist-del { width: 18px; height: 18px; border-radius: 5px; display: grid; place-items: center; color: var(--olive-400); }
+.todo-hist-del:hover { color: #fca5a5; background: rgba(239, 68, 68, .16); }
+.todo-hist-del .ico { width: 11px; height: 11px; }
+.todo-hist-row p { margin: 0; font-size: 11.8px; color: var(--olive-200); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+/* Alt Sol Kompakt Ses Çubuğu (DİKTE imza çubuğu — içeriği kapatmaz) */
+.todo-dock-wrap {
+  position: fixed;
+  left: calc(var(--nav-w, 232px) + 18px);
+  right: auto;
+  bottom: 14px;
+  z-index: 30;
+  pointer-events: none;
+  padding: 0;
+  width: min(320px, calc(100vw - var(--nav-w, 232px) - 36px));
+}
+body.nav-closed .todo-dock-wrap {
+  left: 18px;
+  width: min(320px, calc(100vw - 36px));
+}
+.todo-dock-inner { width: 100%; max-width: 320px; margin: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+
+.todo-caption-pill {
+  pointer-events: auto; width: 100%; max-width: 320px; padding: 7px 11px; border-radius: 12px;
+  background: rgba(18, 22, 19, .95); border: 1px solid rgba(255, 255, 255, .11);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, .55); backdrop-filter: blur(12px);
+  display: flex; align-items: flex-start; gap: 8px;
+}
+.todo-caption-pill.is-hidden { display: none; }
+.todo-cap-dot { width: 7px; height: 7px; border-radius: 50%; margin-top: 5px; flex-shrink: 0; background: #ef4444; }
+.todo-cap-dot.is-processing { background: #f59e0b; }
+.todo-cap-dot.is-demo { background: #34d399; }
+.todo-cap-body { flex: 1 1 auto; min-width: 0; }
+.todo-cap-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 9.8px; color: var(--olive-400); text-transform: uppercase; letter-spacing: .04em; }
+.todo-cap-body p { margin: 2px 0 0; font-size: 11.8px; color: var(--olive-50, #f4f8ee); line-height: 1.4; }
+
+.todo-voice-dock {
+  pointer-events: auto; width: 100%; height: 46px; padding: 0 8px; border-radius: 999px;
+  background: rgba(20, 22, 21, .94); border: 1px solid rgba(255, 255, 255, .11);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .52); backdrop-filter: blur(12px);
+  display: flex; align-items: center; gap: 8px;
+}
+.todo-mic-btn {
+  width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; flex-shrink: 0;
+  background: #f4f5f4; color: #111; cursor: pointer; transition: transform .14s, background .14s;
+}
+.todo-mic-btn:hover { background: #e2e5e2; transform: scale(1.04); }
+.todo-mic-btn.is-recording { background: #dc2626; color: #fff; }
+.todo-mic-btn.is-processing { background: #d4d4d8; color: #18181b; cursor: wait; }
+.todo-mic-btn .ico { width: 15px; height: 15px; }
+.todo-stop-sq { width: 10px; height: 10px; border-radius: 2.5px; background: #fff; }
+.todo-spinner {
+  width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(0, 0, 0, .2);
+  border-top-color: #111; animation: todo-spin .7s linear infinite;
+}
+@keyframes todo-spin { to { transform: rotate(360deg); } }
+
+.todo-wave-box { flex: 1 1 auto; height: 28px; cursor: pointer; min-width: 88px; }
+.todo-wave-box canvas { display: block; width: 100%; height: 100%; }
+.todo-dock-right { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
+.todo-timer { font-size: 11px; color: #d4d4d8; }
+.todo-cancel-btn {
+  width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
+  background: rgba(255, 255, 255, .07); color: #d4d4d8; cursor: pointer;
+}
+.todo-cancel-btn:hover { background: rgba(255, 255, 255, .14); color: #fff; }
+.todo-cancel-btn .ico { width: 13px; height: 13px; }
+.todo-space-kbd {
+  padding: 2.5px 6px; border-radius: 999px; font-size: 9px; color: #a1a1aa;
+  background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .08);
+}
+
+/* Modallar: Manuel ekleme + Gönderim */
+.todo-m-wrap { display: flex; flex-direction: column; gap: 14px; }
+.todo-m-tabs { display: grid; grid-template-columns: 1fr 1fr; padding: 4px; border-radius: 11px; background: rgba(255, 255, 255, .05); gap: 4px; }
+.todo-m-tab {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 10px;
+  border-radius: 8px; font-size: 12px; font-weight: 560; color: var(--olive-300); cursor: pointer;
+}
+.todo-m-tab.is-active { background: rgba(34, 46, 36, .95); color: var(--acid); }
+.todo-m-tab .ico { width: 13px; height: 13px; }
+.todo-m-note { margin: 0 0 10px; font-size: 12px; color: var(--olive-300); line-height: 1.5; }
+
+.todo-send-modal { display: flex; flex-direction: column; gap: 14px; }
+.todo-send-preview { display: flex; flex-direction: column; gap: 10px; }
+.todo-send-strip { margin-top: 2px; }
+.todo-send-strip .task-xfer-btn.is-board-send {
+  border-color: rgba(210, 244, 122, .38); background: rgba(210, 244, 122, .12); color: var(--acid);
+}
+.todo-send-strip .task-xfer-btn.is-active-dest {
+  border-color: var(--acid); box-shadow: 0 0 0 1px rgba(210, 244, 122, .45);
+}

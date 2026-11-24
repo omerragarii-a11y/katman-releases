@@ -62,6 +62,14 @@ function applyOpsFilter(){
   if(emptyBox)emptyBox.hidden=visible>0;
 }
 
+export function expandOperation(id){
+  if(!id)return;
+  expanded.add(id);
+  const det=document.querySelector(`[data-op-details="${CSS.escape(id)}"]`);
+  if(det&&!det.open)det.open=true;
+  refreshOperationLogs();
+}
+
 export function refreshOperationLogs(){
   if(logTimer)return;
   logTimer=setTimeout(()=>{

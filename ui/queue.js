@@ -16,7 +16,8 @@ export function busyRun(s,target){
 export function sendButton(busy,target){
   const label=busy?'Sıraya ekle':'Gönder';
   const title=busy?'Ajan meşgul: mesaj sıraya alınır, iş bitince otomatik gönderilir':'Gönder';
-  return `<button type="submit" class="primary conversation-send" ${target?'':'disabled'} title="${title}">${icon(busy?'list-ordered':'send')}<span>${label}</span></button>`;
+  const nowBtn=busy?`<button type="button" id="chatSendNowBtn" class="send-now-icon-btn" ${target?'':'disabled'} title="Mevcut işlemi durdur ve bu mesajı hemen gönder" aria-label="Mevcut işlemi durdur ve hemen gönder">${icon('zap')}</button>`:'';
+  return `<span class="send-btn-group">${nowBtn}<button type="submit" class="primary conversation-send" ${target?'':'disabled'} title="${title}">${icon(busy?'list-ordered':'send')}<span>${label}</span></button></span>`;
 }
 
 function renderThumbs(files=[],folders=[]){

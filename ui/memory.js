@@ -18,9 +18,12 @@ const scopeOf=n=>n.src==='global'?'global':n.scope||'proje';
 // Project ops go through memoryAction, global ones through memoryGlobal.
 const run=(src,op,p={})=>api(src==='global'?'memoryGlobal':'memoryAction',{op,...p});
 
-function header(m,counts){
+function header(m,counts,s){
  const DUE_NOTES=25,DUE_MS=14*864e5;
- function gardenDue(m,active){const g=m.garden||{};return active-(g.notesAtLastRun||0)>=DUE_NOTES||(g.lastRun>0&&Date.now()-g.lastRun>=DUE_MS)}
+ const activeTokens=(m.notes||[]).filter(n=>n.status==='active').reduce((sum,n)=>sum+Math.ceil(((n.title||'').length+(n.body||'').length+16)/4),0);
+ function gardenDue(m,active){const g=m.garden||{};return active-(g.notesAtLastRun||0)>=DUE_NOTES||(g.lastRun>0&&Date.now()-g.lastRun>=DUE_MS)||activeTokens>20000}
+ const gRunning=Boolean(s?.gardenRunning),gReady=Boolean(s?.gardenReady);
+ const gLabel=gRunning?'Bahçıvan · Çalışıyor…':gReady?'Bahçıvan · Plan hazır':'Bahçıvan';
  const st=m.stats||{},measured=st.turns?'Son '+st.turns+' turda '+st.notesInjected+' not, yaklaşık '+st.tokensInjected+' token eklendi'+(st.lastTurn?' · son: '+stamp(st.lastTurn):'')+'.':'Henüz ölçüm yok. Hafıza sohbetlerde kullanıldıkça burada görünür.';
  const panel='<div class="mem-pop" id="injectPanel" hidden><label class="mem-switch"><span><b>Hafıza enjeksiyonu</b><small>İlgili notlar her sohbet turuna eklenir</small></span><input type="checkbox" data-mem="injectToggle" '+(m.inject?'checked':'')+'></label>'
   +'<label class="mem-switch"><span><b>Bütçe</b><small>Bir turda eklenecek en fazla token</small></span><select data-mem="budget" aria-label="Enjeksiyon bütçesi">'+budgets.map(b=>option(b,b+' token',m.budget)).join('')+'</select></label>'
@@ -31,7 +34,7 @@ function header(m,counts){
   +'<button type="button" class="mem-chip" data-mem="injectPanel" aria-expanded="false"><i class="mem-dot'+(m.inject?' on':'')+'"></i>'+(m.inject?'Aktif':'Kapalı')+'</button>'
   +'<button type="button" class="icon-btn" data-mem="export" aria-label="Dışa aktar" title="Dışa aktar">'+icon('download')+'</button>'
   +action('tools','Araçlar','wrench')
-  +'<button type="button" class="mem-garden'+(gardenDue(m,counts.total)?' due':'')+'" data-mem="gardener" title="Hafıza bahçıvanı">'+icon('sprout')+'Bahçıvan</button>'
+  +'<button type="button" class="mem-garden'+(gRunning?' is-running':gReady?' is-ready':gardenDue(m,counts.total)?' due':'')+'" data-mem="gardener" title="Hafıza bahçıvanı">'+icon(gRunning?'refresh-cw':'sprout')+gLabel+'</button>'
   +'<button type="button" class="icon-btn mem-add" data-mem="add" aria-label="Not ekle" title="Not ekle">'+icon('plus')+'</button>'+panel+exportPop+'</div>';
 }
 
@@ -82,7 +85,7 @@ export async function memoryWindow(s,tab='active',opts={}){
  const view=tab==='pending'?inboxView(pending):tab==='archive'?archiveView(archive):tab==='graph'?noteGraph(active):notesView(active,counts.pending,opts);
  modal('Hafıza','<div class="memory-window">'+tabBar+view+'</div>','',null,{kind:'memory',glyph:'brain'});
  const form=document.querySelector('#form');
- form.querySelector('.dialog-head [data-action=close]').insertAdjacentHTML('beforebegin',header(m,counts));
+ form.querySelector('.dialog-head [data-action=close]').insertAdjacentHTML('beforebegin',header(m,counts,s));
  bindGraph(form,id=>id.startsWith('moc:')?reopen('active',{query:id.slice(4)}):noteDrawer(s,all.find(n=>n.id===id),'graph',()=>reopen('graph',{})));
  const find=el=>all.find(n=>n.id===el.dataset.note&&n.src===el.dataset.src);
  const fail=err=>{form.querySelector('.form-error').textContent=err.message};

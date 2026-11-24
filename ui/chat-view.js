@@ -1,28 +1,44 @@
-import {commandPopHtml} from './commands.js';
-import {avatar,livingAvatar,btn,describe,esc,icon,idAttr,stamp,registry,memberDisplay,teamOf} from './shared.js';
-import {identity} from './chat-settings.js';
-import {filterBar} from './member-filter.js';
-import {stepCards,summaryLiveHtml,collectSteps,STEP_META} from './step-cards.js';
-import {statusHtml} from './live-status.js';
-import {todoPanel,renderTaskStepsPill} from './todos.js';
-import {queueList,sendButton} from './queue.js';
-import {issueBox} from './resume.js';
-import {activityView,messageContext,messageImages,roster,trace,viewToggle} from './composer.js';
-import {computeContextSnapshot,contextInspectorHtml,inspectorTabBar} from './context-inspector.js';
-import {agentChatTurns,turnRailHtml} from './turn-rail.js';
-import {fileLink,projectRel} from './file-link.js';
-import {overBudget,totals} from './sessions.js';
-import {mentionTarget} from './mention.js';
-import {verifyBadge} from './verify.js';
+import { commandPopHtml } from './commands.js';
+import { avatar, livingAvatar, btn, describe, esc, icon, idAttr, stamp, registry, memberDisplay, teamOf } from './shared.js';
+import { identity } from './chat-settings.js';
+import { filterBar } from './member-filter.js';
+import { stepCards, summaryLiveHtml, collectSteps, STEP_META } from './step-cards.js';
+import { statusHtml } from './live-status.js';
+import { renderTaskStepsPill, deriveAutoTodos, todoDockHtml, resolveAgentTodoDock } from './todos.js';
+import { renderTurnQuotaPill } from './quota-report.js';
+import { queueList, sendButton } from './queue.js';
+import { issueBox } from './resume.js';
+import { activityView, messageContext, messageImages, roster, trace, viewToggle } from './composer.js';
+import { computeContextSnapshot, contextInspectorHtml, inspectorTabBar } from './context-inspector.js';
+import { countDisabledTools } from './chat-tools-modal.js';
+import { agentChatTurns, turnRailHtml } from './turn-rail.js';
+import { fileLink, projectRel } from './file-link.js';
+import { overBudget, totals } from './sessions.js';
+import { mentionTarget } from './mention.js';
+import { verifyBadge } from './verify.js';
+import { buildInterleavedSegments, renderInterleavedTimelineHtml, renderRichStepRows } from './interleaved-stream.js';
 
 const LIVE_DIFF_FILES = 8;
-export function liveDiff(s, active) {
-  const d = s.liveDiff;
-  if (!active || !d?.files?.length) return '';
+export function liveDiff(s, active, scopedItems = null) {
+  if (!active) return '';
+  let d = null;
+  if (Array.isArray(scopedItems)) {
+    if (!scopedItems.length) return '';
+    d = {
+      count: scopedItems.length,
+      add: scopedItems.reduce((n, f) => n + (Number(f.add) || 0), 0),
+      del: scopedItems.reduce((n, f) => n + (Number(f.del) || 0), 0),
+      time: s?.liveDiff?.time || Date.now(),
+      files: scopedItems
+    };
+  } else {
+    d = s?.liveDiff;
+  }
+  if (!d?.files?.length) return '';
   const counts = (a, r) => `<span class="diff-add">+${a}</span> <span class="diff-del">−${r}</span>`;
-  const rows = d.files.slice(0, LIVE_DIFF_FILES).map(f => `<li><code>${esc(f.name)}</code> <small>${f.binary ? 'ikili' : counts(f.add, f.del)}</small></li>`).join('');
+  const rows = d.files.slice(0, LIVE_DIFF_FILES).map(f => `<li><code>${esc(f.name)}</code> <small>${f.binary ? 'ikili' : counts(f.add || 0, f.del || 0)}</small></li>`).join('');
   const more = d.count > LIVE_DIFF_FILES ? `<small>+${d.count - LIVE_DIFF_FILES} dosya daha</small>` : '';
-  return `<details class="live-diff" open><summary>Canlı değişiklikler · ${d.count} dosya <small>${counts(d.add, d.del)} · ${stamp(d.time)}</small></summary><ul>${rows}</ul>${more}</details>`;
+  return `<details class="live-diff" open><summary>Canlı değişiklikler · ${d.count} dosya <small>${counts(d.add || 0, d.del || 0)} · ${stamp(d.time)}</small></summary><ul>${rows}</ul>${more}</details>`;
 }
 
 function shortMiddlePath(fullPath, maxLen = 58) {
@@ -170,6 +186,18 @@ function formatRichProse(block) {
   return out;
 }
 
+const SHELL_LANG_RE = /^(sh|bash|zsh|shell|ps1|powershell|pwsh|cmd|bat|terminal|console)$/i;
+const SHELL_CMD_RE = /^(cd|npm|npx|pnpm|yarn|bun|node|git|gh|python|python3|py|pip|pip3|uv|cargo|go|dotnet|docker|adb|eas|expo|gradlew|\.\/|\.\\|flutter|mvn|gradle|curl|wget|rm|mkdir|cp|mv|ls|dir|cat|echo|set|export|powershell|pwsh|claude|codex|agy|opencode|choco|winget|brew|apt|ssh|scp|tar|unzip|zip)\b/i;
+
+export function isRunnableCodeBlock(lang, code) {
+  const l = String(lang || '').trim().toLowerCase();
+  if (SHELL_LANG_RE.test(l)) return true;
+  if (l && l !== 'kod' && l !== 'text' && l !== 'txt' && l !== 'plain') return false;
+  const lines = String(code || '').split(/\r?\n/).map(x => x.trim()).filter(x => x && !x.startsWith('#') && !x.startsWith('//'));
+  if (!lines.length || lines.length > 25) return false;
+  return SHELL_CMD_RE.test(lines[0]);
+}
+
 export function formatRichReport(text) {
   const src = String(text || '');
   if (!src.includes('```')) return formatRichProse(src);
@@ -181,10 +209,15 @@ export function formatRichReport(text) {
       const rawTag = (parts[i] || '').trim();
       const [first = '', second = ''] = rawTag.split(/\s+/);
       const isFile = /[./]/.test(first);
-      const title = isFile ? first : (second || first || 'kod');
       const lang = isFile ? (first.split('.').pop() || 'kod') : (first || 'kod');
       const code = String(parts[i + 1] || '').replace(/\n$/, '');
-      out += `<div class="code-card"><div class="code-card-head"><span class="code-card-title"><i class="dot"></i><b>${esc(title)}</b><small>${esc(lang)}</small></span><button type="button" class="code-copy-btn" data-copy-code>${icon('copy')}<span>Kopyala</span></button></div><pre><code>${esc(code)}</code></pre></div>`;
+      const runnable = !isFile && isRunnableCodeBlock(lang, code);
+      const title = isFile ? first : (second || first || (runnable ? 'terminal' : 'kod'));
+      const displayLang = runnable && lang === 'kod' ? 'terminal' : lang;
+      const runBtnHtml = runnable
+        ? `<button type="button" class="code-run-btn" data-run-code data-run-lang="${esc(displayLang)}" title="Bu komutu proje klasöründe çalıştır">${icon('play')}<span>Çalıştır</span></button>`
+        : '';
+      out += `<div class="code-card${runnable ? ' is-runnable' : ''}"><div class="code-card-head"><span class="code-card-title"><i class="dot"></i><b>${esc(title)}</b><small>${esc(displayLang)}</small></span><div class="code-card-acts">${runBtnHtml}<button type="button" class="code-copy-btn" data-copy-code>${icon('copy')}<span>Kopyala</span></button></div></div><pre><code>${esc(code)}</code></pre></div>`;
       i++;
     }
   }
@@ -210,6 +243,27 @@ function renderMessageTrace(s, m, a, isLead, isDetailed) {
   const ownEvents = a ? allEvents.filter(e => !e.agent || e.agent === a.id) : allEvents;
   const events = ownEvents.length ? ownEvents : allEvents;
   if (!events.length) return '';
+  const { hasNarration, segments } = buildInterleavedSegments(events, m.task, { finalText: m.text || '' });
+  if (hasNarration) {
+    const team = s.teams.find(t => t.id === m.target);
+    return renderInterleavedTimelineHtml(segments, {
+      project: s.project,
+      idPrefix: 'tr-' + (m.id || m.task),
+      openGroups: isDetailed,
+      authorFor: seg => {
+        const ag = s.agents.find(x => x.id === seg.agent) || a;
+        if (!ag) return { glyph: `<span class="il-say-glyph">${icon('bot')}</span>`, name: isLead ? 'Lead' : 'Ajan', tag: '' };
+        const md = memberDisplay(s, ag, team);
+        const leadHere = Boolean(team && ag.id === team.lead);
+        return {
+          glyph: `<span class="il-say-glyph is-avatar">${avatar(ag)}</span>`,
+          name: team ? `${md.roleTop} · ${md.nameBottom}` : ag.name,
+          tag: leadHere ? 'Lider' : (team ? 'Üye' : 'Ajan')
+        };
+      },
+      formatText: formatRichReport
+    });
+  }
   const steps = collectSteps(events, m.task);
   if (!steps.length) return '';
   const counts = { okuma: 0, arama: 0, düzenleme: 0, düşünme: 0, test: 0, komut: 0 };
@@ -229,14 +283,7 @@ function renderMessageTrace(s, m, a, isLead, isDetailed) {
   const traceId = `tr-${m.id || m.task}`;
   const lastTime = events.at(-1)?.time || m.time;
   const agentName = isLead ? 'Lead' : (a?.name || 'Ajan');
-  const rows = steps.map(st => {
-    const [ico] = STEP_META[st.kind] || STEP_META.diğer;
-    const what = st.type === 'tool' ? st.target : (st.title || st.rest || '');
-    const rel = st.kind === 'düzenleme' && projectRel(st.target, s.project);
-    const targetHtml = rel ? fileLink(rel, String(what).slice(0, 140)) : what ? `<span class="trace-step-text">${esc(String(what).slice(0, 180))}</span>` : '';
-    const detail = st.rest && st.rest !== what ? st.rest : '';
-    return `<li class="trace-step trace-${esc(st.kind)}"><span class="trace-step-ico">${icon(ico)}</span><div class="trace-step-body"><div class="trace-step-line"><span class="trace-step-lbl">${statusHtml(st)}</span>${targetHtml}${st.count > 1 ? `<small class="trace-step-cnt">×${st.count}</small>` : ''}<time>${stampClock(st.time)}</time></div>${detail ? `<details class="trace-step-detail"><summary>${icon('chevron-right')}Ayrıntı</summary><pre>${esc(detail.slice(0, 900))}</pre></details>` : ''}</div></li>`;
-  }).join('');
+  const rows = renderRichStepRows(steps, s.project, s.liveDiff);
 
   return `<details class="msg-trace-card${isDetailed ? ' is-detailed' : ''}${isLead ? ' is-lead' : ''}" data-trace-id="${esc(traceId)}"${isDetailed ? ' open' : ''}>
     <summary>
@@ -270,9 +317,10 @@ export function chatView(s, target, draft, messages, session = '', settings = {}
   const pendingPlan = s.decisions.find(d => d.kind === 'plan' && d.status === 'Onay bekliyor' && s.tasks.some(t => t.id === d.task && t.target === target));
   const lastTask = s.tasks.filter(t => t.target === target && !t.queued && (t.session || '') === (session || '')).at(-1), issue = lastTask?.error;
   const isDetailed = activityView() === 'detayli';
-  const faces = members.slice(0, 4).map(avatar).join('');
+  const faces = members.slice(0, 4).map(a => livingAvatar(a, s.busy[a.id] ? 'work' : 'wave')).join('');
   const prompts = starters[team ? 'team' : 'agent'].map(([k, label, desc, value]) => `<button type="button" data-action="chatPrompt" class="chat-starter" data-prompt="${esc(value)}"><span class="chat-starter-top"><b>${esc(label)}</b><span class="chat-starter-ico">${icon(k)}</span></span><span class="chat-starter-desc">${esc(desc)}</span></button>`).join('');
-  const welcome = `<div class="chat-welcome"><div class="chat-emblem">${team ? '<span class="chat-avatar-stack">' + faces + '</span>' : person ? avatar(person) : icon('messages-square')}</div><h2>${esc(team ? team.name + ' ile çalış' : person ? memberDisplay(s, person).independentLabel : 'Bir sohbet seç')}</h2><p>${team ? 'Görevi tüm ekibe ver ya da @ ile tek bir üyeyi seçip bağımsız çalıştır.' : 'Bağımsız ajanla doğrudan konuş, dosya bağla veya görev ver.'}</p>${target ? '<div class="chat-starters">' + prompts + '</div>' : ''}</div>`;
+  const personLiving = person ? livingAvatar(person, s.busy[person.id] ? 'work' : 'wave') : '';
+  const welcome = `<div class="chat-welcome"><div class="chat-emblem${person || team ? ' is-living-emblem' : ''}">${team ? '<span class="chat-avatar-stack">' + faces + '</span>' : person ? personLiving : icon('messages-square')}</div><h2>${esc(team ? team.name + ' ile çalış' : person ? memberDisplay(s, person).independentLabel : 'Bir sohbet seç')}</h2><p>${team ? 'Görevi tüm ekibe ver ya da @ ile tek bir üyeyi seçip bağımsız çalıştır.' : 'Bağımsız ajanla doğrudan konuş, dosya bağla veya görev ver.'}</p>${target ? '<div class="chat-starters">' + prompts + '</div>' : ''}</div>`;
   const soloAvailable = s.agents.filter(a => a.enabled && !teamOf(s, a.id));
   const modeCards = '<div class="chat-mode-cards is-triple">'
     + btn('newNormalChat', '<b>Normal Sohbet</b><small>Ajansız doğrudan CLI</small>', 'terminal', '')
@@ -333,8 +381,17 @@ export function chatView(s, target, draft, messages, session = '', settings = {}
     const traceHtml = renderMessageTrace(s, m, a, isLead, isDetailed);
     const isFinalTaskMsg = Boolean(taskObj && (m.id || m.time) === lastAgentMsgByTask.get(taskObj.id) && !(s.running || []).includes(taskObj.id));
     const taskDurationMs = isFinalTaskMsg ? ((s.feed || []).filter(e => e.task === taskObj.id && e.type === 'turn-end').reduce((sum, e) => sum + (Number(e.durationMs) || 0), 0) || Math.max(0, (m.time || 0) - (taskObj.created || 0))) : 0;
-    const taskStepsHtml = isFinalTaskMsg && taskObj?.todos?.items?.length
-      ? renderTaskStepsPill({ items: taskObj.todos.items, durationMs: taskDurationMs, id: 'ts-' + taskObj.id, title: taskObj.title })
+    const doneTaskTodos = isFinalTaskMsg
+      ? (taskObj?.todos?.items?.length ? taskObj.todos.items : deriveAutoTodos(collectSteps(s.feed || [], taskObj.id), { running: false }))
+      : [];
+    const taskStepsHtml = doneTaskTodos.length
+      ? renderTaskStepsPill({ items: doneTaskTodos, durationMs: taskDurationMs, id: 'ts-' + taskObj.id, title: taskObj.title })
+      : '';
+    const taskQuotaHtml = isFinalTaskMsg && taskObj?.status === 'Bitti' && taskObj.quotaReport
+      ? renderTurnQuotaPill(taskObj.quotaReport, { id: 'tq-' + taskObj.id })
+      : '';
+    const taskMetaBarHtml = (taskStepsHtml || taskQuotaHtml)
+      ? `<div class="turn-meta-bar">${taskStepsHtml}${taskQuotaHtml}</div>`
       : '';
     const taskChangeItems = isFinalTaskMsg ? collectSessionChanges([taskObj], s.project) : [];
     const taskDockId = taskObj ? 'cd-' + taskObj.id : '';
@@ -365,7 +422,6 @@ export function chatView(s, target, draft, messages, session = '', settings = {}
     </div>`: '';
     return `<div class="agent-turn" data-who="${esc(m.who || '')}">
       ${traceHtml}
-      ${taskStepsHtml}
       <article class="conversation-message is-agent" data-who="${esc(m.who || '')}">
         <div class="message-avatar is-living-frame${isLead ? ' is-lead' : ''}">${a ? livingAvatar(a, 'wave') : icon('message-circle')}</div>
         <div class="message-content">
@@ -381,6 +437,7 @@ export function chatView(s, target, draft, messages, session = '', settings = {}
             ${cardBody}
           </div>
           ${taskChangesHtml}
+          ${taskMetaBarHtml}
           ${soloFollowBar}
           <div class="reply-tools">${btn('replyCopy', 'Kopyala', 'copy', 'mini', idAttr(m.id))}${btn('replyMemory', 'Havuza ekle', 'brain', 'mini', idAttr(m.id))}</div>
         </div>
@@ -418,17 +475,23 @@ export function chatView(s, target, draft, messages, session = '', settings = {}
   const ctxSnap = computeContextSnapshot(s, { mode: team ? 'team' : 'individual', target, session, selectedMember: inspMember });
   const ctxHtml = inspTab === 'context' ? contextInspectorHtml(s, { mode: team ? 'team' : 'individual', target, session, selectedMember: inspMember }) : '';
   const activeTaskItems = running ? collectSessionChanges([running], s.project) : [];
+  const toolsDisabledCount = team
+    ? members.reduce((sum, m) => sum + countDisabledTools(s, m.engine, m.disabled), 0)
+    : (speaker ? countDisabledTools(s, speaker.engine, speaker.disabled) : 0);
+  const toolsBtn = target ? btn('chatTools', toolsDisabledCount ? 'Araçlar · ' + toolsDisabledCount + ' kapalı' : 'Araçlar', 'wrench', 'mini' + (toolsDisabledCount ? ' is-active-tools' : ''), 'title="MCP sunucuları, beceriler ve eklentileri aç/kapat"') : '';
+  const todoDockMarkup = settings.todoDockHtml ?? todoDockHtml(resolveAgentTodoDock(s, target, session, collectSteps), { open: settings.todoOpen !== false });
   return `<div class="conversation-space"><div class="chats conversation-grid">
     ${directory}
     <section class="panel chat-main" aria-label="Aktif sohbet">
-      <header class="chat-header"><div class="chat-header-identity row">${teamLabel}</div><div class="chat-header-actions"><div class="chat-toolbar-capsule">${btn('sessions',esc(curEntry?.name||'Genel sohbet'),'messages-square','mini')}${btn('sessionWorktree',curEntry?.worktree?'Yalıtılmış ⑂':'Yalıt','git-branch','mini'+(curEntry?.worktree?' is-active-wt':''),'title="Oturumu ayrı git çalışma ağacında çalıştır"')}${btn('sessionInstruction',curEntry?.instruction?'Talimat ✓':'Talimat','scroll-text','mini'+(curEntry?.instruction?' is-active-inst':''),'title="Bu oturumdaki her göreve eklenecek talimat"')}${messages.length?btn('sessionCompact','Özetle','fold-vertical','mini','title="Geçmişi kısa özetle yeni oturumda sürdür"'):''}${btn('sessionUsage',(usageWarn?'⚠ ':'')+totals(s).tokens+' token · '+(totals(s).price==='Bildirilmiyor'?'$ —':totals(s).price),'gauge','mini'+(usageWarn?' is-warn':''),'title="Maliyet ve kullanım"')}</div>${running?btn('stop','Durdur','square','mini danger',idAttr(running.id)):''}<div class="chat-toolbar-icons">${btn('deleteCurrentSession','','trash-2','icon-btn','title="'+(running?'Ajanı durdur ve oturumu sil':'Bu oturumu sil')+'" aria-label="'+(running?'Ajanı durdur ve oturumu sil':'Bu oturumu sil')+'"')}${btn('chatRecords','', 'notebook-text','icon-btn','title="Konuşma kayıtları: revizyonlar, raporlar, kararlar, yapılacaklar" aria-label="Konuşma kayıtları"')}${btn('chatPanel','','panel-right','icon-btn chat-panel-toggle','title="Çalışma ayrıntıları" aria-label="Çalışma ayrıntıları" aria-controls="chatInspector" aria-expanded="false"')}</div></div></header>${team?filterBar(members,settings.memberFilter):''}
-      <div class="chat-log-wrap">${turnRailHtml(agentChatTurns(messages,s.tasks))}<div class="chat-log conversation-log" id="chatLog" aria-label="Mesaj geçmişi"><div class="conversation-thread ${isDetailed?'is-detailed-mode':'is-summary-mode'}">${viewBar}${history||modeCards+welcome}${s.reports.some(r=>r.memoryPending)?btn('memoryInbox','Hafızaya eklensin mi? Önerileri incele','brain','chat-question'):''}<div id="chatSummaryLive">${summaryLiveHtml(s,target,session)}</div><div id="chatSteps">${stepCards(s,target,session)}${todoPanel(s,target,session,{runningOnly:true})}</div><div id="chatChangesDock">${changesDockHtml(s,{running:Boolean(running||active),items:activeTaskItems,open:settings.changesOpen!==false,scopeLabel:'Aktif görev',id:'live',compact:true})}</div>${pendingPlan?planCard(pendingPlan):''}${question?btn('answer',esc(question.title),'reply','chat-question',idAttr(question.id)):''}${(issue||lastTask?.quotaWait)?issueBox(lastTask,issue||''):''}</div></div><button type="button" id="btnScrollBottom" class="chat-scroll-btn" title="En alta in" aria-label="En alta in" hidden>${icon('arrow-down')}</button></div>
-      <div id="chatQueue" class="queue-dock-host">${queueList(s,target,session,{open:settings.queueOpen!==false})}</div>
-      <form class="ctx-composer conversation-composer" id="composer"><div class="conversation-editor"><div class="composer-scope">${team?teamTargetPicker:(agentPick?'':picker)}<span title="${esc(s.project)}">${icon('folder-open')} ${esc(s.projects?.find(p=>p.folder===s.project)?.name||s.project.split(/[\\/]/).at(-1))}</span></div>
-        ${team?'<div class="mention-pop" id="mentionPop" role="listbox" aria-label="Üye etiketle" hidden><div class="pop-head"><span>@ Tek Üye Seç</span><em>↑↓ · Enter</em></div>'+activeMembers.map(a=>{const md=memberDisplay(s,a,team);return '<button type="button" role="option" class="mention-option" data-mention="'+esc(a.id)+'" data-name="'+esc(a.name)+'">'+avatar(a)+'<span class="member-stack"><small class="member-role-top">'+esc(md.roleTop)+'</small><b>'+esc(md.nameBottom)+'</b></span></button>'}).join('')+'</div>':''}${commandPopHtml()}<textarea id="chatInput" data-target="${esc(target)}" placeholder="${placeholderText}" aria-label="Mesaj" required rows="2">${esc(draft||'')}</textarea>
-        <div class="conversation-toolbar"><div id="chatContext" class="ctx-context"></div><div class="conversation-controls">${approval}${handoff}${btn('notebook','','notebook-pen','icon-btn','aria-label="Not defteri"')}${agentPick||btn('chatSettings',esc(model),'sliders-horizontal','chat-model','title="Ekip motoru: üyelerin motor, model ve araç ayarları"')}${sendButton(!!running,target)}</div></div>
-      </div><small class="conversation-key"><span>Komutlar için <kbd>/</kbd> yaz${team?' · Tek üye için <kbd>@</kbd>':''}</span><span><kbd>Ctrl</kbd> + <kbd>Enter</kbd> ile gönder</span></small></form>
+      <header class="chat-header"><div class="chat-header-identity row">${teamLabel}</div><div class="chat-header-actions"><div class="chat-toolbar-capsule">${btn('sessions', esc(curEntry?.name || 'Genel sohbet'), 'messages-square', 'mini')}${btn('sessionWorktree', curEntry?.worktree ? 'Yalıtılmış ⑂' : 'Yalıt', 'git-branch', 'mini' + (curEntry?.worktree ? ' is-active-wt' : ''), 'title="Oturumu ayrı git çalışma ağacında çalıştır"')}${btn('sessionInstruction', curEntry?.instruction ? 'Talimat ✓' : 'Talimat', 'scroll-text', 'mini' + (curEntry?.instruction ? ' is-active-inst' : ''), 'title="Bu oturumdaki her göreve eklenecek talimat"')}${toolsBtn}${messages.length ? btn('sessionCompact', 'Özetle', 'fold-vertical', 'mini', 'title="Geçmişi kısa özetle yeni oturumda sürdür"') : ''}${btn('sessionUsage', (usageWarn ? '⚠ ' : '') + totals(s).tokens + ' token · ' + (totals(s).price === 'Bildirilmiyor' ? '$ —' : totals(s).price), 'gauge', 'mini' + (usageWarn ? ' is-warn' : ''), 'title="Maliyet ve kullanım"')}</div>${running ? btn('stop', 'Durdur', 'square', 'mini danger', idAttr(running.id)) : ''}<div class="chat-toolbar-icons">${btn('deleteCurrentSession', '', 'trash-2', 'icon-btn', 'title="' + (running ? 'Ajanı durdur ve oturumu sil' : 'Bu oturumu sil') + '" aria-label="' + (running ? 'Ajanı durdur ve oturumu sil' : 'Bu oturumu sil') + '"')}${btn('chatRecords', '', 'notebook-text', 'icon-btn', 'title="Konuşma kayıtları: revizyonlar, raporlar, kararlar, yapılacaklar" aria-label="Konuşma kayıtları"')}${btn('chatPanel', '', 'panel-right', 'icon-btn chat-panel-toggle', 'title="Çalışma ayrıntıları" aria-label="Çalışma ayrıntıları" aria-controls="chatInspector" aria-expanded="false"')}</div></div></header>${team ? filterBar(members, settings.memberFilter) : ''}
+      <div class="chat-log-wrap">${turnRailHtml(agentChatTurns(messages, s.tasks))}<div class="chat-log conversation-log" id="chatLog" aria-label="Mesaj geçmişi"><div class="conversation-thread ${isDetailed ? 'is-detailed-mode' : 'is-summary-mode'}">${viewBar}${history || modeCards + welcome}${s.reports.some(r => r.memoryPending) ? btn('memoryInbox', 'Hafızaya eklensin mi? Önerileri incele', 'brain', 'chat-question') : ''}<div id="chatSummaryLive">${summaryLiveHtml(s, target, session)}</div><div id="chatSteps">${stepCards(s, target, session)}</div><div id="chatChangesDock">${changesDockHtml(s, { running: Boolean(running || active), items: activeTaskItems, open: settings.changesOpen !== false, scopeLabel: 'Aktif görev', id: 'live', compact: true })}</div>${pendingPlan ? planCard(pendingPlan) : ''}${question ? btn('answer', esc(question.title), 'reply', 'chat-question', idAttr(question.id)) : ''}${(issue || lastTask?.quotaWait) ? issueBox(lastTask, issue || '') : ''}</div></div><button type="button" id="btnScrollBottom" class="chat-scroll-btn" title="En alta in" aria-label="En alta in" hidden>${icon('arrow-down')}</button></div>
+      <div class="chat-fixed-docks"><div id="todoDock" class="todo-dock-host">${todoDockMarkup}</div><div id="bgTasksDock" class="bg-dock-host">${settings.bgDockHtml || ''}</div></div>
+      <div id="chatQueue" class="queue-dock-host">${queueList(s, target, session, { open: settings.queueOpen !== false })}</div>
+      <form class="ctx-composer conversation-composer" id="composer"><div class="conversation-editor"><div class="composer-scope">${team ? teamTargetPicker : (agentPick ? '' : picker)}<span title="${esc(s.project)}">${icon('folder-open')} ${esc(s.projects?.find(p => p.folder === s.project)?.name || s.project.split(/[\\/]/).at(-1))}</span></div>
+        ${team ? '<div class="mention-pop" id="mentionPop" role="listbox" aria-label="Üye etiketle" hidden><div class="pop-head"><span>@ Tek Üye Seç</span><em>↑↓ · Enter</em></div>' + activeMembers.map(a => { const md = memberDisplay(s, a, team); return '<button type="button" role="option" class="mention-option" data-mention="' + esc(a.id) + '" data-name="' + esc(a.name) + '">' + avatar(a) + '<span class="member-stack"><small class="member-role-top">' + esc(md.roleTop) + '</small><b>' + esc(md.nameBottom) + '</b></span></button>' }).join('') + '</div>' : ''}${commandPopHtml()}<textarea id="chatInput" data-target="${esc(target)}" placeholder="${placeholderText}" aria-label="Mesaj" required rows="2">${esc(draft || '')}</textarea>
+        <div class="conversation-toolbar"><div id="chatContext" class="ctx-context"></div><div class="conversation-controls">${approval}${handoff}${btn('notebook', '', 'notebook-pen', 'icon-btn', 'aria-label="Not defteri"')}${agentPick || btn('chatSettings', esc(model), 'sliders-horizontal', 'chat-model', 'title="Ekip motoru: üyelerin motor, model ve araç ayarları"')}${sendButton(!!running, target)}</div></div>
+      </div><small class="conversation-key"><span>Komutlar için <kbd>/</kbd> yaz${team ? ' · Tek üye için <kbd>@</kbd>' : ''}</span><span><kbd>Enter</kbd> ile gönder · <kbd>Shift</kbd> + <kbd>Enter</kbd> yeni satır</span></small></form>
     </section>
-    <aside id="chatInspector" class="panel chat-inspector${isDetailed ? ' is-detailed' : ' is-summary'}" aria-label="Çalışma ayrıntıları"><header><h2>${team ? 'Ekip durumu' : 'Ajan durumu'}</h2><span class="chat-status"><i class="dot ${active ? 'warm' : 'off'}"></i>${active ? active + ' çalışıyor' : 'Çalışma yok'}</span></header>${inspectorTabBar(inspTab, ctxSnap.usedPct)}<div class="insp-pane" data-insp-pane="status"${inspTab === 'context' ? ' hidden' : ''}>${viewToggle()}<div id="ctxRoster">${roster(s, target)}</div><div id="ctxTrace">${trace(s, target)}</div><div id="ctxDiff">${liveDiff(s, active)}</div></div><div id="ctxContextPanel" class="insp-pane" data-insp-pane="context"${inspTab !== 'context' ? ' hidden' : ''}>${ctxHtml}</div></aside>
+    <aside id="chatInspector" class="panel chat-inspector${isDetailed ? ' is-detailed' : ' is-summary'}" aria-label="Çalışma ayrıntıları"><header><h2>${team ? 'Ekip durumu' : 'Ajan durumu'}</h2><span class="chat-status"><i class="dot ${active ? 'warm' : 'off'}"></i>${active ? active + ' çalışıyor' : 'Çalışma yok'}</span></header>${inspectorTabBar(inspTab, ctxSnap.usedPct)}<div class="insp-pane" data-insp-pane="status"${inspTab === 'context' ? ' hidden' : ''}>${viewToggle()}<div id="ctxRoster">${roster(s, target)}</div><div id="ctxTrace">${trace(s, target)}</div><div id="ctxDiff">${liveDiff(s, active, activeTaskItems)}</div></div><div id="ctxContextPanel" class="insp-pane" data-insp-pane="context"${inspTab !== 'context' ? ' hidden' : ''}>${ctxHtml}</div></aside>
   </div></div>`;
 }

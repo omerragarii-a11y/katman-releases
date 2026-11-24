@@ -3,7 +3,8 @@ import { avatar, livingAvatar, esc, icon, memberDisplay, stamp } from './shared.
 import { verifyBadge } from './verify.js';
 import { fileLink, projectRel } from './file-link.js';
 import { shortFileHint, statusFor, statusGlyphHtml, statusHtml } from './live-status.js';
-import { todoPanel } from './todos.js';
+import { todoPanel, renderTodoCard, deriveAutoTodos } from './todos.js';
+import { buildInterleavedSegments, renderInterleavedTimelineHtml } from './interleaved-stream.js';
 
 const OPEN_STEPS = 3;
 const STEP_TYPES = new Set(['turn-start', 'tool', 'handoff', 'question', 'plan', 'done', 'error', 'turn-recover', 'test-pass', 'test-fail', 'quota', 'resume', 'cli']);
@@ -16,10 +17,24 @@ export const STEP_META = Object.freeze({
   plan: ['list-checks', 'Plan'], bitti: ['circle-check', 'Tamamlandı'], hata: ['circle-alert', 'Sorun'], geçti: ['circle-check', 'Testler geçti'], kaldı: ['circle-x', 'Testler kaldı'], kota: ['hourglass', 'Kota bekleniyor'], devam: ['rotate-cw', 'Devam'], cli: ['cpu', 'CLI'], diğer: ['sparkles', 'İşlem']
 });
 
-// "Edit · src/a.js" → {tool:'Edit', target:'src/a.js', rest:'sonraki satırlar'}
+// "Edit · src/a.js (+49 -12)" → {tool:'Edit', target:'src/a.js', basePath:'src/a.js', lineRange:'', inlineDiff:{add:49,del:12}, rest:'...'}
 export function parseTool(detail) {
   const [first = '', ...more] = String(detail || '').split('\n'), i = first.indexOf(' · ');
-  return { tool: (i < 0 ? first : first.slice(0, i)).trim(), target: i < 0 ? '' : first.slice(i + 3).trim(), rest: more.join('\n').trim() };
+  const tool = (i < 0 ? first : first.slice(0, i)).trim();
+  let rawTarget = i < 0 ? '' : first.slice(i + 3).trim();
+  let inlineDiff = null;
+  const dm = /\s*\(\+(\d+)(?:\s+-(\d+))?\)\s*$/.exec(rawTarget);
+  if (dm) {
+    inlineDiff = { add: Number(dm[1]) || 0, del: Number(dm[2]) || 0 };
+    rawTarget = rawTarget.slice(0, dm.index).trim();
+  }
+  let lineRange = '', basePath = rawTarget;
+  const lm = /(#L\d+(?:-\d+)?)$/.exec(rawTarget);
+  if (lm) {
+    lineRange = lm[1];
+    basePath = rawTarget.slice(0, lm.index);
+  }
+  return { tool, target: rawTarget, basePath, lineRange, inlineDiff, rest: more.join('\n').trim() };
 }
 
 export function stepKind(e) {
@@ -29,7 +44,7 @@ export function stepKind(e) {
   return TOOL_KIND[e.kind] || 'diğer';
 }
 
-const norm = p => String(p || '').replace(/\\/g, '/').replace(/^\.\//, '');
+const norm = p => String(p || '').replace(/\\/g, '/').replace(/^\.\//, '').replace(/#L\d+(?:-\d+)?$/, '');
 // Düzenlenen dosyanın canlı farkı (+/-) varsa eşleştirir.
 export function diffFor(path, liveDiff) {
   const p = norm(path);
@@ -37,17 +52,43 @@ export function diffFor(path, liveDiff) {
   return liveDiff.files.find(f => { const n = norm(f.name); return n === p || p.endsWith('/' + n) || n.endsWith('/' + p) }) || null;
 }
 
-// Ardışık aynı ajan + tür + hedef olayları tek adımda toplar.
+export function fileExtBadgeHtml(filePath) {
+  const clean = norm(filePath);
+  const base = clean.split('/').at(-1) || '';
+  const dot = base.lastIndexOf('.');
+  if (dot <= 0 || dot >= base.length - 1) return '';
+  const ext = base.slice(dot + 1).toLowerCase();
+  if (!/^[a-z0-9]{1,5}$/.test(ext)) return '';
+  const map = {
+    js: ['JS', 'is-js'], cjs: ['JS', 'is-js'], mjs: ['JS', 'is-js'],
+    ts: ['TS', 'is-ts'], tsx: ['TSX', 'is-ts'], jsx: ['JSX', 'is-js'],
+    css: ['CSS', 'is-css'], scss: ['CSS', 'is-css'], html: ['HTML', 'is-html'],
+    json: ['JSON', 'is-json'], md: ['MD', 'is-md'], py: ['PY', 'is-py'],
+    sh: ['SH', 'is-sh'], ps1: ['PS', 'is-sh'], yml: ['YML', 'is-json'], yaml: ['YML', 'is-json'],
+    gradle: ['GR', 'is-cfg'], kt: ['KT', 'is-ts'], java: ['JV', 'is-html']
+  };
+  const [lbl, cls] = map[ext] || [ext.toUpperCase(), 'is-other'];
+  return `<span class="step-ext-badge ${cls}">${lbl}</span>`;
+}
+
+// Ardışık aynı ajan + tür + hedef olayları tek adımda toplar; ara token gürültüsünü temizler.
 export function collectSteps(feed, taskId) {
   const steps = [];
   for (const e of feed) {
     if (e.task !== taskId || !STEP_TYPES.has(e.type)) continue;
-    const kind = stepKind(e), { tool = '', target, rest } = e.type === 'tool' ? parseTool(e.detail) : { target: '', rest: String(e.detail || '') };
+    // Ara token ve yinelenen 'Yanıt yazıyor' satırları zaman çizelgesini kirletmesin (final Token kullanımı ve canlı Bağlam telemetrisi korunur).
+    if (e.type === 'cli' && (e.title === 'Token (ara)' || e.title === 'Yanıt yazıyor')) continue;
+    const kind = stepKind(e);
+    const parsed = e.type === 'tool' ? parseTool(e.detail) : { tool: '', target: '', basePath: '', lineRange: '', inlineDiff: null, rest: String(e.detail || '') };
+    const { tool = '', target, basePath, lineRange, inlineDiff, rest } = parsed;
     const last = steps.at(-1);
-    // Ara token satırları üst üste binmesin: aynı ajanın ardışık ara değeri öncekini günceller.
     if (e.type === 'cli' && e.merge && last?.type === 'cli' && last.agent === e.agent && last.title === e.title) { last.rest = rest; last.time = e.time; continue }
-    if (last && e.type === 'tool' && last.type === 'tool' && last.agent === e.agent && last.kind === kind && last.target === target) { last.count++; last.time = e.time; last.rest = rest || last.rest; continue }
-    steps.push({ id: e.id, type: e.type, kind, tool, agent: e.agent, title: e.title, target, rest, time: e.time, count: 1 });
+    if (last && e.type === 'tool' && last.type === 'tool' && last.agent === e.agent && last.kind === kind && last.target === target) {
+      last.count++; last.time = e.time; last.rest = rest || last.rest;
+      if (inlineDiff) last.inlineDiff = { add: (last.inlineDiff?.add || 0) + inlineDiff.add, del: (last.inlineDiff?.del || 0) + inlineDiff.del };
+      continue;
+    }
+    steps.push({ id: e.id, type: e.type, kind, tool, agent: e.agent, title: e.title, target, basePath, lineRange, inlineDiff, rest, time: e.time, count: 1 });
   }
   return steps;
 }
@@ -57,15 +98,42 @@ export function taskFor(s, target, session = '') {
   return own.find(t => s.running.includes(t.id)) || own.at(-1) || null;
 }
 
+function formatStepTargetHtml(step, project) {
+  const isFileStep = step.kind === 'düzenleme' || step.kind === 'okuma';
+  let rawWhat = step.type === 'tool' ? step.target : step.type === 'handoff' ? step.title : (step.title || step.rest || '');
+  const stText = statusFor(step).text;
+  if (step.type === 'cli' && step.title === 'Araç başarısız' && step.rest) {
+    const cleanErr = String(step.rest).replace(/^Araç başarısız:\s*/i, '').replace(/^Exit code\s+(-?\d+)/i, 'Çıkış kodu $1');
+    return `<code class="step-target" title="${esc(cleanErr)}">${esc(cleanErr.slice(0, 160))}</code>`;
+  }
+  // "Araç işlemi başarısız · Araç başarısız" gibi aynı anlamlı tekrarları gizle.
+  if (step.type === 'cli' && rawWhat && (rawWhat === stText || rawWhat === 'Araç başarısız' || rawWhat === 'CLI başlatıldı' || rawWhat === 'CLI yükledi' || rawWhat === 'Gerçek model')) {
+    return '';
+  }
+  if (!rawWhat) return '';
+  if (isFileStep && step.type === 'tool') {
+    const cleanPath = step.basePath || step.target;
+    const rel = project ? projectRel(cleanPath, project) : '';
+    const display = (rel || cleanPath) + (step.lineRange || '');
+    const extBadge = fileExtBadgeHtml(cleanPath);
+    return extBadge + (rel ? fileLink(rel, display.slice(0, 140)) : `<code class="step-target" title="${esc(display)}">${esc(display.slice(0, 140))}</code>`);
+  }
+  return `<code class="step-target" title="${esc(rawWhat)}">${esc(String(rawWhat).slice(0, 160))}</code>`;
+}
+
+function stepDiffHtml(step, liveDiff) {
+  const diff = step.inlineDiff || (step.kind === 'düzenleme' && diffFor(step.basePath || step.target, liveDiff));
+  if (!diff || diff.binary || (!diff.add && !diff.del)) return '';
+  return '<span class="step-diff">' + (diff.add ? '<span class="diff-add">+' + diff.add + '</span>' : '') + (diff.del ? ' <span class="diff-del">−' + diff.del + '</span>' : '') + '</span>';
+}
+
 function stepRow(s, step, { open, live }) {
   const [ico] = STEP_META[step.kind] || STEP_META.diğer, label = statusHtml(step, { live }), who = s.agents.find(a => a.id === step.agent)?.name || 'Katman';
-  const diff = step.kind === 'düzenleme' && diffFor(step.target, s.liveDiff);
-  const counts = diff && !diff.binary ? '<span class="step-diff"><span class="diff-add">+' + diff.add + '</span> <span class="diff-del">−' + diff.del + '</span></span>' : '';
+  const counts = stepDiffHtml(step, s.liveDiff);
   const what = step.type === 'tool' ? step.target : step.type === 'handoff' ? step.title : step.rest || step.title;
   const dots = step.kind === 'devir' && live ? '<span class="handoff-dots" aria-hidden="true"><i></i><i></i><i></i></span>' : '';
   const more = open && step.rest && step.type !== 'turn-start' && what !== step.rest ? '<pre class="step-detail">' + esc(step.rest.slice(0, 600)) + '</pre>' : '';
-  const rel = step.kind === 'düzenleme' && projectRel(step.target, s.project);
-  const target = rel ? fileLink(rel, String(what).slice(0, 160)) : what ? '<code class="step-target" title="' + esc(what) + '">' + esc(String(what).slice(0, 160)) + '</code>' : '';
+  const target = formatStepTargetHtml(step, s.project);
   return '<li class="step-card step-' + esc(step.kind) + (live ? ' is-live' : '') + '" data-step="' + esc(step.id) + '">' + icon(ico) +
     '<div class="step-main"><div class="step-line"><b>' + esc(who) + '</b><span class="step-label">' + label + '</span>' + target +
     (step.count > 1 ? '<small class="step-count">×' + step.count + '</small>' : '') + counts + dots + '<time>' + stamp(step.time) + '</time></div>' + more + '</div></li>';
@@ -74,14 +142,40 @@ function stepRow(s, step, { open, live }) {
 export function stepCards(s, target, session = '') {
   const task = taskFor(s, target, session);
   if (!task) return '';
-  const steps = collectSteps(s.feed, task.id);
-  if (!steps.length) return '';
-  const running = s.running.includes(task.id), older = steps.slice(0, -OPEN_STEPS), recent = steps.slice(-OPEN_STEPS);
+  const allSteps = collectSteps(s.feed, task.id);
+  const running = s.running.includes(task.id);
+  const team = (s.teams || []).find(t => t.id === target);
+  const { hasNarration, segments } = buildInterleavedSegments(s.feed, task.id);
+  if (!allSteps.length && !hasNarration) return '';
+  const authorFor = seg => {
+    const ag = (s.agents || []).find(a => a.id === seg.agent);
+    if (!ag) return { glyph: `<span class="il-say-glyph">${icon('bot')}</span>`, name: 'Ajan', tag: '' };
+    const md = memberDisplay(s, ag, team);
+    const isLead = Boolean(team && ag.id === team.lead);
+    return {
+      glyph: `<span class="il-say-glyph is-avatar">${avatar(ag)}</span>`,
+      name: team ? `${md.roleTop} · ${md.nameBottom}` : ag.name,
+      tag: isLead ? 'Lider' : (team ? 'Üye' : 'Ajan')
+    };
+  };
+  const interleavedHtml = running && hasNarration
+    ? renderInterleavedTimelineHtml(segments, {
+      project: s.project,
+      idPrefix: 'alv-' + task.id,
+      openGroups: false,
+      skipTrailingSteps: true,
+      authorFor
+    })
+    : '';
+  const steps = running && hasNarration
+    ? (segments.at(-1)?.kind === 'steps' ? segments.at(-1).steps : [])
+    : allSteps;
+  const older = steps.slice(0, -OPEN_STEPS), recent = steps.slice(-OPEN_STEPS);
   const rows = (list, open) => list.map((st, i) => stepRow(s, st, { open, live: running && open && i === list.length - 1 })).join('');
-  const head = '<span>' + icon('activity') + 'Adımlar · ' + esc(task.title || 'Görev') + '</span><small>' + steps.length + ' adım' + (running ? ' · sürüyor' : '') + '</small>' + verifyBadge(task, { compact: true });
-  const body = (older.length ? '<details class="step-older"><summary>' + older.length + ' önceki adım</summary><ol class="step-list">' + rows(older, false) + '</ol></details>' : '') + '<ol class="step-list">' + rows(recent, true) + '</ol>';
+  const head = '<span>' + icon('activity') + 'Adımlar · ' + esc(task.title || 'Görev') + '</span><small>' + allSteps.length + ' adım' + (running ? ' · sürüyor' : '') + '</small>' + verifyBadge(task, { compact: true });
+  const body = (older.length ? '<details class="step-older"><summary>' + older.length + ' önceki adım</summary><ol class="step-list">' + rows(older, false) + '</ol></details>' : '') + (recent.length ? '<ol class="step-list">' + rows(recent, true) + '</ol>' : '');
   return running
-    ? '<section class="step-cards is-running" aria-label="Görev adımları" aria-live="polite"><header>' + head + '</header>' + body + '</section>'
+    ? interleavedHtml + '<section class="step-cards is-running" aria-label="Görev adımları" aria-live="polite"><header>' + head + '</header>' + body + '</section>'
     : '<details class="step-cards"><summary>' + head + '</summary>' + body + '</details>';
 }
 
@@ -159,6 +253,28 @@ export function summaryLiveHtml(s, target, session = '') {
       + `</div>`;
   }).join('');
 
-  const checklistHtml = todoPanel(s, target, session, { compact: true });
-  return `<div class="summary-live-stack" role="status" aria-live="polite" aria-label="Canlı ajan durumu">${checklistHtml}${rows}</div>`;
+  let narrationHtml = '';
+  if (runningTask) {
+    const { hasNarration, segments } = buildInterleavedSegments(s?.feed || [], runningTask.id);
+    if (hasNarration) {
+      narrationHtml = renderInterleavedTimelineHtml(segments, {
+        project: s?.project || '',
+        idPrefix: 'asum-' + runningTask.id,
+        openGroups: false,
+        skipTrailingSteps: true,
+        authorFor: seg => {
+          const ag = (s?.agents || []).find(a => a.id === seg.agent);
+          if (!ag) return { glyph: `<span class="il-say-glyph">${icon('bot')}</span>`, name: 'Ajan', tag: '' };
+          const md = memberDisplay(s, ag, team);
+          const isLead = Boolean(team && ag.id === team.lead);
+          return {
+            glyph: `<span class="il-say-glyph is-avatar">${avatar(ag)}</span>`,
+            name: team ? `${md.roleTop} · ${md.nameBottom}` : ag.name,
+            tag: isLead ? 'Lider' : (team ? 'Üye' : 'Ajan')
+          };
+        }
+      });
+    }
+  }
+  return `<div class="summary-live-stack" role="status" aria-live="polite" aria-label="Canlı ajan durumu">${narrationHtml}${rows}</div>`;
 }

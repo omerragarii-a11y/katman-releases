@@ -120,9 +120,10 @@ test('Ekip modunda liderin planı canlı yapılacaklar listesini otomatik oluşt
   assert.deepEqual(saved.todos.items.map(x=>x.status),['completed','completed']);
 });
 
-test('Özet modda (summaryLiveHtml ve normalSummaryLiveHtml) canlı checklist kartı ve odak metni birlikte görünür',async()=>{
-  const {summaryLiveHtml}=await import('../ui/step-cards.js');
+test('Özet modda (summaryLiveHtml ve normalSummaryLiveHtml) canlı odak satırı temiz görünür, to-do listesi sabit todoDock içinde yer alır',async()=>{
+  const {summaryLiveHtml,collectSteps}=await import('../ui/step-cards.js');
   const {normalSummaryLiveHtml}=await import('../ui/normal-chat-view.js');
+  const {todoDockHtml,resolveNormalTodoDock,resolveAgentTodoDock}=await load();
   const s={
     roles:[{id:'dev',name:'Geliştirici'}],
     agents:[{id:'a1',name:'Ömer',role:'dev',engine:'gemini',enabled:true}],
@@ -141,12 +142,21 @@ test('Özet modda (summaryLiveHtml ve normalSummaryLiveHtml) canlı checklist ka
     feed:[]
   };
   const sumHtml=summaryLiveHtml(s,'a1','');
-  assert.match(sumHtml,/todo-panel is-running is-summary-card/);
-  assert.match(sumHtml,/todo-ico-work/,'Çalışan adımda 4 noktalı animasyon olmalı');
+  assert.doesNotMatch(sumHtml,/todo-panel/,'Canlı akış içinde satır içi to-do kartı olmamalı');
   assert.match(sumHtml,/Checklist kartını tasarlıyorum/,'Canlı odak metni görünmeli');
   assert.match(sumHtml,/data-activity-view="detayli"/,'Detaylı görünüm geçiş oku olmalı');
 
-  const nHtml=normalSummaryLiveHtml(s,{
+  const agentDockState=resolveAgentTodoDock(s,'a1','',collectSteps);
+  const agentDockOpen=todoDockHtml(agentDockState,{open:true});
+  assert.match(agentDockOpen,/todo-dock is-open is-running/);
+  assert.match(agentDockOpen,/1\/3 adım/);
+  assert.match(agentDockOpen,/todo-ico-work/,'Çalışan adımda 4 noktalı animasyon olmalı');
+  assert.match(agentDockOpen,/data-todo-dock-toggle/);
+  const agentDockClosed=todoDockHtml(agentDockState,{open:false});
+  assert.doesNotMatch(agentDockClosed,/todo-dock-card/);
+  assert.match(agentDockClosed,/Yeni bileşeni ekle/,'Kapalıyken çalışan adım kısa özette görünmeli');
+
+  const ncObj={
     id:'nc1',engine:'gemini',title:'CLI Test',
     messages:[{
       id:'m1',role:'assistant',running:true,engine:'gemini',time:Date.now()-3000,
@@ -155,13 +165,18 @@ test('Özet modda (summaryLiveHtml ve normalSummaryLiveHtml) canlı checklist ka
       todos:{time:Date.now(),items:[{text:'Analiz et',status:'in_progress'},{text:'Doğrula',status:'pending'}]},
       steps:[]
     }]
-  });
-  assert.match(nHtml,/todo-panel is-running is-summary-card/);
+  };
+  const nHtml=normalSummaryLiveHtml(s,ncObj);
+  assert.doesNotMatch(nHtml,/todo-panel/,'Normal CLI özet akışında satır içi to-do olmamalı');
   assert.match(nHtml,/Normal CLI adımlarını yürütüyorum/);
-  assert.match(nHtml,/todo-ico-work/);
+
+  const normDock=todoDockHtml(resolveNormalTodoDock(ncObj,collectSteps),{open:true});
+  assert.match(normDock,/todo-dock is-open is-running/);
+  assert.match(normDock,/0\/2 adım/);
+  assert.match(normDock,/todo-ico-work/);
 });
 
-test('Görev bazlı adım özeti ve değişen dosyalar her tamamlanan görevde ayrı ayrı gösterilir',async()=>{
+test('To-do listesi mesaj akışı yerine sabit chat-fixed-docks alanında (bgTasksDock ile birlikte) konumlanır; görev bazlı değişen dosyalar korunur',async()=>{
   globalThis.localStorage ??= { getItem: () => null, setItem: () => {} };
   const {renderTaskStepsPill}=await load();
   const {normalChatView}=await import('../ui/normal-chat-view.js');
@@ -227,23 +242,58 @@ test('Görev bazlı adım özeti ve değişen dosyalar her tamamlanan görevde a
     }]
   };
 
-  const cHtml=chatView(state,'a1','',state.messages,'',{},'');
-  const cLog=cHtml.slice(cHtml.indexOf('id="chatLog"'));
+  const cHtml=chatView(state,'a1','',state.messages,'',{bgDockHtml:'<div class="bg-dock">BG</div>'},'');
+  const cLog=cHtml.slice(cHtml.indexOf('id="chatLog"'),cHtml.indexOf('class="chat-fixed-docks"'));
+  const cFixed=cHtml.slice(cHtml.indexOf('class="chat-fixed-docks"'),cHtml.indexOf('id="composer"'));
   assert.match(cLog,/data-task-steps="ts-tk1"/);
   assert.match(cLog,/data-task-steps="ts-tk2"/);
   assert.match(cLog,/data-cd-id="cd-tk1"/);
   assert.match(cLog,/data-cd-id="cd-tk2"/);
   assert.match(cLog,/1 dosya değişti/);
   assert.match(cLog,/2 dosya değişti/);
-  assert.ok(cLog.indexOf('cd-tk1')<cLog.indexOf('Görev 2 bitti'));
+  assert.ok(cLog.indexOf('Görev 1 bitti')<cLog.indexOf('cd-tk1'),'Değişen dosyalar yanıtın altında olmalı');
+  assert.ok(cLog.indexOf('cd-tk1')<cLog.indexOf('ts-tk1'),'Tamamlanan görev to-do özeti dosya değişikliğinin altında olmalı');
+  assert.ok(cLog.indexOf('ts-tk1')<cLog.indexOf('Görev 2 bitti'),'İlk görevin to-do özeti ikinci görevden önce kapanmalı');
+  assert.ok(cLog.indexOf('cd-tk2')<cLog.indexOf('ts-tk2'),'İkinci görevin to-do özeti kendi dosya değişikliğinin altında olmalı');
+  assert.match(cFixed,/id="todoDock" class="todo-dock-host"><\/div>/,'Biten görevde sabit todoDock boş olmalı');
+  assert.match(cFixed,/id="bgTasksDock"/);
+  assert.ok(cFixed.indexOf('id="todoDock"')<cFixed.indexOf('id="bgTasksDock"'));
 
-  const ncHtml=normalChatView(state,state.normalChats[0],'',{},'');
-  const ncLog=ncHtml.slice(ncHtml.indexOf('id="chatLog"'));
+  const ncHtml=normalChatView(state,state.normalChats[0],'',{bgDockHtml:'<div class="bg-dock">BG</div>'},'');
+  const ncLog=ncHtml.slice(ncHtml.indexOf('id="chatLog"'),ncHtml.indexOf('class="chat-fixed-docks"'));
+  const ncFixed=ncHtml.slice(ncHtml.indexOf('class="chat-fixed-docks"'),ncHtml.indexOf('id="normalComposer"'));
   assert.match(ncLog,/data-task-steps="nts-nr1"/);
   assert.match(ncLog,/data-task-steps="nts-nr2"/);
   assert.match(ncLog,/data-cd-id="ncd-nr1"/);
   assert.match(ncLog,/data-cd-id="ncd-nr2"/);
   assert.match(ncLog,/1\/1 adım/);
   assert.match(ncLog,/1\/2 adım/);
-  assert.ok(ncLog.indexOf('ncd-nr1')<ncLog.indexOf('İkinci bitti'));
+  assert.ok(ncLog.indexOf('İlk bitti')<ncLog.indexOf('ncd-nr1'));
+  assert.ok(ncLog.indexOf('ncd-nr1')<ncLog.indexOf('nts-nr1'),'Tamamlanan Normal CLI to-do özeti değişen dosyaların altında olmalı');
+  assert.ok(ncLog.indexOf('nts-nr1')<ncLog.indexOf('İkinci bitti'));
+  assert.ok(ncLog.indexOf('ncd-nr2')<ncLog.indexOf('nts-nr2'));
+  assert.match(ncFixed,/id="todoDock" class="todo-dock-host"><\/div>/,'Biten Normal CLI oturumunda sabit todoDock boş olmalı');
+
+  // Çalışırken sabit todoDock dolu görünmeli (ikinci görev çalıştığında ayrı canlı liste)
+  const liveState={
+    ...state,
+    running:['tk3'],
+    tasks:[...state.tasks,{id:'tk3',target:'a1',session:'',title:'Görev 3',status:'Çalışıyor',created:now,
+      todos:{agent:'a1',time:now,items:[{text:'Canlı adım 1',status:'completed'},{text:'Canlı adım 2',status:'in_progress'}]}}],
+    normalChatRunning:['nc1'],
+    normalChats:[{...state.normalChats[0],messages:[...state.normalChats[0].messages,
+      {id:'nr3',role:'assistant',running:true,engine:'gemini',time:now,
+        todos:{time:now,items:[{text:'CLI canlı 1',status:'in_progress'},{text:'CLI canlı 2',status:'pending'}]},steps:[]}]}]
+  };
+  const cLiveHtml=chatView(liveState,'a1','',liveState.messages,'',{bgDockHtml:'<div class="bg-dock">BG</div>'},'');
+  const cLiveFixed=cLiveHtml.slice(cLiveHtml.indexOf('class="chat-fixed-docks"'),cLiveHtml.indexOf('id="composer"'));
+  assert.match(cLiveFixed,/Canlı adım 2/);
+  assert.match(cLiveFixed,/1\/2 adım/);
+  assert.match(cLiveFixed,/class="bg-dock"/);
+
+  const ncLiveHtml=normalChatView(liveState,liveState.normalChats[0],'',{bgDockHtml:'<div class="bg-dock">BG</div>'},'');
+  const ncLiveFixed=ncLiveHtml.slice(ncLiveHtml.indexOf('class="chat-fixed-docks"'),ncLiveHtml.indexOf('id="normalComposer"'));
+  assert.match(ncLiveFixed,/CLI canlı 1/);
+  assert.match(ncLiveFixed,/0\/2 adım/);
+  assert.match(ncLiveFixed,/class="bg-dock"/);
 });

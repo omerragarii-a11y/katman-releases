@@ -160,3 +160,119 @@ test('8 kod aracı (Token Optimizer + drona23 dahil, claude-mem hariç) motor ba
  assert.ok(v.project&&Array.isArray(v.project.checks));
  assert.ok(v.global&&Array.isArray(v.global.engines)&&v.global.engines.length===4);
 });
+
+test('scanProject ve unifyProject mevcut graphify indeksini, çift kurulumu ve harici proje hafızasını tekilleştirir',async()=>{
+ const mem=require('../memory.cjs');
+ const {root}=setup(),g=tmp('kt-unify-g-');
+ const gBin=isWin?touch(path.join(g,'graphify.cmd'),'@echo graphify 0.7.10'):touch(path.join(g,'graphify'),'#!/bin/sh\necho 0.7.10');
+ const rBin=isWin?touch(path.join(g,'rtk.cmd'),'@echo rtk 0.38.0'):touch(path.join(g,'rtk'),'#!/bin/sh\necho 0.38.0');
+ if(!isWin){fs.chmodSync(gBin,0o755);fs.chmodSync(rBin,0o755)}
+ // Proje kökünde önceden oluşturulmuş graphify-out grafiği
+ touch(path.join(root,'graphify-out','graph.json'),JSON.stringify({nodes:[{id:'a',label:'App'},{id:'b',label:'Db'}],edges:[{source:'a',target:'b'}]}));
+ touch(path.join(root,'graphify-out','GRAPH_REPORT.md'),'# Graphify Raporu');
+ // Proje içinde rtk için çift (yerel + global) kopya
+ touch(path.join(tools.folder(root,'rtk'),'bin','rtk.exe'),'fake');
+ // Harici proje hafızası (Kavrix Second Brain)
+ touch(path.join(root,'Kavrix-Code','kavrix-second-brain','entries','001-mimari.md'),'---\n"title": "Mimari Karar"\n"type": "karar"\n---\nVeritabanı bağlantısı tek havuzdan yönetilir.');
+
+ const oldPath=process.env.PATH;
+ process.env.PATH=g+path.delimiter+oldPath;
+ try{
+  const scan1=tools.scanProject(root);
+  assert.ok(scan1.existingIndexes.some(x=>x.id==='graphify'&&x.rel==='graphify-out'));
+  assert.ok(scan1.duplicateTools.some(x=>x.id==='rtk'));
+  assert.ok(scan1.externalMemories.some(m=>m.id==='kavrix-brain'&&m.newNotes===1));
+
+  const res=await tools.unifyProject(root,{
+   linkTools:['graphify'],
+   dedupeTools:['rtk'],
+   mergeMemories:['kavrix-brain'],
+   archiveExternal:false
+  });
+
+  // Graphify mevcut graphify-out klasörünü ikinci kopya üretmeden devraldı
+  const gf=res.tools.find(t=>t.id==='graphify');
+  assert.equal(gf.linked,true);
+  assert.equal(gf.hasGraph,true);
+  assert.equal(gf.summary?.nodes,2);
+  assert.equal(gf.summary?.edges,1);
+  assert.equal(fs.existsSync(path.join(tools.folder(root,'graphify'),'kaynak')),false);
+
+  // RTK yerel kopyası temizlendi, tek global kurulumla bağlı kaldı
+  const rtk=res.tools.find(t=>t.id==='rtk');
+  assert.equal(rtk.linked,true);
+  assert.equal(rtk.duplicateInstall,false);
+  assert.equal(rtk.source,'global');
+
+  // Harici hafıza notu Katman Office/hafiza havuzuna tekil olarak aktarıldı
+  const mRead=mem.read(root);
+  assert.equal(mRead.active,true);
+  assert.equal(res.summary.notesImported,1);
+  assert.ok(mRead.notes.some(n=>n.title==='Mimari Karar'&&n.type==='Karar'));
+
+  // İkinci taramada aynı hafıza zaten birleşik görünür
+  const scan2=tools.scanProject(root);
+  assert.equal(scan2.externalMemories.find(m=>m.id==='kavrix-brain')?.alreadyMerged,true);
+ }finally{
+  process.env.PATH=oldPath;
+ }
+});
+
+test('CodeGraph ve Graft sıfırdan indekslendiğinde kaynak kopyası yerine doğrudan proje kökünde çalışır ve istatistik okur',async()=>{
+ const st=tools.parseCodegraphStatus('Index Statistics:\n  Files: 401\n  Nodes: 6.545\n  Edges: 32.963\n');
+ assert.deepEqual(st,{nodes:6545,edges:32963,files:401,status:'indexed'});
+
+ const {root}=setup(),g=tmp('kt-root-idx-');
+ const cgScript=isWin
+  ?touch(path.join(g,'codegraph.cmd'),`@echo off\r\nif "%1"=="--version" (echo codegraph 1.6.2 & exit /b 0)\r\nif "%1"=="status" (echo Files: 12 & echo Nodes: 1.250 & echo Edges: 4.300 & exit /b 0)\r\nif "%1"=="init" (mkdir .codegraph 2>nul & echo db>.codegraph\\codegraph.db & echo init-ok & exit /b 0)\r\nif "%1"=="sync" (echo sync-ok & exit /b 0)\r\n`)
+  :touch(path.join(g,'codegraph'),'#!/bin/sh\nif [ "$1" = "--version" ]; then echo "1.6.2"; exit 0; fi\nif [ "$1" = "status" ]; then printf "Files: 12\\nNodes: 1.250\\nEdges: 4.300\\n"; exit 0; fi\nif [ "$1" = "init" ]; then mkdir -p .codegraph && echo db > .codegraph/codegraph.db; exit 0; fi\nexit 0\n');
+ const grScript=isWin
+  ?touch(path.join(g,'graft.cmd'),`@echo off\r\nif "%1"=="--version" (echo graft 0.18.0 & exit /b 0)\r\nmkdir graft\\.graph 2>nul\r\necho {"nodes":[{"id":"1"}],"edges":[]}>graft\\.graph\\wiring.json\r\necho # Index>graft\\INDEX.md\r\n`)
+  :touch(path.join(g,'graft'),'#!/bin/sh\nif [ "$1" = "--version" ]; then echo "0.18.0"; exit 0; fi\nmkdir -p graft/.graph && printf \'{"nodes":[{"id":"1"}],"edges":[]}\' > graft/.graph/wiring.json && echo "# Index" > graft/INDEX.md\n');
+ if(!isWin){fs.chmodSync(cgScript,0o755);fs.chmodSync(grScript,0o755)}
+
+ const oldPath=process.env.PATH;
+ process.env.PATH=g+path.delimiter+oldPath;
+ try{
+  await tools.install(root,'codegraph');
+  const afterCg=await tools.index(root,'codegraph');
+  const cg=afterCg.find(t=>t.id==='codegraph');
+  assert.equal(fs.existsSync(path.join(root,'.codegraph','codegraph.db')),true,'proje kökünde .codegraph/codegraph.db oluşmalı');
+  assert.equal(fs.existsSync(path.join(tools.folder(root,'codegraph'),'kaynak')),false,'gereksiz kaynak kopyası oluşmamalı');
+  assert.equal(cg.existingIndex,'.codegraph');
+  assert.equal(cg.summary?.nodes,1250);
+  assert.equal(cg.summary?.edges,4300);
+
+  await tools.install(root,'graft');
+  const afterGr=await tools.index(root,'graft');
+  const gr=afterGr.find(t=>t.id==='graft');
+  assert.equal(fs.existsSync(path.join(root,'graft','.graph','wiring.json')),true,'proje kökünde graft/.graph/wiring.json oluşmalı');
+  assert.equal(fs.existsSync(path.join(tools.folder(root,'graft'),'kaynak')),false,'graft için gereksiz kaynak kopyası oluşmamalı');
+  assert.equal(gr.summary?.nodes,1);
+ }finally{
+  process.env.PATH=oldPath;
+ }
+});
+
+test('bulkIndex seçili araçları otomatik bağlayıp proje kökünde toplu indeksler',async()=>{
+ const {root}=setup(),g=tmp('kt-bulk-idx-');
+ const cgScript=isWin
+  ?touch(path.join(g,'codegraph.cmd'),`@echo off\r\nif "%1"=="--version" (echo codegraph 1.6.2 & exit /b 0)\r\nif "%1"=="status" (echo Files: 5 & echo Nodes: 100 & echo Edges: 220 & exit /b 0)\r\nif "%1"=="init" (mkdir .codegraph 2>nul & echo db>.codegraph\\codegraph.db & exit /b 0)\r\n`)
+  :touch(path.join(g,'codegraph'),'#!/bin/sh\nif [ "$1" = "--version" ]; then echo "1.6.2"; exit 0; fi\nif [ "$1" = "status" ]; then printf "Files: 5\\nNodes: 100\\nEdges: 220\\n"; exit 0; fi\nmkdir -p .codegraph && echo db > .codegraph/codegraph.db\n');
+ const grScript=isWin
+  ?touch(path.join(g,'graft.cmd'),`@echo off\r\nif "%1"=="--version" (echo graft 0.18.0 & exit /b 0)\r\nmkdir graft\\.graph 2>nul\r\necho {"nodes":[{"id":"1"},{"id":"2"}],"edges":[{"source":"1","target":"2"}]}>graft\\.graph\\wiring.json\r\necho # Index>graft\\INDEX.md\r\n`)
+  :touch(path.join(g,'graft'),'#!/bin/sh\nif [ "$1" = "--version" ]; then echo "0.18.0"; exit 0; fi\nmkdir -p graft/.graph && printf \'{"nodes":[{"id":"1"},{"id":"2"}],"edges":[{"source":"1","target":"2"}]}\' > graft/.graph/wiring.json && echo "# Index" > graft/INDEX.md\n');
+ if(!isWin){fs.chmodSync(cgScript,0o755);fs.chmodSync(grScript,0o755)}
+
+ const oldPath=process.env.PATH;
+ process.env.PATH=g+path.delimiter+oldPath;
+ try{
+  const res=await tools.bulkIndex(root,['codegraph','graft','rtk']);
+  assert.equal(res.results.length,2,'indekslenebilir olmayan rtk atlanmalı');
+  assert.ok(res.results.every(r=>r.ok));
+  assert.equal(res.tools.find(t=>t.id==='codegraph').summary?.nodes,100);
+  assert.equal(res.tools.find(t=>t.id==='graft').summary?.nodes,2);
+ }finally{
+  process.env.PATH=oldPath;
+ }
+});

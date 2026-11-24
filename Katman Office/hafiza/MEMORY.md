@@ -55,3 +55,11 @@ Sonuç: ok
 Plan: QA doğrulaması
 Tamamlanan işler: qa1
 Sonuç: Lider inceledi ve ekip onayıyla tamamladı.
+
+## Oturum: Ekip görevi · Bağlam
+
+#oturum
+
+Plan: İki adımlı teslimat
+Tamamlanan işler: j1
+Sonuç: Onaylandı

@@ -1,0 +1,897 @@
+/* ===== Yerel Özel Marka Fontları (OFL · %100 Çevrimdışı) ===== */
+@font-face {
+  font-family: 'Syne';
+  font-style: normal;
+  font-weight: 600 800;
+  font-display: block;
+  src: url('fonts/syne-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: 'Syne';
+  font-style: normal;
+  font-weight: 600 800;
+  font-display: block;
+  src: url('fonts/syne-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+@font-face {
+  font-family: 'Unbounded';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: block;
+  src: url('fonts/unbounded-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+@font-face {
+  font-family: 'Unbounded';
+  font-style: normal;
+  font-weight: 400 700;
+  font-display: block;
+  src: url('fonts/unbounded-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* ===== Katman Açılış Animasyonu (Agari Software) ===== */
+.katman-splash {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: grid;
+  place-items: center;
+  background: #0d100e;
+  color: #f1f2e9;
+  overflow: hidden;
+  user-select: none;
+  cursor: pointer;
+  opacity: 1;
+  transform: scale(1);
+  transition: opacity .48s cubic-bezier(.4, 0, .2, 1), transform .48s cubic-bezier(.4, 0, .2, 1);
+}
+
+.katman-splash.is-leaving {
+  opacity: 0;
+  transform: scale(1.022);
+  pointer-events: none;
+}
+
+.ks-bg {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.ks-grid {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, rgba(211, 237, 148, .038) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(211, 237, 148, .038) 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image: radial-gradient(ellipse 66% 62% at 50% 48%, #000 18%, transparent 82%);
+  opacity: 0;
+  transition: opacity .95s ease;
+}
+
+.katman-splash.is-phase-logo .ks-grid {
+  opacity: 1;
+}
+
+.ks-glow {
+  position: absolute;
+  left: 50%;
+  top: 46%;
+  width: 640px;
+  height: 640px;
+  transform: translate(-50%, -50%) scale(.68);
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(173, 214, 122, .16) 0%, rgba(107, 133, 76, .06) 40%, transparent 72%);
+  opacity: 0;
+  transition: opacity 1s cubic-bezier(.22, 1, .36, 1), transform 1.25s cubic-bezier(.22, 1, .36, 1);
+}
+
+.katman-splash.is-phase-logo .ks-glow {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.ks-stage {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 290px;
+}
+
+/* Faz 1: Büyük logo tam ortada açılır.
+   Faz 3: Logo yumuşakça sola kayar, yanında Katman tek tek yazılır. */
+.ks-lockup {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+
+.ks-logo-wrap {
+  width: 148px;
+  height: 154px;
+  flex: 0 0 148px;
+  display: grid;
+  place-items: center;
+  transform: scale(.82);
+  opacity: 0;
+  transition:
+    width .78s cubic-bezier(.22, 1, .36, 1),
+    height .78s cubic-bezier(.22, 1, .36, 1),
+    flex-basis .78s cubic-bezier(.22, 1, .36, 1),
+    transform .82s cubic-bezier(.16, 1, .3, 1),
+    opacity .55s ease;
+  will-change: transform, width;
+}
+
+.katman-splash.is-phase-logo .ks-logo-wrap {
+  transform: scale(1);
+  opacity: 1;
+}
+
+.katman-splash.is-phase-lockup .ks-logo-wrap {
+  width: 112px;
+  height: 116px;
+  flex-basis: 112px;
+  transform: scale(1);
+}
+
+.ks-logo-svg {
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 20px 42px rgba(0, 0, 0, .58));
+}
+
+.ks-layer {
+  opacity: 0;
+  transform: translateY(24px);
+  transition: opacity .58s cubic-bezier(.16, 1, .3, 1), transform .68s cubic-bezier(.16, 1, .3, 1);
+}
+
+.katman-splash.is-phase-logo .ks-layer-1 {
+  opacity: 1;
+  transform: translateY(0);
+  transition-delay: .05s;
+}
+
+.katman-splash.is-phase-logo .ks-layer-2 {
+  opacity: 1;
+  transform: translateY(0);
+  transition-delay: .19s;
+}
+
+.katman-splash.is-phase-logo .ks-layer-3 {
+  opacity: 1;
+  transform: translateY(0);
+  transition-delay: .33s;
+}
+
+.ks-divider {
+  width: 0;
+  height: 76px;
+  margin: 0;
+  background: linear-gradient(180deg, transparent, rgba(211, 237, 148, .5), transparent);
+  opacity: 0;
+  transform: scaleY(.2);
+  transition:
+    width .68s cubic-bezier(.22, 1, .36, 1),
+    margin .68s cubic-bezier(.22, 1, .36, 1),
+    opacity .5s ease .08s,
+    transform .68s cubic-bezier(.22, 1, .36, 1) .08s;
+}
+
+.katman-splash.is-phase-lockup .ks-divider {
+  width: 1px;
+  margin: 0 28px 0 30px;
+  opacity: 1;
+  transform: scaleY(1);
+}
+
+.ks-title-slot {
+  max-width: 0;
+  overflow: hidden;
+  opacity: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  transition:
+    max-width .82s cubic-bezier(.22, 1, .36, 1),
+    opacity .36s ease .08s;
+}
+
+.katman-splash.is-phase-lockup .ks-title-slot {
+  max-width: 440px;
+  opacity: 1;
+}
+
+.ks-title-main {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  font-family: 'Unbounded', 'Bahnschrift', 'Segoe UI', sans-serif;
+  font-size: clamp(40px, 4.6vw, 56px);
+  font-weight: 700;
+  letter-spacing: -.035em;
+  line-height: 1.05;
+  color: #f5f7ef;
+  padding-right: 10px;
+}
+
+/* Harf harf klavyeden yazılıyor hissi: her harf soldan sağa sırayla açılır */
+.ks-char {
+  display: inline-block;
+  max-width: 0;
+  opacity: 0;
+  overflow: hidden;
+  transform: translateY(6px);
+  transition:
+    max-width .16s cubic-bezier(.22, 1, .36, 1),
+    opacity .14s ease,
+    transform .2s cubic-bezier(.22, 1, .36, 1);
+}
+
+.ks-char.is-in {
+  max-width: 1.15em;
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.ks-caret {
+  display: inline-block;
+  width: 3px;
+  height: .88em;
+  margin-left: 4px;
+  border-radius: 2px;
+  background: #d3ed94;
+  box-shadow: 0 0 12px rgba(211, 237, 148, .55);
+  opacity: 0;
+  transition: opacity .28s ease;
+}
+
+.katman-splash.is-typing .ks-caret {
+  opacity: 1;
+  animation: ks-caret-blink .62s steps(2, start) infinite;
+}
+
+.katman-splash.is-typed .ks-caret {
+  animation: none;
+  opacity: 0;
+}
+
+@keyframes ks-caret-blink {
+  0%, 49% { opacity: 1; }
+  50%, 100% { opacity: .12; }
+}
+
+.ks-title-sub {
+  margin-top: 10px;
+  padding-left: 2px;
+  font-family: var(--mono, 'Cascadia Code', Consolas, monospace);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: .38em;
+  color: #c5e386;
+  white-space: nowrap;
+  clip-path: inset(0 100% 0 0);
+  opacity: 0;
+  transition: clip-path .56s cubic-bezier(.22, 1, .36, 1), opacity .35s ease;
+}
+
+.katman-splash.is-sub-in .ks-title-sub {
+  clip-path: inset(0 0 0 0);
+  opacity: 1;
+}
+
+/* Faz 2: Büyük logonun altında özel fontlu, logo gibi tasarlanmış AGARI SOFTWARE */
+.ks-agari-wrap {
+  margin-top: 34px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  max-height: 140px;
+  overflow: hidden;
+  transition:
+    opacity .52s cubic-bezier(.4, 0, .2, 1),
+    transform .66s cubic-bezier(.22, 1, .36, 1),
+    max-height .68s cubic-bezier(.22, 1, .36, 1),
+    margin-top .68s cubic-bezier(.22, 1, .36, 1);
+}
+
+.ks-agari-lockup {
+  display: inline-flex;
+  align-items: center;
+  gap: 18px;
+  padding: 6px 14px;
+  opacity: 0;
+  transform: translateY(26px) scale(.96);
+  transition: transform .78s cubic-bezier(.16, 1, .3, 1), opacity .58s ease;
+}
+
+.katman-splash.is-phase-agari .ks-agari-lockup {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+.ks-agari-emblem {
+  width: 52px;
+  height: 52px;
+  border-radius: 13px;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(150deg, rgba(211, 237, 148, .14), rgba(211, 237, 148, .03));
+  border: 1px solid rgba(211, 237, 148, .32);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .42), inset 0 1px 0 rgba(244, 253, 224, .22);
+  color: #f4f6ee;
+  flex-shrink: 0;
+}
+
+.ks-agari-emblem svg {
+  width: 30px;
+  height: 30px;
+}
+
+.ks-agari-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.ks-agari-primary {
+  font-family: 'Syne', 'Bahnschrift', sans-serif;
+  font-size: clamp(36px, 4.8vw, 54px);
+  font-weight: 800;
+  letter-spacing: .16em;
+  line-height: .94;
+  background: linear-gradient(108deg, #f8faf2 0%, #e5eed9 38%, #d3ed94 52%, #f4f7ee 68%, #c7d7b8 100%);
+  background-size: 230% 100%;
+  background-position: 100% 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 6px 20px rgba(0, 0, 0, .45));
+}
+
+.katman-splash.is-phase-agari .ks-agari-primary {
+  animation: ks-sheen 1.25s cubic-bezier(.22, 1, .36, 1) .18s forwards;
+}
+
+@keyframes ks-sheen {
+  0% { background-position: 100% 0; }
+  100% { background-position: 0% 0; }
+}
+
+.ks-agari-secondary {
+  font-family: 'Unbounded', 'Bahnschrift', sans-serif;
+  font-size: clamp(11px, 1.2vw, 13.5px);
+  font-weight: 500;
+  letter-spacing: .56em;
+  color: #b7cca0;
+  padding-left: 3px;
+}
+
+.ks-agari-rule {
+  margin-top: 14px;
+  width: 280px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(211, 237, 148, .58), transparent);
+  transform: scaleX(0);
+  opacity: 0;
+  transition: transform .78s cubic-bezier(.22, 1, .36, 1) .16s, opacity .52s ease .16s;
+}
+
+.katman-splash.is-phase-agari .ks-agari-rule {
+  transform: scaleX(1);
+  opacity: 1;
+}
+
+.katman-splash.is-phase-lockup .ks-agari-wrap {
+  opacity: 0;
+  transform: translateY(14px);
+  max-height: 0;
+  margin-top: 0;
+}
+
+/* Alt imza & atlama ipucu */
+.ks-footer {
+  position: absolute;
+  bottom: 28px;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  z-index: 2;
+}
+
+.ks-credit {
+  font-family: 'Syne', 'Bahnschrift', sans-serif;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: .34em;
+  color: rgba(206, 224, 186, .7);
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity .62s ease .24s, transform .62s cubic-bezier(.22, 1, .36, 1) .24s;
+}
+
+.katman-splash.is-phase-lockup .ks-credit {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.ks-skip-hint {
+  font-family: var(--mono, 'Cascadia Code', Consolas, monospace);
+  font-size: 10px;
+  letter-spacing: .08em;
+  color: rgba(162, 170, 160, .4);
+}
+
+/* ===== Agari Software Özel Logotype (Hakkında & Başlık) ===== */
+.agari-wordmark {
+  display: inline-flex;
+  align-items: center;
+  gap: 13px;
+  color: #f1f3ea;
+}
+
+.agari-monogram {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  background: linear-gradient(150deg, rgba(211, 237, 148, .14), rgba(211, 237, 148, .03));
+  border: 1px solid rgba(211, 237, 148, .3);
+  box-shadow: inset 0 1px 0 rgba(244, 253, 224, .18);
+  color: #f4f6ee;
+  flex-shrink: 0;
+}
+
+.agari-monogram svg {
+  width: 20px;
+  height: 20px;
+}
+
+.agari-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  line-height: 1;
+}
+
+.agari-name {
+  font-family: 'Syne', 'Bahnschrift', sans-serif;
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: .16em;
+  background: linear-gradient(120deg, #f7f9f0 0%, #dce8cb 58%, #d3ed94 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.agari-sub {
+  font-family: 'Unbounded', 'Bahnschrift', sans-serif;
+  font-size: 9px;
+  font-weight: 500;
+  letter-spacing: .44em;
+  color: #a9be96;
+  padding-left: 1px;
+}
+
+.agari-wordmark.is-card .agari-monogram {
+  width: 46px;
+  height: 46px;
+  border-radius: 12px;
+}
+
+.agari-wordmark.is-card .agari-monogram svg {
+  width: 26px;
+  height: 26px;
+}
+
+.agari-wordmark.is-card .agari-name {
+  font-size: 27px;
+  letter-spacing: .16em;
+}
+
+.agari-wordmark.is-card .agari-sub {
+  font-size: 10.5px;
+  letter-spacing: .48em;
+}
+
+/* ===== Hakkında Sayfası ===== */
+.about-page {
+  max-width: 1080px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding-bottom: 24px;
+}
+
+.ab-hero {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(145deg, #1b211c 0%, #141815 62%, #171d18 100%);
+  border: 1px solid #353f34;
+  border-radius: 14px;
+  padding: 28px 30px 26px;
+}
+
+.ab-hero-grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, rgba(211, 237, 148, .04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(211, 237, 148, .04) 1px, transparent 1px);
+  background-size: 36px 36px;
+  mask-image: radial-gradient(ellipse 85% 90% at 88% 12%, #000 0%, transparent 72%);
+}
+
+.ab-hero-top {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 20px;
+}
+
+.ab-brand-lockup {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.ab-logo-box {
+  width: 62px;
+  height: 64px;
+  display: grid;
+  place-items: center;
+  border-radius: 13px;
+  background: rgba(13, 16, 14, .82);
+  border: 1px solid rgba(211, 237, 148, .24);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, .34);
+  flex-shrink: 0;
+}
+
+.ab-logo-svg {
+  width: 42px;
+  height: 44px;
+}
+
+.ab-logo-svg .ks-layer {
+  opacity: 1;
+  transform: none;
+}
+
+.ab-brand-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.ab-brand-copy h1 {
+  font-family: 'Unbounded', 'Bahnschrift', sans-serif;
+  font-size: 32px;
+  font-weight: 700;
+  letter-spacing: -.03em;
+  line-height: 1.04;
+  color: #f4f6ee;
+}
+
+.ab-ver-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(211, 237, 148, .12);
+  border: 1px solid rgba(211, 237, 148, .28);
+  color: var(--lime);
+}
+
+.ab-brand-kicker {
+  margin-top: 7px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: .16em;
+  color: #a9b8a1;
+}
+
+.ab-studio-badge {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 7px;
+  padding: 12px 18px;
+  border-radius: 12px;
+  background: rgba(11, 14, 12, .72);
+  border: 1px solid rgba(211, 237, 148, .14);
+}
+
+.ab-studio-caption {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: .22em;
+  color: #889684;
+}
+
+.ab-hero-lead {
+  position: relative;
+  z-index: 1;
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid rgba(255, 255, 255, .07);
+  max-width: 78ch;
+  font-size: 15px;
+  line-height: 1.65;
+  color: #dce3d5;
+}
+
+.ab-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1.38fr) minmax(300px, .92fr);
+  gap: 16px;
+  align-items: stretch;
+}
+
+.ab-panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  padding: 24px 26px;
+}
+
+.ab-manifesto {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+
+.ab-manifesto h2 {
+  font-family: 'Syne', 'Bahnschrift', sans-serif;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -.015em;
+  color: #f3f5ec;
+}
+
+.ab-manifesto p {
+  font-size: 13.5px;
+  line-height: 1.72;
+  color: #c5cec0;
+}
+
+.ab-manifesto strong {
+  color: #eef3e6;
+}
+
+.ab-dossier {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  background: linear-gradient(170deg, #1e241f 0%, #191d1a 100%);
+}
+
+.ab-dossier-brand {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.ab-dossier-note {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.ab-specs {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.ab-specs > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, .05);
+}
+
+.ab-specs > div:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.ab-specs dt {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--faint);
+  flex-shrink: 0;
+}
+
+.ab-specs dd {
+  margin: 0;
+  font-size: 12.5px;
+  color: #e4eadc;
+  text-align: right;
+}
+
+.ab-dossier-actions {
+  margin-top: auto;
+  padding-top: 8px;
+}
+
+.ab-replay-btn {
+  width: 100%;
+  justify-content: center;
+  background: rgba(211, 237, 148, .08);
+  border-color: rgba(211, 237, 148, .26);
+  color: var(--lime);
+  font-size: 12.5px;
+}
+
+.ab-replay-btn:hover {
+  background: rgba(211, 237, 148, .15);
+  border-color: rgba(211, 237, 148, .44);
+}
+
+.ab-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ab-section-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.ab-section-head h2 {
+  margin-top: 4px;
+  font-family: 'Syne', 'Bahnschrift', sans-serif;
+  font-size: 20px;
+  font-weight: 700;
+  color: #f2f4eb;
+}
+
+.ab-eng-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.ab-eng-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px 5px 6px;
+  border-radius: 8px;
+  background: #1b201c;
+  border: 1px solid var(--line);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.ab-eng-pill .engine-mark {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+}
+
+.ab-eng-pill .engine-mark .ico {
+  width: 13px;
+  height: 13px;
+}
+
+.ab-eng-pill em {
+  font-style: normal;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--faint);
+}
+
+.ab-eng-pill.is-on {
+  color: #e9efe2;
+  border-color: rgba(211, 237, 148, .24);
+}
+
+.ab-eng-pill.is-on em {
+  color: var(--lime);
+}
+
+.ab-pillars {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.ab-pillar {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: border-color .16s ease, background .16s ease;
+}
+
+.ab-pillar:hover {
+  border-color: #4b5947;
+  background: #232824;
+}
+
+.ab-pillar-ico {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  background: rgba(211, 237, 148, .09);
+  border: 1px solid rgba(211, 237, 148, .22);
+  color: var(--lime);
+}
+
+.ab-pillar h3 {
+  font-size: 15px;
+  font-weight: 620;
+  color: #f1f3ea;
+}
+
+.ab-pillar p {
+  font-size: 13px;
+  line-height: 1.64;
+  color: #b5bfb0;
+}
+
+.ab-colophon {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 14px 4px 2px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--faint);
+}
+
+@media (max-width: 860px) {
+  .ab-split,
+  .ab-pillars {
+    grid-template-columns: 1fr;
+  }
+  .ab-studio-badge {
+    align-items: flex-start;
+  }
+  .ks-title-main {
+    font-size: 36px;
+  }
+}

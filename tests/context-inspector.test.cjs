@@ -94,3 +94,180 @@ test('computeContextSnapshot ve contextInspectorHtml Normal CLI, Bireysel ve Eki
   assert.match(soloHtml, /Otomatik sıkıştırma tamponu/);
   assert.match(soloHtml, /Boş alan/);
 });
+
+test('normalizeContextTelemetry ve contextInspectorHtml tüm motorların gerçek bağlam ve önbellek (cache) değerlerini doğru hesaplar', async () => {
+  const { normalizeContextTelemetry } = require('../engine.cjs');
+  const { computeContextSnapshot, contextInspectorHtml } = await loadCtx();
+
+  // Claude: input + cache_read + cache_creation + output (eklemeli)
+  const cTel = normalizeContextTelemetry('claude', {
+    input_tokens: 4000,
+    cache_read_input_tokens: 116000,
+    cache_creation_input_tokens: 12000,
+    output_tokens: 2000
+  });
+  assert.equal(cTel.contextTokens, 134000);
+  assert.equal(cTel.cacheRead, 116000);
+  assert.equal(cTel.cacheWrite, 12000);
+  assert.equal(cTel.cacheHitPct, 88);
+
+  // Codex (OpenAI): cached_input_tokens input_tokens'ın alt kümesidir (çift sayılmaz!)
+  const xTel = normalizeContextTelemetry('codex', {
+    input_tokens: 50000,
+    cached_input_tokens: 40000,
+    output_tokens: 1000
+  });
+  assert.equal(xTel.contextTokens, 51000);
+  assert.equal(xTel.input, 10000);
+  assert.equal(xTel.cacheRead, 40000);
+  assert.equal(xTel.cacheHitPct, 80);
+
+  // OpenCode: cache.{read,write} + reasoning
+  const oTel = normalizeContextTelemetry('opencode', {
+    input: 3000,
+    output: 500,
+    reasoning: 200,
+    cache: { read: 27000, write: 0 }
+  });
+  assert.equal(oTel.contextTokens, 30700);
+  assert.equal(oTel.cacheRead, 27000);
+  assert.equal(oTel.cacheHitPct, 90);
+
+  // UI'da Gerçek · CLI rozeti, modelUsage contextWindow ve Önbellek (Cache) kartı görünmeli
+  const st = {
+    project: 'C:\\proj',
+    projects: [{ id: 'p1', name: 'Proj', folder: 'C:\\proj' }],
+    engines: {
+      claude: {
+        installed: true,
+        mcp: ['codegraph'],
+        skills: [{ name: 'clean-code' }],
+        plugins: [],
+        footprint: { memoryFiles: [{ name: 'CLAUDE.md', bytes: 4800, tokens: 1264 }], skillsHeaderTokens: 450 }
+      }
+    },
+    agents: [],
+    teams: [],
+    normalChatRunning: [],
+    normalChats: [{
+      id: 'nc-real',
+      title: 'Gerçek telemetri',
+      engine: 'claude',
+      model: 'default',
+      messages: [
+        { id: 'u1', role: 'user', text: 'Analiz et', time: Date.now() },
+        { id: 'a1', role: 'assistant', text: 'Tamam', time: Date.now(), context: { ...cTel, resolvedModel: 'claude-opus-4-6[1m]', contextWindow: 1_000_000, runtimeMcpTools: 14, runtimeSysTools: 16 } }
+      ]
+    }]
+  };
+  const snap = computeContextSnapshot(st, { mode: 'normal', chat: st.normalChats[0] });
+  assert.equal(snap.reported, true);
+  assert.equal(snap.windowSize, 1_000_000);
+  assert.equal(snap.usedTokens, 134000);
+  assert.equal(snap.cache.hitPct, 88);
+  assert.equal(snap.cache.cacheRead, 116000);
+  const html = contextInspectorHtml(st, { mode: 'normal', chat: st.normalChats[0] });
+  assert.match(html, /Gerçek · CLI/);
+  assert.match(html, /claude-opus-4-6\[1m\]/);
+  assert.match(html, /Önbellek \(Cache\)/);
+  assert.match(html, /%88 isabet/);
+  assert.match(html, /116K/);
+  assert.match(html, /CLAUDE\.md/);
+});
+
+test('computeCacheWarmth sıcaklık eşiklerini doğru hesaplar ve tekil/ekip modunda doğru görünür', async () => {
+  const fs = require('node:fs');
+  const { computeCacheWarmth, computeContextSnapshot, contextInspectorHtml } = await loadCtx();
+  const now = 1_700_000_000_000;
+
+  assert.equal(computeCacheWarmth(0, { now }).level, 'idle');
+  assert.equal(computeCacheWarmth(now - 90 * 60_000, { running: true, now }).level, 'live');
+  assert.equal(computeCacheWarmth(now - 2 * 60_000, { now }).level, 'hot');
+  assert.equal(computeCacheWarmth(now - 20 * 60_000, { now }).level, 'warm');
+  assert.equal(computeCacheWarmth(now - 50 * 60_000, { now }).level, 'cooling');
+  assert.equal(computeCacheWarmth(now - 65 * 60_000, { now }).level, 'cold');
+
+  // Normal CLI: tekil ısınma kartı + canlı sıkıştırılıyor rozeti
+  const normalState = {
+    project: 'C:\\proj',
+    projects: [{ id: 'p1', name: 'Proj', folder: 'C:\\proj' }],
+    engines: { claude: { installed: true, mcp: [], skills: [], plugins: [] } },
+    agents: [],
+    teams: [],
+    normalChatRunning: [],
+    normalChats: [{
+      id: 'nc-warm',
+      title: 'Sıcak test',
+      engine: 'claude',
+      model: 'claude-opus-4-6',
+      compaction: { state: 'running', count: 0, lastDoneAt: 0, time: now, source: 'cli' },
+      messages: [
+        { id: 'u1', role: 'user', text: 'Merhaba', time: now - 70 * 60_000 },
+        { id: 'a1', role: 'assistant', text: 'Yanıt', time: now - 68 * 60_000 }
+      ]
+    }]
+  };
+  const nSnap = computeContextSnapshot(normalState, { mode: 'normal', chat: normalState.normalChats[0], now });
+  assert.equal(nSnap.warmth.level, 'cold');
+  assert.equal(nSnap.compaction.state, 'running');
+  const nHtml = contextInspectorHtml(normalState, { mode: 'normal', chat: normalState.normalChats[0], now });
+  assert.match(nHtml, /Isınma durumu/);
+  assert.doesNotMatch(nHtml, /Ekip ısınma durumu/);
+  assert.match(nHtml, /Soğudu/);
+  assert.match(nHtml, /Sıkıştırılıyor…/);
+  assert.match(nHtml, /1 saatlik pencereyi aştığı için soğudu/);
+
+  // Ekip modu: üye bazlı ısınma (Lider soğudu, Geliştirici çalışıyor) + tamamlanmış sıkıştırma kaydı
+  const teamState = {
+    project: 'C:\\proj',
+    projects: [{ id: 'p1', name: 'Proj', folder: 'C:\\proj' }],
+    engines: {
+      claude: { installed: true, mcp: [], skills: [], plugins: [] },
+      codex: { installed: true, mcp: [], skills: [], plugins: [] }
+    },
+    roles: [
+      { id: 'r1', name: 'Takım Lideri', prompt: 'Planla' },
+      { id: 'r2', name: 'Geliştirici', prompt: 'Kodla' }
+    ],
+    agents: [
+      { id: 'a1', name: 'Kerem', engine: 'claude', model: 'claude-opus-4-6', role: 'r1', enabled: true },
+      { id: 'a2', name: 'Mert', engine: 'codex', model: 'gpt-5.4', role: 'r2', enabled: true }
+    ],
+    teams: [{ id: 't1', name: 'Stüdyo', members: ['a1', 'a2'], lead: 'a1' }],
+    sessions: [],
+    tasks: [{
+      id: 'tk1',
+      target: 't1',
+      session: '',
+      title: 'Özellik',
+      status: 'Yapılıyor',
+      created: now - 70 * 60_000,
+      contextByAgent: { a1: { reported: true, contextTokens: 40000, updatedAt: now - 65 * 60_000 } }
+    }],
+    messages: [],
+    feed: [{ id: 'f1', type: 'turn-end', agent: 'a1', task: 'tk1', time: now - 65 * 60_000 }],
+    busy: { a2: { stage: 'Kodluyor', since: now - 10_000 } },
+    running: ['tk1'],
+    compactionState: {
+      [JSON.stringify(['t1', ''])]: { state: 'done', count: 2, lastDoneAt: now - 5 * 60_000, time: now - 5 * 60_000, source: 'ledger', agent: 'a1' }
+    }
+  };
+  const tSnap = computeContextSnapshot(teamState, { mode: 'team', target: 't1', session: '', now });
+  assert.equal(tSnap.memberWarmth.length, 2);
+  assert.equal(tSnap.memberWarmth[0].warmth.level, 'cold');
+  assert.equal(tSnap.memberWarmth[1].warmth.level, 'live');
+  assert.equal(tSnap.compaction.count, 2);
+  const tHtml = contextInspectorHtml(teamState, { mode: 'team', target: 't1', session: '', now });
+  assert.match(tHtml, /Ekip ısınma durumu/);
+  assert.match(tHtml, /Takım Lideri/);
+  assert.match(tHtml, /Kerem/);
+  assert.match(tHtml, /Mert/);
+  assert.match(tHtml, /Çalışıyor/);
+  assert.match(tHtml, /Soğudu/);
+  assert.match(tHtml, /Sıkıştırıldı/);
+  assert.match(tHtml, /\(2×\)/);
+
+  // Bağlam panelinin kaydırılabilir olması için CSS kuralı bulunmalı
+  const css = fs.readFileSync(path.resolve(__dirname, '../ui/chat-studio.css'), 'utf8');
+  assert.match(css, /main\.is-chat\s+\.chat-inspector\s*>\s*\.insp-pane[\s\S]*overflow-y:\s*auto/);
+});

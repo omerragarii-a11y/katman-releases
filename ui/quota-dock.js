@@ -80,18 +80,30 @@ function engineRowHtml(s,engineId){
   const e=s?.engines?.[engineId];
   const q=e?.quota||{};
   const name=SHORT_NAME[engineId]||registry[engineId]?.name||engineId;
-  const hasWindows=engineId==='claude'||engineId==='codex'||Number.isFinite(q.primary?.usedPercent)||Number.isFinite(q.secondary?.usedPercent);
+  const groups=Array.isArray(q.groups)&&q.groups.length?q.groups:null;
+  const hasWindows=engineId==='claude'||engineId==='codex'||engineId==='gemini'||Number.isFinite(q.primary?.usedPercent)||Number.isFinite(q.secondary?.usedPercent)||Boolean(groups);
 
   if(hasWindows){
+    const body=groups&&groups.length>1
+      ?`<div class="dq-subgroups">${groups.map(g=>{
+        const bars=[];
+        if(g.primary)bars.push(miniBar('5s',g.primary,`${g.name} · 5 saatlik limit`));
+        if(g.secondary)bars.push(miniBar('7g',g.secondary,`${g.name} · Haftalık limit`));
+        return `<div class="dq-subgroup" data-dq-group="${esc(g.id)}">
+          <div class="dq-subhead">${esc(g.shortName||g.name)}</div>
+          <div class="dq-meters${bars.length===1?' is-single':''}">${bars.join('')}</div>
+        </div>`;
+      }).join('')}</div>`
+      :`<div class="dq-meters">
+        ${miniBar('5s',q.primary,'5 saatlik limit')}
+        ${miniBar('7g',q.secondary,'Haftalık limit')}
+      </div>`;
     return `<div class="dq-row" data-dq-engine="${esc(engineId)}">
       <div class="dq-row-head">
         <span class="dq-eng">${mark(engineId)}<b>${esc(name)}</b></span>
         ${e?.installed===false?'<span class="dq-tag is-off">Kurulu değil</span>':''}
       </div>
-      <div class="dq-meters">
-        ${miniBar('5s',q.primary,'5 saatlik limit')}
-        ${miniBar('7g',q.secondary,'Haftalık limit')}
-      </div>
+      ${body}
     </div>`;
   }
 

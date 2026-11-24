@@ -191,12 +191,50 @@ function config(id,project) {
   }
   if(['codex','opencode','gemini'].includes(id))skillDirs.push(path.join(home,'.agents/skills'),path.join(project,'.agents/skills'));
   const skills=new Map();
+  let skillsHeaderBytes=0;
   for(const item of skillDirs){
     const [dir,prefix='']=Array.isArray(item)?item:[item];for(const s of names(dir,true)){
-      const f=path.join(dir,s,'SKILL.md'),n=prefix+s;if(validName(n)&&!disabledSkills.has(n)&&!disabledSkills.has(f)&&fs.existsSync(f))skills.set(n,f);
+      const f=path.join(dir,s,'SKILL.md'),n=prefix+s;
+      if(validName(n)&&!disabledSkills.has(n)&&!disabledSkills.has(f)&&fs.existsSync(f)){
+        skills.set(n,f);
+        try{
+          const head=fs.readFileSync(f,'utf8').slice(0,1200);
+          const fm=head.match(/^---[\s\S]*?---/);
+          skillsHeaderBytes+=fm?fm[0].length:Math.min(head.length,240);
+        }catch{}
+      }
     }
   }
-  return {skills:[...skills].map(([name,file])=>({name,file})),plugins:Object.keys(plugins).filter(k=>validName(k)&&plugins[k]!==false&&plugins[k]?.enabled!==false),mcp:Object.keys(mcp).filter(k=>validName(k)&&mcp[k]?.enabled!==false),additionalModels:[...new Set(additionalModels.filter(validName))]};
+  const memCandidates=[
+    ['CLAUDE.md',path.join(project,'CLAUDE.md')],
+    ['AGENTS.md',path.join(project,'AGENTS.md')],
+    ['GEMINI.md',path.join(project,'GEMINI.md')],
+    ['MEMORY.md',path.join(project,'Kavrix-Code','kavrix-second-brain','MEMORY.md')],
+    ['Proje Hafızası',path.join(project,'Katman Office','hafiza','MEMORY.md')],
+    ['~/.claude/CLAUDE.md',path.join(home,'.claude','CLAUDE.md')],
+    ['~/.gemini/GEMINI.md',path.join(home,'.gemini','GEMINI.md')],
+    ['~/.codex/AGENTS.md',path.join(home,'.codex','AGENTS.md')]
+  ];
+  const memoryFiles=[];
+  const seenMem=new Set();
+  for(const [label,fp] of memCandidates){
+    const norm=path.resolve(fp);
+    if(seenMem.has(norm))continue;
+    try{
+      if(fs.existsSync(norm)&&fs.statSync(norm).isFile()){
+        const bytes=fs.statSync(norm).size;
+        seenMem.add(norm);
+        memoryFiles.push({name:label,bytes,tokens:Math.ceil(bytes/3.8)});
+      }
+    }catch{}
+  }
+  return {
+    skills:[...skills].map(([name,file])=>({name,file})),
+    plugins:Object.keys(plugins).filter(k=>validName(k)&&plugins[k]!==false&&plugins[k]?.enabled!==false),
+    mcp:Object.keys(mcp).filter(k=>validName(k)&&mcp[k]?.enabled!==false),
+    additionalModels:[...new Set(additionalModels.filter(validName))],
+    footprint:{memoryFiles,skillsHeaderTokens:Math.ceil(skillsHeaderBytes/3.8)}
+  };
 }
 const liveHandshakes=new Set();
 // Called on app quit so inventory probes never outlive the window.
@@ -206,11 +244,33 @@ function killTree(p){
   if(process.platform==='win32'&&p.pid)spawn('taskkill',['/PID',String(p.pid),'/T','/F'],{windowsHide:true,stdio:'ignore'}).on('error',()=>p.kill());
   else p.kill();
 }
+const STRIP_CHILD_ENV_KEYS=[
+  'ELECTRON_RUN_AS_NODE',
+  'ELECTRON_NO_ATTACH_CONSOLE',
+  'NODE_CHANNEL_FD',
+  'NODE_CHANNEL_SERIALIZATION_MODE',
+  'CLAUDECODE',
+  'CLAUDE_CODE_ENTRYPOINT',
+  'CLAUDE_CODE_SSE_PORT',
+  'CLAUDE_CODE_SESSION_ID'
+];
+// Alt CLI süreçlerinin Electron/üst oturumdan sızan değişkenlerle (ör. CLAUDECODE, ELECTRON_RUN_AS_NODE)
+// çakışıp çıkış kodu 255 vermesini ve etkileşimli pager/kodlama takılmalarını önler.
+function buildChildCliEnv(extraEnv={}){
+  const env={...process.env};
+  for(const k of STRIP_CHILD_ENV_KEYS)delete env[k];
+  if(!env.GIT_TERMINAL_PROMPT)env.GIT_TERMINAL_PROMPT='0';
+  if(!env.GIT_PAGER)env.GIT_PAGER='cat';
+  if(!env.PAGER)env.PAGER='cat';
+  if(!env.PYTHONIOENCODING)env.PYTHONIOENCODING='utf-8';
+  if(!env.PYTHONUTF8)env.PYTHONUTF8='1';
+  return {...env,...extraEnv};
+}
 // Metadata-only handshakes never submit a user message or start a model turn.
 function handshake(id,args,first,receive,timeout=18000){
   const t=resolveTool(id),info={};
   return new Promise(resolve=>{
-    const p=spawn(t.file,[...t.args,...args],{stdio:['pipe','pipe','ignore'],cwd:neutral,windowsHide:true});
+    const p=spawn(t.file,[...t.args,...args],{stdio:['pipe','pipe','ignore'],cwd:neutral,windowsHide:true,env:buildChildCliEnv()});
     // On Windows the CLI is often a .cmd shim: p.kill() would only end cmd.exe and orphan the real node child.
     let done=false;liveHandshakes.add(p);
     const finish=()=>{if(done)return;done=true;liveHandshakes.delete(p);clearTimeout(timer);p.stdin.end();if(p.exitCode===null&&p.pid)killTree(p);resolve(info)};
@@ -254,10 +314,10 @@ function observedQuota(id){
  return Object.fromEntries(Object.entries(data).filter(([,w])=>!w.resetsAt||w.resetsAt>now));
 }
 let claudeQuotaCache={data:null,at:0,next:0,backoff:0,inFlight:null};
-async function claudeQuota({force=false}={}){
+async function claudeQuota({force=false,minAgeMs=15000}={}){
  const now=Date.now();
  if(claudeQuotaCache.inFlight)return claudeQuotaCache.inFlight;
- const allowForce=force&&now>=claudeQuotaCache.backoff&&now-claudeQuotaCache.at>15000;
+ const allowForce=force&&now>=claudeQuotaCache.backoff&&now-claudeQuotaCache.at>minAgeMs;
  if(claudeQuotaCache.data&&now<claudeQuotaCache.next&&!allowForce)return claudeQuotaCache.data;
  const run=(async()=>{
   claudeQuotaCache.next=now+60000;
@@ -303,10 +363,10 @@ async function claudeQuota({force=false}={}){
  return claudeQuotaCache.inFlight;
 }
 let codexQuotaCache={data:null,at:0,inFlight:null};
-async function codexQuota({force=false}={}){
+async function codexQuota({force=false,minAgeMs=12000}={}){
  const now=Date.now();
  if(codexQuotaCache.inFlight)return codexQuotaCache.inFlight;
- if(codexQuotaCache.data&&now-codexQuotaCache.at<(force?12000:45000))return codexQuotaCache.data;
+ if(codexQuotaCache.data&&now-codexQuotaCache.at<(force?minAgeMs:45000))return codexQuotaCache.data;
  if(!resolveTool('codex'))return codexQuotaCache.data;
  const run=handshake('codex',['app-server'],rpc(1,'initialize',{clientInfo:{name:'katman',title:'Katman',version:'1.0.0'},capabilities:{experimentalApi:true}}),(m,info,send)=>{
   if(m.id===1&&m.result){send({jsonrpc:'2.0',method:'initialized'});send(rpc(2,'account/rateLimits/read',{}));return}
@@ -317,6 +377,71 @@ async function codexQuota({force=false}={}){
  }).catch(()=>codexQuotaCache.data);
  codexQuotaCache.inFlight=run.finally(()=>{codexQuotaCache.inFlight=null});
  return codexQuotaCache.inFlight;
+}
+function agyGroupLabel(name){
+ const n=String(name||'').trim();
+ if(/claude|gpt/i.test(n))return {id:'claude-gpt',name:'Claude & GPT',shortName:'Claude/GPT'};
+ if(/argon/i.test(n))return {id:'argon',name:'Gemini 4 Argon',shortName:'Argon'};
+ if(/gemini/i.test(n))return {id:'gemini',name:'Gemini Modelleri',shortName:'Gemini'};
+ const slug=n.toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'')||'grup';
+ return {id:slug,name:n||'Model grubu',shortName:n.slice(0,14)||'Grup'};
+}
+function parseAgyUsage(raw,now=Date.now()){
+ const text=String(raw||'').trim();
+ if(!text)return null;
+ const s=text.indexOf('{'),e=text.lastIndexOf('}');
+ if(s<0||e<=s)return null;
+ let doc;try{doc=JSON.parse(text.slice(s,e+1))}catch{return null}
+ const rawGroups=doc?.command?.data?.groups;
+ const groups=[];
+ if(Array.isArray(rawGroups)){
+  for(const g of rawGroups){
+   const meta=agyGroupLabel(g?.name);
+   const entry={id:meta.id,name:meta.name,shortName:meta.shortName,rawName:String(g?.name||''),description:String(g?.description||'')};
+   for(const b of Array.isArray(g?.buckets)?g.buckets:[]){
+    const rem=b?.remaining_fraction;
+    if(typeof rem!=='number'||!Number.isFinite(rem))continue;
+    const clamped=Math.min(1,Math.max(0,rem));
+    const usedPercent=Math.round((1-clamped)*1000)/10;
+    const remainingPercent=Math.round(clamped*1000)/10;
+    const wStr=String(b?.window||b?.id||b?.name||'').toLowerCase();
+    const is5h=/5h|five.?hour|5.?hour/.test(wStr);
+    const isWeekly=/week|7d|seven.?day/.test(wStr);
+    if(!is5h&&!isWeekly)continue;
+    const rt=typeof b?.reset_time==='string'?Math.floor(Date.parse(b.reset_time)/1000):typeof b?.reset_time==='number'?b.reset_time:undefined;
+    const win={usedPercent,remainingPercent,windowDurationMins:is5h?300:10080,resetsAt:Number.isFinite(rt)?rt:undefined,observedAt:now};
+    if(is5h)entry.primary=win;
+    else entry.secondary=win;
+   }
+   if(entry.primary||entry.secondary)groups.push(entry);
+  }
+ }
+ if(!groups.length)return null;
+ const main=groups.find(g=>g.id==='gemini')||groups.find(g=>g.primary&&g.secondary)||groups[0];
+ const out={groups};
+ if(main.primary)out.primary=main.primary;
+ if(main.secondary)out.secondary=main.secondary;
+ return out;
+}
+let geminiQuotaCache={data:null,at:0,inFlight:null};
+async function geminiQuota({force=false,minAgeMs=12000}={}){
+ const now=Date.now();
+ if(geminiQuotaCache.inFlight)return geminiQuotaCache.inFlight;
+ if(geminiQuotaCache.data&&now-geminiQuotaCache.at<(force?minAgeMs:60000))return geminiQuotaCache.data;
+ if(!resolveTool('gemini'))return geminiQuotaCache.data;
+ const run=call('gemini',['-p','/usage','--output-format','json','--print-timeout','15s'],{cwd:neutral,timeout:20000}).then(raw=>{
+  const parsed=parseAgyUsage(raw);
+  if(parsed){
+   geminiQuotaCache.data=parsed;geminiQuotaCache.at=Date.now();
+   const flat={};
+   if(parsed.primary)flat.primary=parsed.primary;
+   if(parsed.secondary)flat.secondary=parsed.secondary;
+   if(Object.keys(flat).length)observedQuotas.set('gemini',{...observedQuota('gemini'),...flat});
+  }
+  return geminiQuotaCache.data;
+ }).catch(()=>geminiQuotaCache.data);
+ geminiQuotaCache.inFlight=run.finally(()=>{geminiQuotaCache.inFlight=null});
+ return geminiQuotaCache.inFlight;
 }
 async function codexInfo(project){
   const seen=new Set();
@@ -420,8 +545,10 @@ async function inspect(id,project,{refreshModels=false}={}){
     } catch { result.auth||='Doğrulanamadı' }
   }
   if(id==='gemini'){
-    // Antigravity modelleri yalnız `agy models` listesinden gelir; Gemini CLI takma adları (auto/pro/flash) burada geçersizdir.
-    Object.assign(result,await geminiInfo());
+    // Antigravity modelleri yalnız `agy models` listesinden gelir; kota `agy -p /usage --output-format json` ile alınır.
+    const [gInfo,gQuota]=await Promise.all([geminiInfo(),geminiQuota().catch(()=>null)]);
+    Object.assign(result,gInfo);
+    if(gQuota)result.quota=gQuota;
   }
   if(id==='opencode'){
     try{result.models=(await call(id,['models'],{cwd:neutral,timeout:35000,maxBuffer:20*1024*1024})).split(/\r?\n/).map(s=>s.trim()).filter(s=>/^[\w.-]+\/\S+$/.test(s)).map(mid=>({id:mid,name:formatModelLabel(mid),provider:mid.split('/')[0],efforts:[...OPENCODE_DEFAULT_EFFORTS]}))}catch{}
@@ -477,6 +604,7 @@ function invocation(agent,prompt,project,files=[]){
     if(offPlugins.length)settings.enabledPlugins=Object.fromEntries(offPlugins.map(n=>[n,false]));
     if(fast==='fast')settings.fastMode=true;
     flags.push('--settings',JSON.stringify(settings));
+    if(agent.systemHint&&!agent.schema)flags.push('--append-system-prompt',String(agent.systemHint).slice(0,2000));
     if(deny.length)flags.push('--disallowedTools',...deny);
   }else if(id==='gemini'){
     // Antigravity (agy): görev stdin'den tek NDJSON "user" mesajı olarak okunur; uzun metin argümanla geçmez.
@@ -509,9 +637,9 @@ function invocation(agent,prompt,project,files=[]){
   return {flags,prompt,extraEnv,policy,schema:id==='codex'&&agent.schema?agent.schema:null};
 }
 const TEST_COMMAND=/\b(jest|vitest|mocha|pytest|playwright|node\s+--test|(npm|pnpm|yarn|bun)\s+(run\s+)?test|go\s+test|cargo\s+test|dotnet\s+test)\b/i;
-const READ_TOOL=/^(read|read_file|grep|glob|ls|list|view|find|search|websearch|web_search|webfetch|fetch|mcp)\b/i;
-const WRITE_TOOL=/^(edit|multiedit|write|write_file|apply_patch|patch|replace|notebookedit|create)\b/i;
-const COMMAND_TOOL=/^(bash|shell|command_execution|run_shell_command|command|exec|powershell|terminal)\b/i;
+const READ_TOOL=/^(read|read_file|view_file|view_file_outline|view_code_item|grep|grep_search|glob|ls|list|list_dir|view|find|find_by_name|search|websearch|web_search|webfetch|fetch|mcp)\b/i;
+const WRITE_TOOL=/^(edit|edit_file|multiedit|write|write_file|write_to_file|replace_file_content|multi_replace_file_content|apply_patch|patch|replace|notebookedit|create)\b/i;
+const COMMAND_TOOL=/^(bash|shell|command_execution|run_shell_command|run_command|command|exec|powershell|terminal)\b/i;
 function activityKind(text){
   const line=String(text||'').split('\n')[0].trim(),tool=line.split(' · ')[0].trim();
   if(!line||/^yanıt hazırlanıyor/i.test(line))return 'düşünüyor';
@@ -528,8 +656,59 @@ const TODO_STATUS={
   completed:'completed',done:'completed',finished:'completed',
   cancelled:'cancelled',canceled:'cancelled',skipped:'cancelled',failed:'cancelled'
 };
-const TODO_TOOL_RE=/^(todowrite|todo_write|write_todos|update_steps|update_plan)$/i;
+const TODO_TOOL_RE=/^(todowrite|todo_write|write_todos|update_steps|update_plan|taskcreate|taskupdate|task_create|task_update)$/i;
+const TASK_ITEM_TOOL_RE=/^(taskcreate|taskupdate|task_create|task_update)$/i;
 const FOCUS_TOOL_RE=/^(update_focus|set_focus)$/i;
+function extractMarkdownTodos(text){
+  const lines=String(text||'').split(/\r?\n/);
+  const items=[];
+  for(const raw of lines){
+    const m=/^\s*(?:[-*+]|\d+\.)\s+\[([ xX~/-])\]\s+(.+?)\s*$/.exec(raw);
+    if(!m)continue;
+    const mark=m[1].toLowerCase();
+    const status=mark==='x'?'completed':(mark==='~'||mark==='-'||mark==='/')?'in_progress':'pending';
+    const txt=m[2].replace(/\*\*/g,'').trim().slice(0,240);
+    if(txt)items.push({text:txt,status});
+    if(items.length>=MAX_TODOS)break;
+  }
+  return items.length>=2?items:undefined;
+}
+function applyClaudeTaskTools(content,taskState){
+  if(!Array.isArray(content)||!taskState)return {todos:undefined,focus:''};
+  let touched=false,focus='';
+  for(const x of content){
+    if(x?.type!=='tool_use')continue;
+    const n=String(x.name||'').toLowerCase();
+    if(!TASK_ITEM_TOOL_RE.test(n))continue;
+    const inp=x.input||{};
+    if(n==='taskcreate'||n==='task_create'){
+      const id=String(inp.taskId||inp.id||++taskState.seq);
+      const text=String(inp.subject||inp.title||inp.description||'').trim().slice(0,240);
+      if(text){
+        taskState.items.set(id,{id,text,status:normalizeTodoStatus(inp.status),activeForm:String(inp.activeForm||'').trim()});
+        touched=true;
+      }
+    }else if(n==='taskupdate'||n==='task_update'){
+      const id=String(inp.taskId||inp.id||'');
+      const cur=taskState.items.get(id)||[...taskState.items.values()].find(it=>it.status==='in_progress'||it.status==='pending');
+      if(cur){
+        if(String(inp.status||'').toLowerCase()==='deleted'){
+          taskState.items.delete(cur.id);
+        }else{
+          if(inp.status)cur.status=normalizeTodoStatus(inp.status);
+          if(inp.subject||inp.title)cur.text=String(inp.subject||inp.title).trim().slice(0,240);
+          if(inp.activeForm)cur.activeForm=String(inp.activeForm).trim();
+          if(cur.status==='in_progress'&&cur.activeForm)focus=cur.activeForm.slice(0,140);
+        }
+        touched=true;
+      }
+    }
+  }
+  if(!touched)return {todos:undefined,focus:''};
+  const list=[...taskState.items.values()].slice(0,MAX_TODOS).map(({text,status})=>({text,status}));
+  if(!focus)focus=focusFromTodos([...taskState.items.values()]);
+  return {todos:list.length?list:undefined,focus};
+}
 function normalizeTodoStatus(raw,completedFlag){
   if(completedFlag===true)return 'completed';
   const k=String(raw||'').trim().toLowerCase().replace(/[\s-]+/g,'_');
@@ -561,6 +740,64 @@ function claudeFocus(content){
 const isTest=cmd=>typeof cmd==='string'&&TEST_COMMAND.test(cmd);
 const SHELL_EXIT=/exit code:?\s*(-?\d+)/i;
 const AGY_EXIT=/exited with code\s*(-?\d+)/i;
+function lineCount(str){
+  const s=String(str||'');
+  if(!s)return 0;
+  return s.split(/\r?\n/).length;
+}
+function editDiffTag(input){
+  if(!input||typeof input!=='object')return '';
+  if(Array.isArray(input.edits)&&input.edits.length){
+    let add=0,del=0;
+    for(const ed of input.edits){
+      const o=ed?.old_string??ed?.oldString??ed?.target??ed?.Target??'';
+      const n=ed?.new_string??ed?.newString??ed?.replacement??ed?.Replacement??'';
+      if(o||n){del+=lineCount(o);add+=lineCount(n)}
+    }
+    if(add||del)return ` (+${add} -${del})`;
+  }
+  const oldStr=input.old_string??input.oldString??input.Target??input.target_content??input.TargetContent;
+  const newStr=input.new_string??input.newString??input.Replacement??input.replacement_content??input.ReplacementContent;
+  if(oldStr!==undefined||newStr!==undefined){
+    const del=lineCount(oldStr),add=lineCount(newStr);
+    if(add||del)return ` (+${add} -${del})`;
+  }
+  const content=input.content??input.Content??input.CodeContent;
+  if(typeof content==='string'&&content.length){
+    return ` (+${lineCount(content)})`;
+  }
+  return '';
+}
+function readRangeTag(input){
+  if(!input||typeof input!=='object')return '';
+  const start=Number(input.StartLine??input.start_line??input.offset);
+  const end=Number(input.EndLine??input.end_line);
+  const limit=Number(input.limit);
+  if(Number.isFinite(start)&&start>0){
+    if(Number.isFinite(end)&&end>=start)return `#L${start}-${end}`;
+    if(Number.isFinite(limit)&&limit>0)return `#L${start}-${start+limit-1}`;
+    return `#L${start}`;
+  }
+  return '';
+}
+function formatToolActivity(name,input){
+  const n=String(name||'').trim();
+  const p=input&&typeof input==='object'?input:{};
+  const filePath=p.file_path||p.filePath||p.TargetFile||p.AbsolutePath||p.Path||p.path||p.file||'';
+  if(/^(edit|multiedit|write|write_file|edit_file|replace_file_content|multi_replace_file_content|apply_patch|patch|replace|notebookedit|create)/i.test(n)){
+    const diff=editDiffTag(p);
+    const tgt=filePath||p.description||'';
+    return [n,(tgt?String(tgt)+diff:diff.trim())].filter(Boolean).join(' · ');
+  }
+  if(/^(read|read_file|view_file|view)/i.test(n)){
+    const rng=readRangeTag(p);
+    const tgt=filePath||p.description||'';
+    return [n,tgt?String(tgt)+rng:''].filter(Boolean).join(' · ');
+  }
+  const primary=filePath||p.command||p.CommandLine||p.code||p.query||p.Query||p.pattern||p.Pattern||p.url||p.Url||p.symbol||p.DirectoryPath||p.SearchPath||p.description||p.toolSummary||'';
+  const clean=String(primary||'').replace(/\s+/g,' ').trim().slice(0,220);
+  return [n,clean].filter(Boolean).join(' · ');
+}
 // Antigravity araç/düşünme olayı → etkinlik, to-do listesi ve canlı odak satırı.
 function agyActivity(u){
   if(u.state==='ACTIVE'&&(u.step_type==='thinking'||u.step_type==='reasoning'))return 'Yanıt hazırlanıyor';
@@ -568,7 +805,7 @@ function agyActivity(u){
   const name=String(u.tool_name||'');
   if(TODO_TOOL_RE.test(name)||FOCUS_TOOL_RE.test(name))return '';
   const p=u.tool_info?.parameters||{};
-  return [name,p.Path||p.FilePath||p.TargetFile||p.AbsolutePath||p.DirectoryPath||p.SearchPath||p.CommandLine||p.Query||p.Pattern||p.Url].filter(Boolean).join(' · ');
+  return formatToolActivity(name,p);
 }
 function agyTodosAndFocus(u){
   if(u.step_type!=='tool')return {todos:undefined,focus:''};
@@ -582,13 +819,27 @@ function agyTodosAndFocus(u){
   }
   return {todos:undefined,focus:''};
 }
+function cleanSayText(raw){
+  const t=String(raw||'').trim();
+  if(!t||t.length<4)return '';
+  if((t.startsWith('{')&&t.endsWith('}'))||(t.startsWith('[')&&t.endsWith(']')))return '';
+  return t.slice(0,2400);
+}
 function agyDecode(e){
   const r=e.event==='result'?e.result||{}:null;
   const u=e.event==='step_update'?e.step_update||{}:{};
   const {todos,focus}=e.event==='step_update'?agyTodosAndFocus(u):{todos:undefined,focus:''};
+  const stepType=String(u.step_type||'').toLowerCase();
+  let say='';
+  if(e.event==='step_update'&&['message','text','assistant','say','narration','response'].includes(stepType)){
+    say=cleanSayText(u.text||u.message||u.content||u.step_info?.text||'');
+  }else if(e.event==='message'||e.event==='assistant'){
+    const rawMsg=typeof e.message==='string'?e.message:(e.message?.content||e.text||e.content||'');
+    say=cleanSayText(Array.isArray(rawMsg)?rawMsg.map(x=>x?.text||'').join('\n'):rawMsg);
+  }
   const denied=r&&!r.response&&Array.isArray(r.denied_actions)&&r.denied_actions.length?'Antigravity izin verilmeyen işlemi atladı: '+r.denied_actions.map(x=>x.action||x.permission||JSON.stringify(x)).join(', ').slice(0,300):null;
   const error=r?(r.status!=='SUCCESS'?r.error||'Antigravity görevi tamamlayamadı.':denied):e.event==='error'?e.error?.message||e.message||'Antigravity hatası.':null;
-  return {response:r?.response||'',usage:r?.usage,activity:e.event==='step_update'?agyActivity(u):'',todos,focus:focus||undefined,error};
+  return {response:r?.response||'',say,usage:r?.usage,activity:e.event==='step_update'?agyActivity(u):'',todos,focus:focus||undefined,error};
 }
 function testResult(id,e,pending){
   if(id==='codex'){
@@ -624,22 +875,25 @@ function decode(id,e){
     const todos=planRaw?normalizeTodos(planRaw):undefined;
     const focus=String((e.type==='turn/plan/updated'?e.explanation:'')||(item.type==='reasoning'?(Array.isArray(item.summary)?item.summary.map(x=>x?.text||x).join(' '):item.summary):'')||focusFromTodos(planRaw)||'').replace(/\s+/g,' ').trim().slice(0,140)||undefined;
     const activity=label&&arg?label+' · '+arg:(item.type==='reasoning'&&e.type==='item.started'?'Yanıt hazırlanıyor':undefined);
-    return {response,usage:e.usage,activity,todos,focus,error:e.type==='turn.failed'?e.error?.message:null};
+    const say=response?cleanSayText(response):'';
+    return {response,say,usage:e.usage,activity,todos,focus,error:e.type==='turn.failed'?e.error?.message:null};
   }
   if(id==='claude'){
     const content=Array.isArray(e.message?.content)?e.message.content:[];
     const {todos,focus:todoFocus}=claudeTodos(content);
     const focus=claudeFocus(content)||todoFocus||undefined;
-    const activity=content.filter(x=>x.type==='tool_use'&&!TODO_TOOL_RE.test(String(x.name||''))&&!FOCUS_TOOL_RE.test(String(x.name||''))).map(x=>[x.name,x.input?.file_path||x.input?.path||x.input?.command||x.input?.query||x.input?.pattern||x.input?.url].filter(Boolean).join(' · ')).join('\n');
-    return {response:e.type==='result'?(e.structured_output&&typeof e.structured_output==='object'?JSON.stringify(e.structured_output):e.result):'',usage:e.usage,todos,focus,activity,error:e.is_error?e.result||e.subtype:null};
+    const activity=content.filter(x=>x.type==='tool_use'&&!TODO_TOOL_RE.test(String(x.name||''))&&!FOCUS_TOOL_RE.test(String(x.name||''))).map(x=>formatToolActivity(x.name,x.input)).join('\n');
+    const say=e.type==='assistant'?cleanSayText(content.filter(x=>x?.type==='text'&&String(x.text||'').trim()).map(x=>String(x.text).trim()).join('\n\n')):'';
+    return {response:e.type==='result'?(e.structured_output&&typeof e.structured_output==='object'?JSON.stringify(e.structured_output):e.result):'',say,usage:e.usage,todos,focus,activity,error:e.is_error?e.result||e.subtype:null};
   }
   if(id==='gemini')return agyDecode(e);
   const toolName=String(e.part?.tool||''),toolIn=e.part?.state?.input||{};
   const openRaw=e.type==='tool_use'&&TODO_TOOL_RE.test(toolName)?(toolIn.todos||toolIn.steps||toolIn.plan):null;
   const openTodos=openRaw?normalizeTodos(openRaw):undefined;
   const openFocus=(e.type==='tool_use'&&FOCUS_TOOL_RE.test(toolName)?String(toolIn.focus||''):focusFromTodos(openRaw)).trim().slice(0,140)||undefined;
-  const openActivity=e.type==='tool_use'&&!TODO_TOOL_RE.test(toolName)&&!FOCUS_TOOL_RE.test(toolName)?[toolName,e.part?.state?.title||toolIn.filePath||toolIn.path||toolIn.command||toolIn.pattern].filter(Boolean).join(' · '):'';
-  return {response:e.type==='text'?e.part?.text:'',usage:e.type==='step_finish'?e.part?.tokens:null,todos:openTodos,focus:openFocus,activity:openActivity,error:e.type==='error'?e.error?.data?.message||e.error?.name:null};
+  const openActivity=e.type==='tool_use'&&!TODO_TOOL_RE.test(toolName)&&!FOCUS_TOOL_RE.test(toolName)?formatToolActivity(toolName,{...toolIn,...(e.part?.state?.title&&!toolIn.filePath&&!toolIn.path&&!toolIn.command?{description:e.part.state.title}:{})}):'';
+  const openSay=e.type==='text'?cleanSayText(e.part?.text):'';
+  return {response:e.type==='text'?e.part?.text:'',say:openSay,usage:e.type==='step_finish'?e.part?.tokens:null,todos:openTodos,focus:openFocus,activity:openActivity,error:e.type==='error'?e.error?.data?.message||e.error?.name:null};
 }
 // CLI yaşam döngüsü adımları (başlatıldı / yükledi / gerçek model / token / araç hatası). Yalnız bilgi amaçlı.
 const kTok=n=>{n=Number(n)||0;return n>=1000?(n/1000).toFixed(1)+'k':String(n)};
@@ -647,7 +901,7 @@ function tokenLine(u,tail){
   if(!u||typeof u!=='object')return '';
   const input=u.input_tokens??u.input,out=u.output_tokens??u.output;
   if(input==null&&out==null)return '';
-  const read=u.cache_read_input_tokens??u.cached_input_tokens??u.cache?.read,write=u.cache_creation_input_tokens??u.cache?.write;
+  const read=u.cache_read_input_tokens??u.cache_read_tokens??u.cached_input_tokens??u.cache?.read,write=u.cache_creation_input_tokens??u.cache_write_tokens??u.cache?.write;
   const cache=read!=null||write!=null?' (önbellek: '+kTok(read)+' okuma, '+kTok(write)+' yazma)':'';
   return 'Token kullanımı: '+kTok(input)+' girdi'+cache+' · '+kTok(out)+' çıktı · '+tail;
 }
@@ -665,7 +919,14 @@ function cliInfo(agent,e,state){
     }
     if(e.type==='assistant'&&e.message?.usage&&e.message.id!==state.usageId){state.usageId=e.message.id;const line=tokenLine(e.message.usage,'ara değer');if(line)info('Token (ara)',line,true)}
     if(e.type==='result'){const line=tokenLine(e.usage,typeof e.total_cost_usd==='number'?'$'+e.total_cost_usd.toFixed(3):'son');if(line)info('Token kullanımı',line)}
-    if(e.type==='system'&&e.subtype==='compact_boundary')info('Bağlam sıkıştırıldı','Bağlam otomatik olarak sıkıştırıldı');
+    if(e.type==='system'&&e.subtype==='status'&&/compact/i.test(String(e.status||e.message||''))){
+      info('Bağlam sıkıştırılıyor','Bağlam otomatik olarak sıkıştırılıyor',true);
+      out.push({compaction:{state:'running',time:Date.now(),source:'cli'}});
+    }
+    if(e.type==='system'&&e.subtype==='compact_boundary'){
+      info('Bağlam sıkıştırıldı','Bağlam otomatik olarak sıkıştırıldı');
+      out.push({compaction:{state:'done',time:Date.now(),source:'cli'}});
+    }
     const content=Array.isArray(e.message?.content)?e.message.content:[];
     if(e.type==='assistant'&&content.some(x=>x?.type==='thinking'||x?.type==='redacted_thinking'))out.push('Yanıt hazırlanıyor');
     else if(e.type==='assistant'&&content.some(x=>x?.type==='text'&&String(x.text||'').trim())&&!content.some(x=>x?.type==='tool_use'))info('Yanıt yazıyor','Yanıt oluşturuluyor',true);
@@ -673,12 +934,32 @@ function cliInfo(agent,e,state){
       const body=Array.isArray(x.content)?x.content.map(c=>c?.text||'').join(' '):String(x.content||'');
       info('Araç başarısız','Araç başarısız: '+body.replace(/\s+/g,' ').trim().slice(0,300));
     }
+  }else if(agent.engine==='codex'&&e.type==='item.completed'){
+    const item=e.item||{};
+    if(item.type==='command_execution'&&item.exit_code!=null&&item.exit_code!==0&&!isTest(item.command)){
+      const detail=String(item.aggregated_output||item.output||item.command||'').replace(/\s+/g,' ').trim().slice(0,260);
+      info('Araç başarısız','Araç başarısız: Çıkış kodu '+item.exit_code+(detail?' · '+detail:''));
+    }else if(item.type==='mcp_tool_call'&&item.error){
+      const errTxt=String(item.error?.message||item.error||'').replace(/\s+/g,' ').trim().slice(0,260);
+      info('Araç başarısız','Araç başarısız: '+errTxt);
+    }
+  }else if(agent.engine==='gemini'&&e.event==='step_update'){
+    const u=e.step_update||{};
+    if(u.step_type==='tool'&&(u.state==='ERROR'||u.state==='DENIED')&&!isTest(u.tool_info?.parameters?.CommandLine)){
+      const detail=String(u.tool_info?.error||u.tool_info?.output||u.tool_name||'').replace(/\s+/g,' ').trim().slice(0,260);
+      info('Araç başarısız','Araç başarısız: '+(detail||(u.state==='DENIED'?'İzin reddedildi':'Araç çalıştırılamadı')));
+    }
+  }else if(agent.engine==='opencode'&&e.type==='tool_use'&&e.part?.state?.status==='error'&&!isTest(e.part?.state?.input?.command)){
+    const detail=String(e.part?.state?.error||e.part?.state?.output||e.part?.tool||'').replace(/\s+/g,' ').trim().slice(0,260);
+    info('Araç başarısız','Araç başarısız: '+(detail||'Araç çalıştırılamadı'));
   }else if(e.type==='turn.completed'||e.type==='step_finish'){
     const line=tokenLine(e.usage||e.part?.tokens,'ara değer');if(line)info('Token (ara)',line,true);
-  }else if(e.type==='contextCompaction'||e.type==='session.compaction.started'||e.item?.type==='context_compaction'){
+  }else if(e.type==='contextCompaction'||e.type==='session.compaction.started'||(e.type!=='item.completed'&&e.item?.type==='context_compaction')){
     info('Bağlam sıkıştırılıyor','Bağlam sıkıştırılıyor',true);
-  }else if(e.type==='session.compaction.completed'){
+    out.push({compaction:{state:'running',time:Date.now(),source:'cli'}});
+  }else if(e.type==='session.compaction.completed'||(e.type==='item.completed'&&e.item?.type==='context_compaction')){
     info('Bağlam sıkıştırıldı','Bağlam sıkıştırıldı',true);
+    out.push({compaction:{state:'done',time:Date.now(),source:'cli'}});
   }else if(e.type==='item/agentMessage/delta'||e.type==='session.text.delta'){
     info('Yanıt yazıyor','Yanıt yazıyor',true);
   }else if(e.type==='session.reasoning.started'||e.type==='session.reasoning.delta'){
@@ -687,6 +968,7 @@ function cliInfo(agent,e,state){
   return out;
 }
 const DEFAULT_TOOL_IDLE_MS=6*60*1000;
+const DEFAULT_TOOL_HARD_MS=15*60*1000;
 const DEFAULT_THINK_IDLE_MS=8*60*1000;
 const DEFAULT_WARN_IDLE_MS=2*60*1000;
 const DEFAULT_RESULT_GRACE_MS=4000;
@@ -717,11 +999,73 @@ function formatIdleMinutes(ms){
   return Math.max(1,Math.round(sec/60))+' dakikadır';
 }
 
+// CLI usage nesnesinden motor-doğru bağlam ve önbellek (cache) telemetrisi çıkarır.
+function normalizeContextTelemetry(engine,u,prev={}){
+  if(!u||typeof u!=='object')return null;
+  const num=v=>Number.isFinite(Number(v))?Math.max(0,Math.round(Number(v))):0;
+  let input=0,output=0,cacheRead=0,cacheWrite=0,reasoning=0,contextTokens=0;
+  if(engine==='claude'){
+    input=num(u.input_tokens??u.input);
+    output=num(u.output_tokens??u.output);
+    cacheRead=num(u.cache_read_input_tokens??u.cacheReadInputTokens??u.cache?.read);
+    cacheWrite=num(u.cache_creation_input_tokens??u.cacheCreationInputTokens??u.cache?.write);
+    // Anthropic API: input_tokens + cache_read + cache_creation = toplam girdi bağlamı
+    contextTokens=input+cacheRead+cacheWrite+output;
+  }else if(engine==='codex'){
+    const totalIn=num(u.input_tokens??u.input??u.prompt_tokens);
+    output=num(u.output_tokens??u.output??u.completion_tokens);
+    cacheRead=Math.min(totalIn,num(u.cached_input_tokens??u.cache_read_input_tokens??u.prompt_tokens_details?.cached_tokens));
+    input=Math.max(0,totalIn-cacheRead);
+    // OpenAI/Codex API: cached_input_tokens, input_tokens'ın alt kümesidir (çift sayılmaz)
+    contextTokens=totalIn+output;
+  }else if(engine==='opencode'){
+    input=num(u.input??u.input_tokens);
+    output=num(u.output??u.output_tokens);
+    reasoning=num(u.reasoning);
+    cacheRead=num(u.cache?.read??u.cache_read_input_tokens);
+    cacheWrite=num(u.cache?.write??u.cache_creation_input_tokens);
+    const rawTotal=num(u.total??u.total_tokens);
+    contextTokens=rawTotal>0?rawTotal:(input+cacheRead+cacheWrite+output+reasoning);
+  }else{
+    // Antigravity / Gemini: agy CLI cache_read_tokens + thinking_tokens döner; diğerleri cached_input_tokens / cachedContentTokenCount
+    const totalIn=num(u.input_tokens??u.input??u.prompt_tokens??u.promptTokenCount);
+    output=num(u.output_tokens??u.output??u.completion_tokens??u.candidatesTokenCount);
+    reasoning=num(u.thinking_tokens??u.reasoning_tokens??u.reasoning);
+    cacheRead=num(u.cache_read_input_tokens??u.cache_read_tokens??u.cached_input_tokens??u.cachedContentTokenCount??u.cache?.read);
+    cacheWrite=num(u.cache_creation_input_tokens??u.cache_write_tokens??u.cache?.write);
+    const rawTotal=num(u.total_tokens??u.total??u.totalTokenCount);
+    if(cacheRead>0&&totalIn>=cacheRead&&rawTotal>0&&rawTotal<=totalIn+output+reasoning+50){
+      input=Math.max(0,totalIn-cacheRead);
+      contextTokens=rawTotal;
+    }else{
+      input=totalIn;
+      contextTokens=rawTotal>0?rawTotal:(input+cacheRead+cacheWrite+output+reasoning);
+    }
+  }
+  const totalInput=input+cacheRead+cacheWrite;
+  const cacheHitPct=totalInput>0?Math.round((cacheRead/totalInput)*100):0;
+  return {
+    ...prev,
+    engine,
+    input,
+    output,
+    reasoning,
+    cacheRead,
+    cacheWrite,
+    totalInput,
+    cacheHitPct,
+    contextTokens,
+    reported:contextTokens>0||totalInput>0,
+    updatedAt:Date.now()
+  };
+}
+
 function runSingleProcess(agent,prompt,project,signal,onActivity,files=[]){
   const t=resolveTool(agent.engine);if(!t)throw Error(engines[agent.engine].name+' kurulu değil.');
   const {flags,extraEnv,policy,schema,prompt:input}=invocation(agent,prompt,project,files);
   const cfg=agent._timeouts||{};
   const toolIdleMs=Number(cfg.toolIdleMs)||DEFAULT_TOOL_IDLE_MS;
+  const toolHardMs=Number(cfg.toolHardMs)||Math.max(DEFAULT_TOOL_HARD_MS,toolIdleMs*2);
   const thinkIdleMs=Number(cfg.thinkIdleMs)||DEFAULT_THINK_IDLE_MS;
   const warnIdleMs=Number(cfg.warnIdleMs)||Math.min(DEFAULT_WARN_IDLE_MS,Math.floor(toolIdleMs/2));
   const resultGraceMs=Number(cfg.resultGraceMs)||DEFAULT_RESULT_GRACE_MS;
@@ -735,17 +1079,19 @@ function runSingleProcess(agent,prompt,project,signal,onActivity,files=[]){
     if(policy){const file=path.join(policyDir,'session.toml');fs.writeFileSync(file,policy,{mode:0o600});flags.push('--policy',file)}
     // Codex şemayı dosyadan okur; son argüman '-' (stdin) olduğundan şema bayrağı ondan önce girer.
     if(schema){const file=path.join(policyDir,'schema.json');fs.writeFileSync(file,JSON.stringify(schema),{mode:0o600});flags.splice(flags.length-1,0,'--output-schema',file)}
-    const p=spawn(t.file,[...t.args,...flags],{cwd:project,stdio:'pipe',windowsHide:true,env:{...process.env,...extraEnv}});
+    const p=spawn(t.file,[...t.args,...flags],{cwd:project,stdio:'pipe',windowsHide:true,env:buildChildCliEnv(extraEnv)});
     const lifecycle={};
     onActivity({info:{title:'CLI başlatıldı',text:engines[agent.engine].name+' başlatıldı · model: '+(agent.model||'varsayılan')+' · effort: '+(agent.effort||'varsayılan')+(p.pid?' · PID '+p.pid:'')}});
-    let output='',err='',failure='',usage,sessionId,cost;
+    let output='',err='',failure='',usage,sessionId,cost,contextState={engine:agent.engine,reported:false},lastSay='',hasNativeTodos=false;
+    const claudeTaskState={seq:0,items:new Map()};
+    const bgToolMap=new Map();
     let settled=false,hasFinalResult=false,activeToolLabel='',inTool=false,exitCodeSeen=null;
-    let idleTimer=null,warnTimer=null,graceTimer=null,exitTimer=null,approvalTimer=null;
+    let idleTimer=null,warnTimer=null,graceTimer=null,exitTimer=null,approvalTimer=null,toolHardTimer=null;
     const testCalls=new Map();
 
     const clearTimers=()=>{
-      clearTimeout(idleTimer);clearTimeout(warnTimer);clearTimeout(graceTimer);clearTimeout(exitTimer);clearTimeout(approvalTimer);
-      idleTimer=warnTimer=graceTimer=exitTimer=approvalTimer=null;
+      clearTimeout(idleTimer);clearTimeout(warnTimer);clearTimeout(graceTimer);clearTimeout(exitTimer);clearTimeout(approvalTimer);clearTimeout(toolHardTimer);
+      idleTimer=warnTimer=graceTimer=exitTimer=approvalTimer=toolHardTimer=null;
     };
     const cleanup=()=>{
       clearTimers();
@@ -788,8 +1134,22 @@ function runSingleProcess(agent,prompt,project,signal,onActivity,files=[]){
         killTree(p);
         if(signal.aborted)return finish(false,Error('Çalışma durduruldu.'));
         if(failure||!output.trim())return finish(false,Error((failure||err.trim()||'Motor yanıt üretmedi.').slice(-1400)));
-        finish(true,{text:output.trim(),usage,sessionId,cost});
+        finish(true,{text:output.trim(),usage,context:contextState.reported||contextState.resolvedModel?contextState:null,sessionId,cost});
       },resultGraceMs);
+    };
+
+    const syncToolHardTimer=()=>{
+      if(inTool&&!toolHardTimer&&!settled&&!hasFinalResult){
+        toolHardTimer=setTimeout(()=>{
+          if(settled||!inTool)return;
+          const what=activeToolLabel?'"'+activeToolLabel.slice(0,120)+'" aracı':(engines[agent.engine]?.name||agent.engine)+' aracı';
+          onActivity({info:{title:'Araç üst süre sınırı · süreç sonlandırıldı',text:what+' '+formatIdleMinutes(toolHardMs)+' tamamlanmadığı için kapatıldı.'}});
+          killTree(p);
+          finish(false,Error('Zaman aşımı: '+what+' '+formatIdleMinutes(toolHardMs)+' tamamlanmadı. Askıda kalan süreç durduruldu; "Kaldığı yerden devam" ile sürdürebilirsin.'));
+        },toolHardMs);
+      }else if(!inTool&&toolHardTimer){
+        clearTimeout(toolHardTimer);toolHardTimer=null;
+      }
     };
 
     const trackToolLifecycle=e=>{
@@ -827,6 +1187,7 @@ function runSingleProcess(agent,prompt,project,signal,onActivity,files=[]){
       let e;try{e=JSON.parse(line)}catch{armIdleWatchdog();return}
       clearTimeout(approvalTimer);approvalTimer=null;
       trackToolLifecycle(e);
+      syncToolHardTimer();
       if(agent.engine==='claude'&&e.type==='rate_limit_event'){
         const quota=parseClaudeLimits(e);
         if(Object.keys(quota).length)observedQuotas.set('claude',{...observedQuota('claude'),...quota});
@@ -835,13 +1196,157 @@ function runSingleProcess(agent,prompt,project,signal,onActivity,files=[]){
       if(typeof e.total_cost_usd==='number')cost=e.total_cost_usd;if(agent.engine==='opencode'&&e.type==='step_finish'&&typeof e.part?.cost==='number')cost=(cost||0)+e.part.cost;
       if(e.type==='turn.started'||e.type==='init'||e.event==='init'||e.item?.type==='reasoning'&&e.type==='item.started')onActivity('Yanıt hazırlanıyor');
       try{for(const x of cliInfo(agent,e,lifecycle))onActivity(x)}catch{}
+      // Gerçek CLI bağlam ve önbellek (cache) telemetrisi yakalama (tüm 4 motor)
+      if(agent.engine==='claude'){
+        if(e.type==='system'&&e.subtype==='init'){
+          const allTools=Array.isArray(e.tools)?e.tools:[];
+          const mcpTools=allTools.filter(t=>/^mcp__/.test(String(t))).length;
+          const sysTools=Math.max(0,allTools.length-mcpTools);
+          const mcpServers=Array.isArray(e.mcp_servers)?e.mcp_servers.map(s=>typeof s==='string'?{name:s,status:'connected'}:{name:s?.name||'',status:s?.status||'connected'}).filter(s=>s.name):[];
+          contextState={
+            ...contextState,
+            resolvedModel:e.model?String(e.model):contextState.resolvedModel,
+            runtimeTools:allTools.length,
+            runtimeMcpTools:mcpTools,
+            runtimeSysTools:sysTools,
+            runtimeMcpServers:mcpServers,
+            runtimeSkills:Array.isArray(e.skills)?e.skills.length:contextState.runtimeSkills,
+            runtimePlugins:Array.isArray(e.plugins)?e.plugins.length:contextState.runtimePlugins,
+            updatedAt:Date.now()
+          };
+          onActivity({context:{...contextState}});
+        }
+        if(e.type==='assistant'&&e.message?.usage){
+          const nextCtx=normalizeContextTelemetry('claude',e.message.usage,contextState);
+          if(nextCtx){contextState=nextCtx;onActivity({context:{...contextState}})}
+        }
+        if(e.type==='result'){
+          if(e.modelUsage&&typeof e.modelUsage==='object'){
+            const entries=Object.entries(e.modelUsage);
+            const first=entries[0];
+            if(first){
+              const [mName,mVal]=first;
+              if(mName&&!contextState.resolvedModel)contextState.resolvedModel=mName;
+              if(Number(mVal?.contextWindow)>0)contextState.contextWindow=Number(mVal.contextWindow);
+              if(!contextState.reported){
+                const nextCtx=normalizeContextTelemetry('claude',mVal,contextState);
+                if(nextCtx)contextState=nextCtx;
+              }
+            }
+          }else if(!contextState.reported&&e.usage){
+            const nextCtx=normalizeContextTelemetry('claude',e.usage,contextState);
+            if(nextCtx)contextState=nextCtx;
+          }
+          if(contextState.reported||contextState.contextWindow)onActivity({context:{...contextState}});
+        }
+      }else if(agent.engine==='codex'&&e.usage){
+        const nextCtx=normalizeContextTelemetry('codex',e.usage,contextState);
+        if(nextCtx){contextState=nextCtx;onActivity({context:{...contextState}})}
+      }else if(agent.engine==='opencode'&&e.type==='step_finish'&&e.part?.tokens){
+        const nextCtx=normalizeContextTelemetry('opencode',e.part.tokens,contextState);
+        if(nextCtx){contextState=nextCtx;onActivity({context:{...contextState}})}
+      }else if(agent.engine==='gemini'){
+        const gUsage=e.result?.usage||e.step_update?.usage||e.usage;
+        if(e.result?.model&&!contextState.resolvedModel)contextState.resolvedModel=String(e.result.model);
+        if(Number(e.result?.context_window||e.result?.contextWindow)>0)contextState.contextWindow=Number(e.result.context_window||e.result.contextWindow);
+        if(gUsage){
+          const nextCtx=normalizeContextTelemetry('gemini',gUsage,contextState);
+          if(nextCtx){contextState=nextCtx;onActivity({context:{...contextState}})}
+        }
+      }
       const d=decode(agent.engine,e);
       if(d.response)output=((agent.engine==='opencode'?output:'')+d.response).slice(-240000);
       if(agent.engine==='opencode'&&e.type==='step_start')output='';
-      if(d.usage){if(agent.engine==='opencode'){const tu=d.usage;usage={total:(usage?.total||0)+(tu.total??((tu.input||0)+(tu.output||0)+(tu.reasoning||0)+(tu.cache?.read||0)+(tu.cache?.write||0)))}}else usage=d.usage}
+      if(d.usage){
+        if(agent.engine==='opencode'){
+          const tu=d.usage;
+          usage={
+            input:(usage?.input||0)+(Number(tu.input)||0),
+            output:(usage?.output||0)+(Number(tu.output)||0),
+            reasoning:(usage?.reasoning||0)+(Number(tu.reasoning)||0),
+            cache:{read:(usage?.cache?.read||0)+(Number(tu.cache?.read)||0),write:(usage?.cache?.write||0)+(Number(tu.cache?.write)||0)},
+            total:(usage?.total||0)+(tu.total??((tu.input||0)+(tu.output||0)+(tu.reasoning||0)+(tu.cache?.read||0)+(tu.cache?.write||0)))
+          };
+        }else usage=d.usage;
+      }
+      if(d.say&&d.say!==lastSay&&!agent.schema){
+        lastSay=d.say;
+        onActivity({say:d.say});
+        if(!hasNativeTodos){
+          const mdTodos=extractMarkdownTodos(d.say);
+          if(mdTodos)onActivity({todos:mdTodos});
+        }
+      }
+      if(agent.engine==='claude'&&Array.isArray(e?.message?.content)){
+        const tk=applyClaudeTaskTools(e.message.content,claudeTaskState);
+        if(tk.todos){hasNativeTodos=true;onActivity({todos:tk.todos})}
+        if(tk.focus)onActivity({focus:tk.focus});
+      }
       if(d.activity)onActivity(String(d.activity).slice(0,1600));
-      if(d.todos)onActivity({todos:d.todos});
+      if(d.todos){hasNativeTodos=true;onActivity({todos:d.todos})}
       if(d.focus)onActivity({focus:String(d.focus).slice(0,140)});
+      const trackBgEvents=()=>{
+        const nowTs=Date.now();
+        if(agent.engine==='claude'){
+          if(e.type==='system'&&['task_started','task_progress','task_notification'].includes(String(e.subtype||''))){
+            const bid=String(e.task_id||e.id||'bg-sys');
+            const st=e.subtype==='task_started'?'running':e.subtype==='task_progress'?'running':(e.status==='failed'||e.is_error?'failed':'done');
+            onActivity({bgTask:{id:bid,status:st,label:String(e.description||e.title||e.command||'Arka plan işlemi').slice(0,120),command:String(e.command||e.description||'').slice(0,260),output:String(e.summary||e.output||e.message||'').slice(-1600),time:nowTs,isBackground:true}});
+          }
+          const content=Array.isArray(e.message?.content)?e.message.content:[];
+          if(e.type==='assistant'){
+            for(const x of content){
+              if(x?.type!=='tool_use')continue;
+              const nm=String(x.name||'');
+              const isCmd=COMMAND_TOOL.test(nm)||/ctx_execute|execute|run_command|shell/i.test(nm);
+              if(!isCmd&&!x.input?.run_in_background)continue;
+              const cmd=String(x.input?.command||x.input?.code||x.input?.CommandLine||x.input?.description||'').replace(/\s+/g,' ').trim();
+              const lbl=String(x.input?.description||x.input?.toolSummary||cmd||nm).slice(0,120);
+              const bid=String(x.id||('bg-'+nowTs));
+              const isBg=Boolean(x.input?.run_in_background);
+              bgToolMap.set(bid,{label:lbl,command:cmd.slice(0,260),isBackground:isBg});
+              onActivity({bgTask:{id:bid,status:'running',label:lbl,command:cmd.slice(0,260),time:nowTs,isBackground:isBg}});
+            }
+          }else if(e.type==='user'){
+            for(const x of content){
+              if(x?.type!=='tool_result'||!bgToolMap.has(String(x.tool_use_id||'')))continue;
+              const bid=String(x.tool_use_id);
+              const meta=bgToolMap.get(bid);
+              bgToolMap.delete(bid);
+              const outTxt=Array.isArray(x.content)?x.content.map(c=>c?.text||'').join('\n'):String(x.content||'');
+              const stillBg=meta.isBackground||/running in (the )?background|background (task|command|process)|started in background/i.test(outTxt);
+              onActivity({bgTask:{id:bid,status:x.is_error?'failed':(stillBg?'background':'done'),label:meta.label,command:meta.command,output:outTxt.trim().slice(-1600),time:nowTs,isBackground:stillBg}});
+            }
+          }
+        }else if(agent.engine==='codex'){
+          const item=e.item||{};
+          if(item.type==='command_execution'){
+            const bid=String(item.id||'codex-cmd');
+            const cmd=String(item.command||'').replace(/\s+/g,' ').trim();
+            if(e.type==='item.started'){
+              onActivity({bgTask:{id:bid,status:'running',label:cmd.slice(0,120)||'Komut',command:cmd.slice(0,260),time:nowTs,isBackground:false}});
+            }else if(e.type==='item.completed'){
+              const ok=item.exit_code===0||(item.exit_code==null&&item.status==='completed');
+              onActivity({bgTask:{id:bid,status:ok?'done':'failed',label:cmd.slice(0,120)||'Komut',command:cmd.slice(0,260),output:String(item.aggregated_output||item.output||'').slice(-1600),time:nowTs,isBackground:false}});
+            }
+          }
+        }else if(agent.engine==='gemini'&&e.event==='step_update'){
+          const u=e.step_update||{};
+          if(u.step_type==='tool'&&COMMAND_TOOL.test(String(u.tool_name||''))){
+            const bid=String(u.step_id||u.id||'agy-cmd');
+            const cmd=String(u.tool_info?.parameters?.CommandLine||'').replace(/\s+/g,' ').trim();
+            const st=u.state==='ACTIVE'?'running':u.state==='DONE'?'done':'failed';
+            onActivity({bgTask:{id:bid,status:st,label:cmd.slice(0,120)||u.tool_name,command:cmd.slice(0,260),output:String(u.tool_info?.output||'').slice(-1600),time:nowTs,isBackground:false}});
+          }
+        }else if(agent.engine==='opencode'&&e.type==='tool_use'&&COMMAND_TOOL.test(String(e.part?.tool||''))){
+          const bid=String(e.part?.id||'oc-cmd');
+          const cmd=String(e.part?.state?.input?.command||'').replace(/\s+/g,' ').trim();
+          const stRaw=String(e.part?.state?.status||'');
+          const st=stRaw==='completed'?'done':stRaw==='error'?'failed':'running';
+          onActivity({bgTask:{id:bid,status:st,label:cmd.slice(0,120)||'Bash',command:cmd.slice(0,260),output:String(e.part?.state?.output||'').slice(-1600),time:nowTs,isBackground:false}});
+        }
+      };
+      try{trackBgEvents()}catch{}
       const tested=testResult(agent.engine,e,testCalls);if(tested)onActivity({test:{command:String(tested.command).slice(0,300),passed:tested.passed}});
       if(d.error)failure=String(d.error);
 
@@ -864,7 +1369,8 @@ function runSingleProcess(agent,prompt,project,signal,onActivity,files=[]){
     p.stderr.on('data',b=>{
       if(settled)return;
       err=(err+b).slice(-4000);
-      armIdleWatchdog();
+      // Hata çıktısı gürültüsü askıdaki bir aracın zaman aşımı sayacını sıfırlamasın.
+      if(!inTool)armIdleWatchdog();
     });
     p.stdin.on('error',()=>{});p.stdin.end(input);
     p.on('error',e=>finish(false,e));
@@ -877,14 +1383,14 @@ function runSingleProcess(agent,prompt,project,signal,onActivity,files=[]){
         killTree(p);
         if(signal.aborted)return finish(false,Error('Çalışma durduruldu.'));
         if((exitCodeSeen&&!hasFinalResult)||failure||!output.trim())return finish(false,Error((failure||err.trim()||'Motor yanıt üretmedi.').slice(-1400)));
-        finish(true,{text:output.trim(),usage,sessionId,cost});
+        finish(true,{text:output.trim(),usage,context:contextState.reported||contextState.resolvedModel?contextState:null,sessionId,cost});
       },exitGraceMs);
     });
     p.on('close',code=>{
       if(settled)return;
       if(signal.aborted)return finish(false,Error('Çalışma durduruldu.'));
       if((code&&!hasFinalResult)||failure||!output.trim())return finish(false,Error((failure||err.trim()||'Motor yanıt üretmedi.').slice(-1400)));
-      finish(true,{text:output.trim(),usage,sessionId,cost});
+      finish(true,{text:output.trim(),usage,context:contextState.reported||contextState.resolvedModel?contextState:null,sessionId,cost});
     });
   });
 }
@@ -921,5 +1427,5 @@ async function scanCapabilities(id,project){
   }
   return disk;
 }
-module.exports={engines,FALLBACK_MODELS,agyModels,inspect,scanCapabilities,claudeQuota,codexQuota,call,resolveTool,execute,stopHandshakes,killTree,decode,testResult,activityKind,invocation,config,openModels,parseClaudeLimits,observedQuota,cliInfo};
+module.exports={engines,FALLBACK_MODELS,agyModels,inspect,scanCapabilities,claudeQuota,codexQuota,geminiQuota,parseAgyUsage,call,resolveTool,execute,stopHandshakes,killTree,buildChildCliEnv,decode,testResult,activityKind,invocation,config,openModels,parseClaudeLimits,observedQuota,cliInfo,normalizeContextTelemetry,extractMarkdownTodos,applyClaudeTaskTools};
 
