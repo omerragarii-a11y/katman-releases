@@ -12,7 +12,11 @@ export const gitUiState = {
   moreMenuOpen: false,
   commitMenuOpen: false,
   selectedCommit: '',
-  commitDraft: ''
+  commitDraft: '',
+  busyKind: '',          // '' | 'commit' | 'generate' | 'push' | 'pull' | 'fetch' | 'sync' | 'refresh' | 'stage' | 'undo' | 'discard' | 'stash' | 'branch'
+  busyLabel: '',
+  statusBanner: null,    // { tone: 'working' | 'success' | 'error', text: string } | null
+  inputFlash: false
 };
 
 export function statusLetterOf(code, staged = false) {
@@ -229,10 +233,10 @@ export function renderGraphSectionHtml(repoInfo, state = gitUiState) {
       <div class="sc-sec-acts">
         <button type="button" class="sc-text-btn" data-sc-act="toggleGraphAuto" title="Dal filtresi: Auto / All">${state.graphAuto ? 'Auto' : 'All'}</button>
         <button type="button" class="sc-ico-btn" data-sc-act="graphGoHead" title="Go to Current HEAD (Mevcut HEAD commit'ine git)" aria-label="HEAD commit">${icon('circle-dot')}</button>
-        <button type="button" class="sc-ico-btn" data-sc-act="fetch" title="Fetch (Uzak değişiklikleri kontrol et)" aria-label="Fetch">${icon('arrow-down-to-line')}</button>
-        <button type="button" class="sc-ico-btn" data-sc-act="pull" title="Pull (Uzak değişiklikleri çek)" aria-label="Pull">${icon('download')}</button>
-        <button type="button" class="sc-ico-btn" data-sc-act="sync" title="Sync / Push (Uzak depoyla eşitle)" aria-label="Sync">${icon('cloud')}</button>
-        <button type="button" class="sc-ico-btn" data-action="gitRefresh" title="Refresh Graph (Grafiği yenile)" aria-label="Yenile">${icon('refresh-cw')}</button>
+        <button type="button" class="sc-ico-btn${state.busyKind === 'fetch' ? ' is-spinning' : ''}" data-sc-act="fetch" title="Fetch (Uzak değişiklikleri kontrol et)" aria-label="Fetch" ${state.busyKind ? 'disabled' : ''}>${icon('arrow-down-to-line')}</button>
+        <button type="button" class="sc-ico-btn${state.busyKind === 'pull' ? ' is-spinning' : ''}" data-sc-act="pull" title="Pull (Uzak değişiklikleri çek)" aria-label="Pull" ${state.busyKind ? 'disabled' : ''}>${icon('download')}</button>
+        <button type="button" class="sc-ico-btn${state.busyKind === 'sync' || state.busyKind === 'push' ? ' is-spinning' : ''}" data-sc-act="sync" title="Sync / Push (Uzak depoyla eşitle)" aria-label="Sync" ${state.busyKind ? 'disabled' : ''}>${icon('cloud')}</button>
+        <button type="button" class="sc-ico-btn${state.busyKind === 'refresh' ? ' is-spinning' : ''}" data-action="gitRefresh" title="Refresh Graph (Grafiği yenile)" aria-label="Yenile" ${state.busyKind ? 'disabled' : ''}>${icon('refresh-cw')}</button>
         <button type="button" class="sc-ico-btn" data-action="gitTab" data-id="history" title="Tüm Commit ve Zula Yönetimi" aria-label="Geçmiş Yönetimi">${icon('ellipsis')}</button>
       </div>
     </header>
@@ -245,6 +249,13 @@ export function renderSourceControlSidebarHtml(repoInfo, { state = gitUiState, a
   const allFiles = repoInfo?.files || [];
   const staged = sortGitFiles(allFiles.filter(f => ![' ', '?', '!'].includes(f.code[0])), state.sortBy);
   const changes = sortGitFiles(allFiles.filter(f => f.code[1] !== ' '), state.sortBy);
+  const busyKind = String(state.busyKind || '');
+  const isBusy = Boolean(busyKind);
+  const isCommitting = busyKind === 'commit';
+  const isGenerating = busyKind === 'generate';
+  const isRefreshing = busyKind === 'refresh';
+  const isStaging = busyKind === 'stage';
+  const banner = state.statusBanner && state.statusBanner.text ? state.statusBanner : null;
   const renderList = (list, isStaged) => state.viewMode === 'tree'
     ? renderTreeRows(list, isStaged, { activeFile, activeStaged, statBadgeHtml })
     : list.map(f => renderFileRow(f, isStaged, { activeFile, activeStaged, statBadgeHtml })).join('');
@@ -257,7 +268,7 @@ export function renderSourceControlSidebarHtml(repoInfo, { state = gitUiState, a
       </button>
       <div class="sc-sec-acts">
         <button type="button" class="sc-ico-btn" data-sc-act="openAllDiff" data-staged="true" title="Open Changes (Hazırlanan Farkları Aç)" aria-label="Open Changes">${icon('file-diff')}</button>
-        <button type="button" class="sc-ico-btn" data-sc-act="unstageAll" title="Unstage All Changes (Tümünü Hazırlıktan Çıkar)" aria-label="Unstage All Changes">${icon('minus')}</button>
+        <button type="button" class="sc-ico-btn${isStaging ? ' is-loading' : ''}" data-sc-act="unstageAll" title="Unstage All Changes (Tümünü Hazırlıktan Çıkar)" aria-label="Unstage All Changes" ${isBusy ? 'disabled' : ''}>${icon('minus')}</button>
         <span class="sc-count-pill">${staged.length}</span>
       </div>
     </div>
@@ -272,50 +283,70 @@ export function renderSourceControlSidebarHtml(repoInfo, { state = gitUiState, a
       </button>
       <div class="sc-sec-acts">
         <button type="button" class="sc-ico-btn" data-sc-act="openAllDiff" data-staged="false" title="Open Changes (Tüm Değişiklik Farklarını Aç)" aria-label="Open Changes">${icon('file-diff')}</button>
-        <button type="button" class="sc-ico-btn" data-sc-act="discardAll" title="Discard All Changes (Tüm Değişiklikleri Geri Al)" aria-label="Discard All Changes" ${changes.length ? '' : 'disabled'}>${icon('undo-2')}</button>
-        <button type="button" class="sc-ico-btn" data-sc-act="stageAll" title="Stage All Changes (Tümünü Hazırla)" aria-label="Stage All Changes" ${changes.length ? '' : 'disabled'}>${icon('plus')}</button>
+        <button type="button" class="sc-ico-btn" data-sc-act="discardAll" title="Discard All Changes (Tüm Değişiklikleri Geri Al)" aria-label="Discard All Changes" ${changes.length && !isBusy ? '' : 'disabled'}>${icon('undo-2')}</button>
+        <button type="button" class="sc-ico-btn${isStaging ? ' is-loading' : ''}" data-sc-act="stageAll" title="Stage All Changes (Tümünü Hazırla)" aria-label="Stage All Changes" ${changes.length && !isBusy ? '' : 'disabled'}>${icon('plus')}</button>
         <span class="sc-count-pill">${changes.length}</span>
       </div>
     </div>
     ${state.changesOpen ? `<div class="sc-file-list">${changes.length ? renderList(changes, false) : '<div class="sc-empty-hint">Çalışma ağacı temiz · bekleyen değişiklik yok.</div>'}</div>` : ''}
   </div>`;
 
-  return `<aside class="panel sc-sidebar-panel">
+  const bannerIcon = banner?.tone === 'error'
+    ? icon('triangle-alert')
+    : banner?.tone === 'success'
+      ? icon('circle-check')
+      : '<span class="sc-spin-dot" aria-hidden="true"></span>';
+
+  const statusStripHtml = banner
+    ? `<div class="sc-status-strip is-${esc(banner.tone || 'working')}" role="status" aria-live="polite">
+        <span class="sc-status-ico">${bannerIcon}</span>
+        <span class="sc-status-txt">${esc(banner.text)}</span>
+        ${banner.tone !== 'working' ? `<button type="button" class="sc-status-close" data-sc-act="dismissStatus" title="Kapat" aria-label="Kapat">${icon('x')}</button>` : ''}
+      </div>`
+    : '';
+
+  const commitBtnText = isCommitting
+    ? (state.busyLabel || 'Commit ediliyor…')
+    : `Commit${staged.length ? ` (${staged.length})` : ''}`;
+
+  return `<aside class="panel sc-sidebar-panel${isBusy ? ' is-busy' : ''}">
     <header class="sc-top-head">
       <div class="sc-top-left">
         <span class="sc-top-title">${icon('chevron-down')}<span>Changes</span></span>
-        <button type="button" class="sc-branch-chip" data-sc-act="checkoutModal" title="Dal değiştir veya yeni dal oluştur (${esc(branch)})">
+        <button type="button" class="sc-branch-chip" data-sc-act="checkoutModal" title="Dal değiştir veya yeni dal oluştur (${esc(branch)})" ${isBusy ? 'disabled' : ''}>
           ${icon('git-branch')}<span>${esc(branch)}</span>
         </button>
       </div>
       <div class="sc-top-acts">
-        <button type="button" class="sc-ico-btn" data-sc-act="commitPrimary" title="Commit" aria-label="Commit">${icon('check')}</button>
-        <button type="button" class="sc-ico-btn" data-action="gitRefresh" title="Refresh (Yenile)" aria-label="Refresh">${icon('refresh-cw')}</button>
+        <button type="button" class="sc-ico-btn${isCommitting ? ' is-spinning' : ''}" data-sc-act="commitPrimary" title="${isCommitting ? esc(state.busyLabel || 'Commit ediliyor…') : 'Commit'}" aria-label="Commit" ${isBusy || !allFiles.length ? 'disabled' : ''}>${isCommitting ? '<span class="sc-spin-dot" aria-hidden="true"></span>' : icon('check')}</button>
+        <button type="button" class="sc-ico-btn${isRefreshing ? ' is-spinning' : ''}" data-action="gitRefresh" title="${isRefreshing ? 'Yenileniyor…' : 'Refresh (Yenile)'}" aria-label="Refresh" ${isBusy ? 'disabled' : ''}>${icon('refresh-cw')}</button>
         <div class="sc-menu-anchor">
-          <button type="button" class="sc-ico-btn${state.moreMenuOpen ? ' is-active' : ''}" data-sc-act="toggleMoreMenu" title="More Actions..." aria-label="More Actions..." aria-expanded="${state.moreMenuOpen}">${icon('ellipsis')}</button>
+          <button type="button" class="sc-ico-btn${state.moreMenuOpen ? ' is-active' : ''}" data-sc-act="toggleMoreMenu" title="More Actions..." aria-label="More Actions..." aria-expanded="${state.moreMenuOpen}" ${isBusy ? 'disabled' : ''}>${icon('ellipsis')}</button>
           ${state.moreMenuOpen ? renderMoreActionsMenuHtml(state) : ''}
         </div>
       </div>
+      <div class="sc-progress-bar${isBusy ? ' is-active' : ''}" aria-hidden="true"><i></i></div>
     </header>
 
     <div class="sc-commit-area">
-      <div class="sc-input-wrap">
-        <input id="scCommitInput" type="text" name="message" value="${esc(state.commitDraft || '')}" placeholder="Message (Ctrl+Enter to commit on &quot;${esc(branch)}&quot;)" autocomplete="off">
-        <button type="button" class="sc-generate-btn" data-sc-act="generateMsg" title="Değişen dosyalardan otomatik commit mesajı üret">
-          <span>Generate</span>${icon('sparkles')}
+      <div class="sc-input-wrap${isGenerating ? ' is-generating' : ''}${state.inputFlash ? ' is-generated' : ''}">
+        <input id="scCommitInput" type="text" name="message" value="${esc(state.commitDraft || '')}" placeholder="${isGenerating ? 'Commit mesajı üretiliyor…' : `Message (Ctrl+Enter to commit on &quot;${esc(branch)}&quot;)`}" autocomplete="off" ${isCommitting || isGenerating ? 'disabled' : ''}>
+        <button type="button" class="sc-generate-btn${isGenerating ? ' is-loading' : ''}" data-sc-act="generateMsg" title="${allFiles.length ? 'Değişen dosyalardan otomatik commit mesajı üret' : 'Mesaj üretmek için değişen dosya yok'}" ${isBusy || !allFiles.length ? 'disabled' : ''}>
+          <span>${isGenerating ? 'Üretiliyor…' : 'Generate'}</span>${isGenerating ? '<span class="sc-spin-dot is-light" aria-hidden="true"></span>' : icon('sparkles')}
         </button>
       </div>
       <div class="sc-split-commit">
-        <button type="button" class="sc-commit-main" data-sc-act="commitPrimary" ${allFiles.length ? '' : 'disabled'}>
-          ${icon('check')}<span>Commit${staged.length ? ` (${staged.length})` : ''}</span>
+        <button type="button" class="sc-commit-main${isCommitting ? ' is-loading' : ''}" data-sc-act="commitPrimary" ${allFiles.length && !isBusy ? '' : 'disabled'}>
+          ${isCommitting ? '<span class="sc-spin-dot is-light" aria-hidden="true"></span>' : icon('check')}<span>${esc(commitBtnText)}</span>
         </button>
         <div class="sc-menu-anchor">
-          <button type="button" class="sc-commit-drop${state.commitMenuOpen ? ' is-active' : ''}" data-sc-act="toggleCommitMenu" title="More Actions..." aria-label="More Actions..." aria-expanded="${state.commitMenuOpen}">
+          <button type="button" class="sc-commit-drop${state.commitMenuOpen ? ' is-active' : ''}" data-sc-act="toggleCommitMenu" title="More Actions..." aria-label="More Actions..." aria-expanded="${state.commitMenuOpen}" ${isBusy ? 'disabled' : ''}>
             ${icon('chevron-down')}
           </button>
           ${state.commitMenuOpen ? renderCommitDropdownHtml() : ''}
         </div>
       </div>
+      ${statusStripHtml}
     </div>
 
     <div class="sc-changes-scroll">

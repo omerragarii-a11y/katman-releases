@@ -73,4 +73,30 @@ test('Source Control paneli Changes, Generate, bölünmüş Commit açılır men
   assert.match(html, /Ömer Ağarı/);
   assert.match(html, /sc-graph-ref is-current/);
   assert.match(html, /master/);
+
+  // Canlı busy durumları: Commit ediliyor, Mesaj üretiliyor, üst ilerleme çubuğu ve durum şeridi
+  const commitBusyHtml = renderSourceControlSidebarHtml(repoInfo, {
+    state: {
+      viewMode: 'list', sortBy: 'path', changesOpen: true, stagedOpen: true, graphOpen: true, graphAuto: true,
+      moreMenuOpen: false, commitMenuOpen: false, selectedCommit: '', commitDraft: 'feat: test',
+      busyKind: 'commit', busyLabel: 'Commit ediliyor…',
+      statusBanner: { tone: 'working', text: 'Commit ediliyor…' },
+      inputFlash: false
+    }
+  });
+  assert.match(commitBusyHtml, /sc-progress-bar is-active/);
+  assert.match(commitBusyHtml, /Commit ediliyor…/);
+  assert.match(commitBusyHtml, /sc-status-strip is-working/);
+
+  const genBusyHtml = renderSourceControlSidebarHtml(repoInfo, {
+    state: {
+      viewMode: 'list', sortBy: 'path', changesOpen: true, stagedOpen: true, graphOpen: true, graphAuto: true,
+      moreMenuOpen: false, commitMenuOpen: false, selectedCommit: '', commitDraft: '',
+      busyKind: 'generate', busyLabel: 'Commit mesajı üretiliyor…',
+      statusBanner: { tone: 'working', text: 'Commit mesajı üretiliyor…' },
+      inputFlash: true
+    }
+  });
+  assert.match(genBusyHtml, /Üretiliyor…/);
+  assert.match(genBusyHtml, /sc-input-wrap is-generating is-generated/);
 });

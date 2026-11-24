@@ -1832,7 +1832,77 @@ async function openGitIdentityModal(pendingCommitMessage = '') {
   };
 }
 const selectedGitItems = { history: new Set(), stash: new Set() };
-async function loadRepo() { const n = ++gitReq; try { const r = await api('git'); if (n !== gitReq) return; repoInfo = r; nav(); if (page === 'git') gitPage(false) } catch (e) { toast(errorMsg(e)) } }
+let scStatusTimer = null;
+let scFlashTimer = null;
+function setScBanner(tone, text, { autoClearMs = 0 } = {}) {
+  clearTimeout(scStatusTimer);
+  scStatusTimer = null;
+  gitUiState.statusBanner = text ? { tone, text } : null;
+  if (autoClearMs > 0 && text) {
+    scStatusTimer = setTimeout(() => {
+      if (gitUiState.statusBanner?.text === text && !gitUiState.busyKind) {
+        gitUiState.statusBanner = null;
+        if (page === 'git') gitPage(false);
+      }
+    }, autoClearMs);
+  }
+}
+async function runWithScBusy(kind, label, fn, { minMs = 220 } = {}) {
+  if (gitUiState.busyKind) return { skipped: true };
+  const startedAt = Date.now();
+  gitUiState.moreMenuOpen = false;
+  gitUiState.commitMenuOpen = false;
+  gitUiState.busyKind = kind;
+  gitUiState.busyLabel = label;
+  setScBanner('working', label);
+  if (page === 'git') gitPage(false);
+  try {
+    const result = await fn();
+    const waitLeft = minMs - (Date.now() - startedAt);
+    if (waitLeft > 0) await new Promise(r => setTimeout(r, waitLeft));
+    return { ok: true, result };
+  } catch (err) {
+    return { ok: false, error: err };
+  } finally {
+    gitUiState.busyKind = '';
+    gitUiState.busyLabel = '';
+  }
+}
+async function loadRepo() {
+  const n = ++gitReq;
+  const hadRepo = Boolean(repoInfo && !repoInfo.noRepo);
+  if (hadRepo && page === 'git' && !gitUiState.busyKind) {
+    gitUiState.busyKind = 'refresh';
+    gitUiState.busyLabel = 'Depo yenileniyor…';
+    setScBanner('working', 'Depo durumu yenileniyor…');
+    gitPage(false);
+  }
+  const startedAt = Date.now();
+  try {
+    const r = await api('git');
+    if (n !== gitReq) return;
+    if (hadRepo) {
+      const waitLeft = 180 - (Date.now() - startedAt);
+      if (waitLeft > 0) await new Promise(res => setTimeout(res, waitLeft));
+    }
+    repoInfo = r;
+    if (gitUiState.busyKind === 'refresh') {
+      gitUiState.busyKind = '';
+      gitUiState.busyLabel = '';
+      setScBanner('success', 'Kaynak kontrolü güncellendi.', { autoClearMs: 2200 });
+    }
+    nav();
+    if (page === 'git') gitPage(false);
+  } catch (e) {
+    if (gitUiState.busyKind === 'refresh') {
+      gitUiState.busyKind = '';
+      gitUiState.busyLabel = '';
+      setScBanner('error', errorMsg(e));
+      if (page === 'git') gitPage(false);
+    }
+    toast(errorMsg(e));
+  }
+}
 function confirmDeleteGitItems(kind, ids, { all = false } = {}) {
   const isHistory = kind === 'history';
   const count = ids.length;
@@ -1927,6 +1997,11 @@ function gitPage(reload = true) {
     if (delAll) delAll.onclick = () => confirmDeleteGitItems(gitTab, entries.map(e => e.id), { all: true });
     return;
   }
+  const prevChangesScroll = document.querySelector('#gitBox .sc-changes-scroll')?.scrollTop || 0;
+  const prevGraphScroll = document.querySelector('#gitBox .sc-graph-list')?.scrollTop || 0;
+  const commitWasFocused = document.activeElement?.id === 'scCommitInput';
+  const commitSelStart = commitWasFocused ? document.activeElement.selectionStart : null;
+  const commitSelEnd = commitWasFocused ? document.activeElement.selectionEnd : null;
   const sidebarHtml = renderSourceControlSidebarHtml(repoInfo, {
     state: gitUiState,
     activeFile: activeGitFile,
@@ -1934,6 +2009,10 @@ function gitPage(reload = true) {
     statBadgeHtml: (n, stg) => gitStatBadgeHtml(gitFileStat(n, stg))
   });
   $('#gitBox').innerHTML = `<div class="studio-split sc-studio-split">${sidebarHtml}<section class="panel sc-preview-panel"><div class="panel-head"><b id="gitDiffTitle" class="mono">Değişiklik önizlemesi</b></div><div class="file-preview" id="gitDiff">${gitPreview || empty('Dosya veya commit farkı', 'Değişen satırları incelemek için soldaki listeden bir dosya ya da alttaki Graph bölümünden bir commit seç.', 'git-compare')}</div></section></div>`;
+  const nextChangesScroll = document.querySelector('#gitBox .sc-changes-scroll');
+  if (nextChangesScroll && prevChangesScroll > 0) nextChangesScroll.scrollTop = prevChangesScroll;
+  const nextGraphScroll = document.querySelector('#gitBox .sc-graph-list');
+  if (nextGraphScroll && prevGraphScroll > 0) nextGraphScroll.scrollTop = prevGraphScroll;
   const commitInp = $('#scCommitInput');
   if (commitInp) {
     commitInp.oninput = e => { gitUiState.commitDraft = e.target.value };
@@ -1943,6 +2022,10 @@ function gitPage(reload = true) {
         void handleScAction('commitPrimary');
       }
     };
+    if (commitWasFocused && !commitInp.disabled) {
+      commitInp.focus();
+      if (commitSelStart !== null && commitSelEnd !== null) commitInp.setSelectionRange(commitSelStart, commitSelEnd);
+    }
   }
 }
 
@@ -1951,42 +2034,69 @@ async function runScCommit(mode = 'commitPrimary') {
   const message = String(inp ? inp.value : gitUiState.commitDraft || '').trim();
   if (!message && mode !== 'commitAmend') {
     inp?.focus();
+    setScBanner('error', 'Önce bir commit mesajı yaz veya "Generate" ile otomatik üret.', { autoClearMs: 4000 });
+    if (page === 'git') gitPage(false);
     toast('Önce bir commit mesajı yaz veya "Generate" ile otomatik üret.');
     return;
   }
   const files = repoInfo?.files || [];
   const staged = files.filter(f => ![' ', '?', '!'].includes(f.code[0]));
   if (mode === 'commitStaged' && !staged.length) {
+    setScBanner('error', 'Hazırlanmış (staged) dosya yok. Önce + ile dosya hazırla.', { autoClearMs: 4000 });
+    if (page === 'git') gitPage(false);
     toast('Hazırlanmış (staged) dosya yok. Önce + ile dosya hazırla.');
     return;
   }
-  try {
-    gitUiState.moreMenuOpen = false;
-    gitUiState.commitMenuOpen = false;
-    if (mode === 'commitPrimary') {
-      repoInfo = await api('commit', { message, autoStage: true });
-    } else if (mode === 'commitStaged') {
-      repoInfo = await api('commit', { message, autoStage: false });
-    } else {
-      repoInfo = await api('gitAction', { kind: mode, message });
-    }
+  const busyLabels = {
+    commitPrimary: 'Commit ediliyor…',
+    commitStaged: 'Hazırlananlar commit ediliyor…',
+    commitAll: 'Tüm değişiklikler commit ediliyor…',
+    commitAmend: 'Son commit güncelleniyor…',
+    commitAndPush: 'Commit & Push yapılıyor…',
+    commitAndSync: 'Commit & Sync yapılıyor…'
+  };
+  const run = await runWithScBusy('commit', busyLabels[mode] || 'Commit ediliyor…', async () => {
+    if (mode === 'commitPrimary') return api('commit', { message, autoStage: true });
+    if (mode === 'commitStaged') return api('commit', { message, autoStage: false });
+    return api('gitAction', { kind: mode, message });
+  }, { minMs: 260 });
+  if (run.skipped) return;
+  if (run.ok) {
+    repoInfo = run.result;
     gitUiState.commitDraft = '';
     gitPreview = '';
     activeGitFile = '';
+    const doneMsg = mode === 'commitAndPush'
+      ? 'Commit oluşturuldu ve uzak depoya gönderildi.'
+      : mode === 'commitAndSync'
+        ? 'Commit oluşturuldu ve uzak depoyla eşitlendi.'
+        : mode === 'commitAmend'
+          ? 'Son commit güncellendi (amend).'
+          : 'Commit başarıyla oluşturuldu.';
+    setScBanner('success', doneMsg, { autoClearMs: 3600 });
     nav();
     if (page === 'git') gitPage(false);
-    toast(mode === 'commitAndPush' ? 'Commit oluşturuldu ve uzak depoya gönderildi.' : mode === 'commitAndSync' ? 'Commit oluşturuldu ve uzak depoyla eşitlendi.' : mode === 'commitAmend' ? 'Son commit güncellendi (amend).' : 'Commit oluşturuldu.');
-  } catch (x) {
-    const msg = errorMsg(x);
+    toast(doneMsg);
+  } else {
+    const msg = errorMsg(run.error);
     if (msg.includes('GIT_IDENTITY_MISSING') || /Author identity unknown|user\.email|user\.name/i.test(msg)) {
+      setScBanner('error', 'Commit için Git kimliği (ad ve e-posta) gerekli.');
+      if (page === 'git') gitPage(false);
       void openGitIdentityModal(message || ' güncelleme');
       return;
     }
+    setScBanner('error', msg);
+    if (page === 'git') gitPage(false);
     toast(msg);
   }
 }
 
 async function handleScAction(act, d = {}) {
+  if (act === 'dismissStatus') {
+    setScBanner('', '');
+    gitPage(false);
+    return;
+  }
   if (act === 'toggleMoreMenu') {
     gitUiState.moreMenuOpen = !gitUiState.moreMenuOpen;
     gitUiState.commitMenuOpen = false;
@@ -2015,11 +2125,22 @@ async function handleScAction(act, d = {}) {
     return;
   }
   if (act === 'generateMsg') {
-    const res = await api('gitGenerateMessage', {});
-    if (res?.message) {
-      gitUiState.commitDraft = res.message;
+    const run = await runWithScBusy('generate', 'Commit mesajı üretiliyor…', () => api('gitGenerateMessage', {}), { minMs: 280 });
+    if (run.skipped) return;
+    if (run.ok && run.result?.message) {
+      gitUiState.commitDraft = run.result.message;
+      gitUiState.inputFlash = true;
+      clearTimeout(scFlashTimer);
+      scFlashTimer = setTimeout(() => { gitUiState.inputFlash = false; }, 950);
+      setScBanner('success', 'Commit mesajı otomatik üretildi.', { autoClearMs: 2800 });
+      if (page === 'git') gitPage(false);
       const inp = $('#scCommitInput');
-      if (inp) { inp.value = res.message; inp.focus() }
+      if (inp) { inp.value = run.result.message; inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+    } else if (!run.ok) {
+      const msg = errorMsg(run.error);
+      setScBanner('error', msg, { autoClearMs: 4200 });
+      if (page === 'git') gitPage(false);
+      toast(msg);
     }
     return;
   }
@@ -2028,18 +2149,42 @@ async function handleScAction(act, d = {}) {
     return;
   }
   if (act === 'undoLastCommit') {
-    repoInfo = await api('gitAction', { kind: 'undoLastCommit' });
-    nav(); gitPage(false); toast('Son commit geri alındı (değişiklikler korundu).');
+    const run = await runWithScBusy('undo', 'Son commit geri alınıyor…', () => api('gitAction', { kind: 'undoLastCommit' }), { minMs: 220 });
+    if (run.skipped) return;
+    if (run.ok) {
+      repoInfo = run.result;
+      setScBanner('success', 'Son commit geri alındı (değişiklikler korundu).', { autoClearMs: 3400 });
+      nav(); gitPage(false); toast('Son commit geri alındı (değişiklikler korundu).');
+    } else {
+      setScBanner('error', errorMsg(run.error));
+      gitPage(false); toast(errorMsg(run.error));
+    }
     return;
   }
   if (act === 'stageAll') {
-    repoInfo = await api('stageAll', {});
-    nav(); gitPage(false);
+    const run = await runWithScBusy('stage', 'Tüm dosyalar hazırlanıyor…', () => api('stageAll', {}), { minMs: 180 });
+    if (run.skipped) return;
+    if (run.ok) {
+      repoInfo = run.result;
+      setScBanner('success', 'Tüm değişiklikler commit için hazırlandı.', { autoClearMs: 2400 });
+      nav(); gitPage(false);
+    } else {
+      setScBanner('error', errorMsg(run.error));
+      gitPage(false); toast(errorMsg(run.error));
+    }
     return;
   }
   if (act === 'unstageAll') {
-    repoInfo = await api('gitUnstageAll', {});
-    nav(); gitPage(false);
+    const run = await runWithScBusy('stage', 'Hazırlananlar çıkarılıyor…', () => api('gitUnstageAll', {}), { minMs: 180 });
+    if (run.skipped) return;
+    if (run.ok) {
+      repoInfo = run.result;
+      setScBanner('success', 'Tüm dosyalar hazırlıktan çıkarıldı.', { autoClearMs: 2400 });
+      nav(); gitPage(false);
+    } else {
+      setScBanner('error', errorMsg(run.error));
+      gitPage(false); toast(errorMsg(run.error));
+    }
     return;
   }
   if (act === 'openFile') {
@@ -2051,9 +2196,10 @@ async function handleScAction(act, d = {}) {
   }
   if (act === 'openAllDiff') {
     const staged = d.staged === 'true';
+    if ($('#gitDiff')) $('#gitDiff').innerHTML = '<div class="sc-diff-loading"><span class="sc-spin-dot"></span><span>Değişiklik farkları yükleniyor…</span></div>';
     const out = await api('gitDiffAll', { staged });
     activeGitFile = ''; gitUiState.selectedCommit = '';
-    gitPreview = formatDiffHtml(out);
+    gitPreview = `<div class="sc-diff-fade">${formatDiffHtml(out)}</div>`;
     if ($('#gitDiff')) $('#gitDiff').innerHTML = gitPreview;
     if ($('#gitDiffTitle')) $('#gitDiffTitle').innerHTML = `<span>${staged ? 'Hazırlanan tüm değişiklikler' : 'Tüm çalışma ağacı değişiklikleri'}</span>`;
     return;
@@ -2063,12 +2209,13 @@ async function handleScAction(act, d = {}) {
     if (!hash) return;
     gitUiState.selectedCommit = hash;
     activeGitFile = '';
-    const out = await api('gitCommitDetail', { hash });
-    gitPreview = formatDiffHtml(out);
-    if ($('#gitDiff')) $('#gitDiff').innerHTML = gitPreview;
-    if ($('#gitDiffTitle')) $('#gitDiffTitle').innerHTML = `<span>Commit · ${esc(hash)}</span>`;
     document.querySelectorAll('#gitBox .sc-graph-row').forEach(x => x.classList.toggle('is-selected', x.dataset.hash === hash));
     document.querySelectorAll('#gitBox .sc-file-row').forEach(x => x.classList.remove('is-active'));
+    if ($('#gitDiffTitle')) $('#gitDiffTitle').innerHTML = `<span>Commit · ${esc(hash)}</span>`;
+    if ($('#gitDiff')) $('#gitDiff').innerHTML = '<div class="sc-diff-loading"><span class="sc-spin-dot"></span><span>Commit içeriği yükleniyor…</span></div>';
+    const out = await api('gitCommitDetail', { hash });
+    gitPreview = `<div class="sc-diff-fade">${formatDiffHtml(out)}</div>`;
+    if ($('#gitDiff')) $('#gitDiff').innerHTML = gitPreview;
     return;
   }
   if (act === 'discardFile') {
@@ -2079,9 +2226,16 @@ async function handleScAction(act, d = {}) {
       `<div class="fields"><p><code class="mono">${esc(name)}</code> dosyasındaki ${isUntracked ? 'yeni oluşturulan içerik silinecek' : 'kaydedilmemiş değişiklikler son commit (HEAD) haline döndürülecek'}.</p><small class="muted">Bu işlem geri alınamaz.</small></div>`,
       btn('close', 'Vazgeç', '', 'mini') + `<button type="submit" class="danger">${icon('undo-2')}Değişiklikleri geri al</button>`,
       async () => {
-        repoInfo = await api('gitDiscard', { name });
-        if (activeGitFile === name) { activeGitFile = ''; gitPreview = '' }
-        nav(); gitPage(false); toast(name + ' değişiklikleri geri alındı.');
+        const run = await runWithScBusy('discard', 'Değişiklikler geri alınıyor…', () => api('gitDiscard', { name }), { minMs: 180 });
+        if (run.ok) {
+          repoInfo = run.result;
+          if (activeGitFile === name) { activeGitFile = ''; gitPreview = '' }
+          setScBanner('success', name + ' değişiklikleri geri alındı.', { autoClearMs: 3000 });
+          nav(); gitPage(false); toast(name + ' değişiklikleri geri alındı.');
+        } else if (!run.skipped) {
+          setScBanner('error', errorMsg(run.error));
+          gitPage(false); toast(errorMsg(run.error));
+        }
       }, { glyph: 'undo-2' });
     return;
   }
@@ -2092,14 +2246,31 @@ async function handleScAction(act, d = {}) {
       `<div class="fields"><p>Çalışma alanındaki <b>${changes.length} dosyada</b> yapılan tüm değişiklikler geri alınacak.</p><label class="checkrow"><input type="checkbox" name="includeUntracked" checked><span>Takipsiz (Untracked / U) yeni dosyaları da temizle</span></label><small class="muted">Bu işlem geri alınamaz.</small></div>`,
       btn('close', 'Vazgeç', '', 'mini') + `<button type="submit" class="danger">${icon('undo-2')}Tümünü geri al (${changes.length})</button>`,
       async f => {
-        repoInfo = await api('gitDiscardAll', { includeUntracked: f.has('includeUntracked') });
-        activeGitFile = ''; gitPreview = '';
-        nav(); gitPage(false); toast('Tüm değişiklikler geri alındı.');
+        const run = await runWithScBusy('discard', 'Tüm değişiklikler geri alınıyor…', () => api('gitDiscardAll', { includeUntracked: f.has('includeUntracked') }), { minMs: 220 });
+        if (run.ok) {
+          repoInfo = run.result;
+          activeGitFile = ''; gitPreview = '';
+          setScBanner('success', 'Tüm değişiklikler geri alındı.', { autoClearMs: 3000 });
+          nav(); gitPage(false); toast('Tüm değişiklikler geri alındı.');
+        } else if (!run.skipped) {
+          setScBanner('error', errorMsg(run.error));
+          gitPage(false); toast(errorMsg(run.error));
+        }
       }, { glyph: 'undo-2' });
     return;
   }
   if (['pull', 'pullRebase', 'push', 'pushForce', 'fetch', 'sync', 'stashPop', 'stashApply'].includes(act)) {
-    const labels = {
+    const workingLabels = {
+      pull: 'Uzak değişiklikler çekiliyor (Pull)…',
+      pullRebase: 'Rebase ile çekiliyor…',
+      push: 'Uzak depoya gönderiliyor (Push)…',
+      pushForce: 'Force with Lease ile gönderiliyor…',
+      fetch: 'Uzak depo kontrol ediliyor (Fetch)…',
+      sync: 'Uzak depoyla eşitleniyor (Sync)…',
+      stashPop: 'Son zula uygulanıyor…',
+      stashApply: 'Son zula uygulanıyor…'
+    };
+    const doneLabels = {
       pull: 'Uzak değişiklikler çekildi (Pull).',
       pullRebase: 'Uzak değişiklikler rebase ile çekildi.',
       push: 'Commit’ler uzak depoya gönderildi (Push).',
@@ -2109,8 +2280,19 @@ async function handleScAction(act, d = {}) {
       stashPop: 'Son zula uygulandı ve listeden çıkarıldı.',
       stashApply: 'Son zula çalışma alanına uygulandı.'
     };
-    repoInfo = await api('gitAction', { kind: act });
-    nav(); gitPage(false); toast(labels[act] || 'Git işlemi tamamlandı.');
+    const kindMap = { pullRebase: 'pull', pushForce: 'push', stashPop: 'stash', stashApply: 'stash' };
+    const run = await runWithScBusy(kindMap[act] || act, workingLabels[act] || 'Git işlemi çalışıyor…', () => api('gitAction', { kind: act }), { minMs: 260 });
+    if (run.skipped) return;
+    if (run.ok) {
+      repoInfo = run.result;
+      setScBanner('success', doneLabels[act] || 'Git işlemi tamamlandı.', { autoClearMs: 3600 });
+      nav(); gitPage(false); toast(doneLabels[act] || 'Git işlemi tamamlandı.');
+    } else {
+      const msg = errorMsg(run.error);
+      setScBanner('error', msg);
+      if (page === 'git') gitPage(false);
+      toast(msg);
+    }
     return;
   }
   if (act === 'checkoutModal') {
