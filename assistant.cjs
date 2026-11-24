@@ -435,6 +435,9 @@ function appendSessionTurn(a, role, text, meta = {}) {
   const clean = String(text || '').trim();
   if (!clean) return null;
   const sess = ensureActiveSession(a);
+  const durationMs = Number.isFinite(Number(meta.durationMs)) && Number(meta.durationMs) > 0
+    ? Math.round(Number(meta.durationMs))
+    : 0;
   const turn = {
     id: 'vt_' + randomUUID().slice(0, 8),
     role: role === 'user' ? 'user' : 'assistant',
@@ -443,6 +446,7 @@ function appendSessionTurn(a, role, text, meta = {}) {
     via: meta.via || 'text',
     itemsCount: Number(meta.itemsCount) || 0,
     executed: Boolean(meta.executed),
+    ...(durationMs > 0 ? { durationMs } : {}),
     actions: Array.isArray(meta.actions) ? meta.actions.slice(0, 8) : []
   };
   sess.turns.push(turn);
@@ -655,66 +659,173 @@ function resolveEngineAndModel(preferredEngine = '', preferredModel = '', engine
   return { engine, model };
 }
 
+const PAGE_LABELS = Object.freeze({
+  office: 'Ofis',
+  agents: 'Takımlar ve Ajanlar',
+  chat: 'Sohbetler',
+  assistant: 'Akıllı Asistan',
+  tasks: 'Görev Panosu',
+  todo: 'To-Do List',
+  reports: 'Raporlar',
+  decisions: 'Kararlar',
+  files: 'Dosyalar',
+  git: 'Kaynak Kontrolü',
+  terminal: 'Terminal',
+  operations: 'İşlemler',
+  motors: 'Araçlar',
+  about: 'Hakkında',
+  projects: 'Çalışma Alanı'
+});
+
+const PAGE_ALIAS_MAP = Object.freeze({
+  office: 'office', ofis: 'office', '3d ofis': 'office', '3b ofis': 'office', stüdyo: 'office',
+  agents: 'agents', teams: 'agents', ajanlar: 'agents', takımlar: 'agents', 'takımlar ve ajanlar': 'agents', 'ajanlar ve takımlar': 'agents', roller: 'agents', ekip: 'agents', ekipler: 'agents',
+  chat: 'chat', chats: 'chat', sohbet: 'chat', sohbetler: 'chat', konuşmalar: 'chat',
+  assistant: 'assistant', asistan: 'assistant', 'akıllı asistan': 'assistant',
+  tasks: 'tasks', task: 'tasks', board: 'tasks', kanban: 'tasks', pano: 'tasks', 'görev panosu': 'tasks', 'görev paneli': 'tasks', 'görevler': 'tasks', 'görev tahtası': 'tasks',
+  todo: 'todo', todos: 'todo', 'to-do': 'todo', 'to-do list': 'todo', 'to do': 'todo', 'to do list': 'todo', yapılacaklar: 'todo', 'yapılacaklar listesi': 'todo',
+  reports: 'reports', report: 'reports', rapor: 'reports', raporlar: 'reports',
+  decisions: 'decisions', decision: 'decisions', karar: 'decisions', kararlar: 'decisions',
+  files: 'files', file: 'files', dosya: 'files', dosyalar: 'files',
+  git: 'git', 'source control': 'git', 'kaynak kontrolü': 'git', 'kaynak kontrol': 'git',
+  terminal: 'terminal', terminals: 'terminal', terminaller: 'terminal', konsol: 'terminal',
+  operations: 'operations', operation: 'operations', ops: 'operations', işlem: 'operations', işlemler: 'operations',
+  motors: 'motors', tools: 'motors', engines: 'motors', araçlar: 'motors', motorlar: 'motors',
+  about: 'about', hakkında: 'about',
+  projects: 'projects', project: 'projects', workspace: 'projects', proje: 'projects', projeler: 'projects', 'çalışma alanı': 'projects', 'projeleri yönet': 'projects'
+});
+
+function normalizePageKey(raw = '') {
+  const n = String(raw || '')
+    .toLocaleLowerCase('tr')
+    .replace(/[.,!?;:"'`()[\]{}“”’‘]/g, ' ')
+    .replace(/\b(?:sayfası(?:nı|na|nda|ndan)?|sekmesi(?:ni|ne|nde)?|bölümü(?:nü|ne|nde)?|alanı(?:nı|na|nda)?|ekranı(?:nı|na|nda)?|menüsü(?:nü|ne)?)\b/giu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!n) return '';
+  if (PAGE_ALIAS_MAP[n]) return PAGE_ALIAS_MAP[n];
+  for (const [alias, canon] of Object.entries(PAGE_ALIAS_MAP)) {
+    if (alias.length >= 4 && (n === alias || n.includes(alias))) return canon;
+  }
+  return PAGE_LABELS[n] ? n : '';
+}
+
+function tryFastLocalNavigation(text = '') {
+  const cleaned = String(text || '').trim();
+  if (!cleaned || cleaned.length > 72 || /\?/.test(cleaned)) return null;
+  // Çoklu adım, soru veya içerik işlemi varsa asla kısayola sokma — tam yapay zekâ planlasın
+  if (/\b(?:ve|sonra|bir\s+de|ayrıca|ekle|oluştur|kur|sil|kaldır|taşı|değiştir|güncelle|çalıştır|başlat|durdur|oku|yaz|gönder|ara|say|kaç|neler|nedir|nasıl|kimler|listele|kart|ajan|takım|not|hafıza|mesaj|komut|belge|klasör|youtube|google|site)\b/iu.test(cleaned)) {
+    return null;
+  }
+  const m = /^(?:(?:lütfen|kanka|asistan|hemen|şimdi|bana|bir|şu)\s+){0,2}(.+?)(?:\s+(?:sayfası(?:nı|na)|sekmesi(?:ni|ne)|bölümü(?:nü|ne)|alanı(?:nı|na)|ekranı(?:nı|na)|kısmı(?:nı|na)))?\s*(?:aç|açar\s*mısın|açabilir\s*misin|git|geç|göster|getir)[!.,\s]*$/iu.exec(cleaned);
+  if (!m) return null;
+  const rawTarget = m[1]
+    .replace(/(?:yı|yi|yu|yü|nı|ni|nu|nü|sı|si|su|sü|ı|i|u|ü|ya|ye|na|ne|a|e)$/iu, '')
+    .trim();
+  const page = normalizePageKey(m[1]) || normalizePageKey(rawTarget);
+  if (!page) return null;
+  const label = PAGE_LABELS[page] || page;
+  return {
+    intent: 'plan',
+    transcript: cleaned,
+    reply: `Tamam, ${label} sayfasını açıyorum.`,
+    summary: `${label} sayfasına geçiliyor.`,
+    filteredOutCount: 0,
+    warnings: [],
+    aiSource: 'local:nav',
+    items: [{
+      id: 'asst_' + randomUUID().slice(0, 8),
+      title: `${label} sayfasını aç`,
+      detail: cleaned,
+      narration: `${label} sayfasına geçiyorum.`,
+      doneNarration: `${label} sayfasını açtım.`,
+      category: 'Diğer',
+      priority: 'medium',
+      timeframe: '',
+      action: { type: 'navigate', params: { page } },
+      status: 'pending',
+      completed: false,
+      createdAt: Date.now()
+    }]
+  };
+}
+
 function buildCompactContext(appSnap = {}) {
+  const curPage = normalizePageKey(appSnap.currentPage) || String(appSnap.currentPage || '').trim();
   const lines = [];
   const projs = (appSnap.projects || []).map(p => p.name).filter(Boolean).slice(0, 8);
   lines.push(`Aktif Proje: ${appSnap.projectName || 'Katman'} (Katman v${appSnap.appVersion || '1.5.3'})${appSnap.mascotName ? ' | Aktif Maskot: ' + appSnap.mascotName : ''}${appSnap.currentPage ? ' | Açık Sayfa: ' + appSnap.currentPage : ''}${projs.length > 1 ? ' | Projeler: ' + projs.join(', ') : ''}`);
   lines.push(ext.buildExternalContextLine(appSnap.externalControl));
-  if ((appSnap.floors || []).length) {
+  if ((appSnap.floors || []).length && (!curPage || curPage === 'office' || curPage === 'agents')) {
     lines.push(`Ofis Katları(${appSnap.floors.length}): ${appSnap.floors.join(', ')}`);
   }
   // Motorlar, kotalar ve token kullanımı (Araçlar sayfası canlı verisi)
   const engEntries = Object.entries(appSnap.enginesInfo || {});
   if (engEntries.length) {
+    const detailedMotors = !curPage || curPage === 'motors' || curPage === 'assistant';
     const parts = engEntries.map(([k, e]) => {
       if (!e.installed) return `${k}: kurulu değil`;
       const qBits = [];
       if (e.primaryUsedPct !== null) qBits.push(`5saat:%${e.primaryUsedPct} kul`);
       if (e.secondaryUsedPct !== null) qBits.push(`hafta:%${e.secondaryUsedPct} kul`);
       if (e.groups?.length) qBits.push(e.groups.filter(g => g.usedPct !== null).map(g => `${g.name}:%${g.usedPct}`).join('/'));
-      if (e.tokens > 0) qBits.push(`${e.tokens} tok`);
-      const mTxt = e.models?.length ? ` [${e.models.slice(0, 3).join(',')}]` : '';
+      if (detailedMotors && e.tokens > 0) qBits.push(`${e.tokens} tok`);
+      const mTxt = detailedMotors && e.models?.length ? ` [${e.models.slice(0, 3).join(',')}]` : '';
       return `${k}(${e.auth || 'kurulu'}${qBits.length ? ' | ' + qBits.filter(Boolean).join(', ') : ''}${mTxt})`;
     });
     lines.push(`Motorlar & Kotalar: ${parts.join(' ; ')}`);
   }
-  const agents = (appSnap.agents || []).slice(0, 12).map(a => `${a.name}(${a.role || a.roleId}/${a.engine}${a.effort ? '/' + a.effort : ''}${a.tokens ? `, ${a.tokens}tok` : ''})`);
+  const agentsMax = (!curPage || curPage === 'agents' || curPage === 'office' || curPage === 'chat') ? 12 : 6;
+  const agents = (appSnap.agents || []).slice(0, agentsMax).map(a => `${a.name}(${a.role || a.roleId}/${a.engine}${a.effort ? '/' + a.effort : ''}${a.tokens ? `, ${a.tokens}tok` : ''})`);
   lines.push(`Ajanlar(${(appSnap.agents || []).length}): ${agents.length ? agents.join(', ') : 'yok'}`);
   if ((appSnap.teams || []).length) {
-    lines.push(`Takımlar(${appSnap.teams.length}): ${appSnap.teams.slice(0, 8).map(t => `${t.name}[${(t.members || []).join(',')}]`).join(' ; ')}`);
+    const teamsMax = (!curPage || curPage === 'agents' || curPage === 'office' || curPage === 'chat') ? 8 : 4;
+    lines.push(`Takımlar(${appSnap.teams.length}): ${appSnap.teams.slice(0, teamsMax).map(t => `${t.name}[${(t.members || []).join(',')}]`).join(' ; ')}`);
   }
   if ((appSnap.normalChats || []).length) {
-    lines.push(`Normal Sohbetler(${appSnap.normalChats.length}): ${appSnap.normalChats.slice(0, 6).map(c => `${c.title}(${c.engine}${c.model ? '/' + c.model : ''})`).join(', ')}`);
+    const chatMax = (!curPage || curPage === 'chat') ? 6 : 3;
+    lines.push(`Normal Sohbetler(${appSnap.normalChats.length}): ${appSnap.normalChats.slice(0, chatMax).map(c => `${c.title}(${c.engine}${c.model ? '/' + c.model : ''})`).join(', ')}`);
   }
-  const bTasks = (appSnap.boardTasks || []).slice(-14).map(t => `[${t.status}] ${t.title}`);
+  const taskMax = (!curPage || curPage === 'tasks') ? 14 : 6;
+  const bTasks = (appSnap.boardTasks || []).slice(-taskMax).map(t => `[${t.status}] ${t.title}`);
   lines.push(`Görev Panosu(${(appSnap.boardTasks || []).length}): ${bTasks.length ? bTasks.join(' ; ') : 'boş'}`);
-  const todos = (appSnap.assistantTasks || []).slice(0, 14).map(t => `${t.completed ? '[x]' : '[ ]'} ${t.title}${t.timeframe ? ' (' + t.timeframe + ')' : ''}`);
+  const todoMax = (!curPage || curPage === 'todo' || curPage === 'assistant') ? 14 : 6;
+  const todos = (appSnap.assistantTasks || []).slice(0, todoMax).map(t => `${t.completed ? '[x]' : '[ ]'} ${t.title}${t.timeframe ? ' (' + t.timeframe + ')' : ''}`);
   lines.push(`To-Do List(${(appSnap.assistantTasks || []).length}): ${todos.length ? todos.join(' ; ') : 'boş'}`);
   if ((appSnap.reports || []).length) {
-    lines.push(`Raporlar(${appSnap.reports.length}): ${appSnap.reports.slice(0, 5).map(r => `${r.title}(${r.agent || 'ajan'})`).join(' ; ')}`);
+    const repMax = (!curPage || curPage === 'reports') ? 5 : 2;
+    lines.push(`Raporlar(${appSnap.reports.length}): ${appSnap.reports.slice(0, repMax).map(r => `${r.title}(${r.agent || 'ajan'})`).join(' ; ')}`);
   }
   if ((appSnap.decisions || []).length) {
-    lines.push(`Kararlar(${appSnap.decisions.length}): ${appSnap.decisions.slice(0, 5).map(d => `[${d.status}] ${d.title}`).join(' ; ')}`);
+    const decMax = (!curPage || curPage === 'decisions') ? 5 : 2;
+    lines.push(`Kararlar(${appSnap.decisions.length}): ${appSnap.decisions.slice(0, decMax).map(d => `[${d.status}] ${d.title}`).join(' ; ')}`);
   }
   if ((appSnap.notes || []).length) {
-    lines.push(`Not Defteri(${appSnap.notes.length}): ${appSnap.notes.slice(0, 6).map(n => n.title).join(', ')}`);
+    const noteMax = !curPage ? 6 : 3;
+    lines.push(`Not Defteri(${appSnap.notes.length}): ${appSnap.notes.slice(0, noteMax).map(n => n.title).join(', ')}`);
   }
   if (appSnap.memoryInfo) {
     lines.push(`Proje Hafızası: ${appSnap.memoryInfo.active ? 'Aktif' : 'Pasif'} (${appSnap.memoryInfo.count || 0} not${appSnap.memoryInfo.titles?.length ? ': ' + appSnap.memoryInfo.titles.slice(0, 5).join(', ') : ''})`);
   }
   if ((appSnap.operations || []).length) {
-    const opsSummary = appSnap.operations.map(o => {
-      const cmdPart = o.command ? ` \`${o.command}\`` : '';
+    const showAllOps = !curPage || curPage === 'operations' || appSnap.operations.length <= 6;
+    const opsList = showAllOps ? appSnap.operations : appSnap.operations.slice(0, 6);
+    const opsSummary = opsList.map(o => {
+      const cmdPart = showAllOps && o.command ? ` \`${o.command}\`` : '';
       const stPart = o.state && o.state !== 'Hazır' ? ` [${o.state}]` : ' [Hazır]';
-      const outPart = o.outputTail ? ` (son: ${o.outputTail.replace(/\s+/g, ' ').slice(-90)})` : '';
+      const outPart = showAllOps && o.outputTail ? ` (son: ${o.outputTail.replace(/\s+/g, ' ').slice(-90)})` : '';
       return `${o.name}${cmdPart}${stPart}${outPart}`;
     }).join(' ; ');
-    lines.push(`İşlemler(${appSnap.operations.length}): ${opsSummary}`);
+    lines.push(`İşlemler(${appSnap.operations.length}): ${opsSummary}${!showAllOps ? ` …(+${appSnap.operations.length - opsList.length})` : ''}`);
   }
   if ((appSnap.terminals || []).length) {
-    lines.push(`Terminaller(${appSnap.terminals.length}): ${appSnap.terminals.map(t => `${t.label}[${t.closed ? (t.exitCode === 0 ? 'bitti' : 'kapalı:' + (t.exitCode ?? '?')) : (t.working ? 'çalışıyor' : 'açık')}]${t.outputTail ? ' son:' + t.outputTail.replace(/\s+/g, ' ').slice(-80) : ''}`).join(' ; ')}`);
+    const showAllTerms = !curPage || curPage === 'terminal' || curPage === 'operations';
+    const termList = showAllTerms ? appSnap.terminals : appSnap.terminals.filter(t => !t.closed || t.working).slice(-4);
+    if (termList.length) {
+      lines.push(`Terminaller(${appSnap.terminals.length}): ${termList.map(t => `${t.label}[${t.closed ? (t.exitCode === 0 ? 'bitti' : 'kapalı:' + (t.exitCode ?? '?')) : (t.working ? 'çalışıyor' : 'açık')}]${showAllTerms && t.outputTail ? ' son:' + t.outputTail.replace(/\s+/g, ' ').slice(-80) : ''}`).join(' ; ')}`);
+    }
   }
-  if ((appSnap.topFiles || []).length) {
+  if ((appSnap.topFiles || []).length && (!curPage || curPage === 'files' || curPage === 'git')) {
     lines.push(`Proje Dosyaları: ${appSnap.topFiles.slice(0, 16).join(', ')}`);
   }
   if (appSnap.liveUi) {
@@ -874,7 +985,7 @@ function startVoiceWorker() {
       for (const pending of voicePending.values()) pending.write();
       return;
     }
-    if (msg.event === 'wake' || msg.event === 'wake_status') {
+    if (msg.event === 'wake' || msg.event === 'wake_status' || msg.event === 'wake_heard') {
       try { globalWakeEventHandler?.(msg); } catch { }
       return;
     }
@@ -1995,6 +2106,46 @@ function mascotSleepPlan(text, mascot) {
   };
 }
 
+const KATMAN_PLAN_OUTPUT_SCHEMA = Object.freeze({
+  type: 'object',
+  additionalProperties: false,
+  required: ['reply', 'transcript', 'intent', 'summary', 'filteredOutCount', 'warnings', 'items'],
+  properties: {
+    reply: { type: 'string' },
+    transcript: { type: 'string' },
+    intent: { type: 'string', enum: ['chat', 'plan', 'confirm', 'reject', 'revise', 'sleep'] },
+    summary: { type: 'string' },
+    filteredOutCount: { type: 'integer' },
+    warnings: { type: 'array', items: { type: 'string' } },
+    items: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['title', 'detail', 'narration', 'doneNarration', 'category', 'priority', 'timeframe', 'action'],
+        properties: {
+          title: { type: 'string' },
+          detail: { type: 'string' },
+          narration: { type: 'string' },
+          doneNarration: { type: 'string' },
+          category: { type: 'string' },
+          priority: { type: 'string', enum: ['high', 'medium', 'low'] },
+          timeframe: { type: 'string' },
+          action: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['type', 'params'],
+            properties: {
+              type: { type: 'string' },
+              params: { type: 'object', additionalProperties: true }
+            }
+          }
+        }
+      }
+    }
+  }
+});
+
 function normalizeAiPlan(raw, transcript, appSnap, { liveMode = false } = {}) {
   const finalTranscript = String(transcript || raw?.transcript || '').trim();
   const sleepPlan = liveMode && mascotSleepPlan(finalTranscript, appSnap?.mascotId);
@@ -2016,6 +2167,11 @@ function normalizeAiPlan(raw, transcript, appSnap, { liveMode = false } = {}) {
             ['run_terminal', 'git_action'].includes(type) ? 'Terminal & Git' :
               ['add_note', 'add_memory'].includes(type) ? 'Hafıza & Not' : 'Diğer'
     );
+    const params = (it?.action?.params && typeof it.action.params === 'object') ? { ...it.action.params } : {};
+    if (['navigate', 'click_ui', 'fill_ui'].includes(type)) {
+      const normPg = normalizePageKey(params.page || (type === 'navigate' ? (params.target || title) : ''));
+      if (normPg) params.page = normPg;
+    }
     return {
       id: 'asst_' + now + '_' + i + '_' + Math.random().toString(36).slice(2, 6),
       title,
@@ -2025,7 +2181,7 @@ function normalizeAiPlan(raw, transcript, appSnap, { liveMode = false } = {}) {
       category: cat,
       priority: ['high', 'medium', 'low'].includes(it?.priority) ? it.priority : 'medium',
       timeframe: String(it?.timeframe || '').trim().slice(0, 60),
-      action: { type, params: (it?.action?.params && typeof it.action.params === 'object') ? it.action.params : {} },
+      action: { type, params },
       status: 'pending',
       completed: false,
       createdAt: now
@@ -2059,6 +2215,7 @@ async function analyzeRequest({
   onStream = null,
   appSnap,
   pendingPlan = null,
+  interruptedContext = null,
   sessionTurns = [],
   revising = false,
   liveMode = false,
@@ -2082,16 +2239,30 @@ async function analyzeRequest({
   const sleepPlan = liveMode && mascotSleepPlan(cleaned, appSnap?.mascotId);
   if (sleepPlan) return sleepPlan;
 
+  const hasInterrupted = Boolean(
+    interruptedContext
+    && typeof interruptedContext === 'object'
+    && (
+      String(interruptedContext.prevUserText || '').trim()
+      || (Array.isArray(interruptedContext.remainingSteps) && interruptedContext.remainingSteps.length)
+      || (Array.isArray(interruptedContext.completedSteps) && interruptedContext.completedSteps.length)
+    )
+  );
+
   // Bekleyen plan varken tek kelimelik onay/red komutlarını sıfır gecikmeyle yakala
-  if (cleaned && pendingPlan && !revising) {
+  if (cleaned && pendingPlan && !revising && !hasInterrupted) {
     if (detectVoiceConfirmation(cleaned)) return localHeuristicAnalyze(cleaned, appSnap, { pendingPlan });
     if (detectVoiceRejection(cleaned)) return localHeuristicAnalyze(cleaned, appSnap, { pendingPlan });
   }
   if (liveMode && cleaned && ext.detectVoiceSleep(cleaned)) {
     return { intent: 'sleep', shouldSleep: true, transcript: cleaned, reply: 'Tamam, uykuya geçiyorum. İhtiyacın olduğunda seslenmen yeterli.', summary: 'Asistan uykuya geçti.', items: [], warnings: [], aiSource: 'local' };
   }
-  if (liveMode && isSimpleGreeting(cleaned)) {
+  if (liveMode && !hasInterrupted && isSimpleGreeting(cleaned)) {
     return { intent: 'chat', transcript: cleaned, reply: greetingReply(cleaned), summary: '', items: [], warnings: [], aiSource: 'local' };
+  }
+  if (cleaned && !hasDirectAudio && !pendingPlan && !revising && !hasInterrupted) {
+    const fastNav = tryFastLocalNavigation(cleaned);
+    if (fastNav) return fastNav;
   }
 
   const systemPrompt = [
@@ -2155,6 +2326,7 @@ async function analyzeRequest({
     + '  * Saat veya tarih sorulduğunda ext_clock{} her zaman izinlidir.',
     'TO-DO LIST AYRIMI: To-Do List ayrı bir sayfadır (page="todo"). Yalnızca kullanıcı açıkça To-Do List’e ekle/düzenle/tamamla/sil dediğinde checklist_only / complete_todo / delete_todo / clear_completed_todos kullan. Normal sohbeti veya pano/ajan/terminal görevlerini asla otomatik To-Do List’e ekleme.',
     'KONUŞMA BAĞLAMI: Önceki mesajlarda ne yaptığını hatırla ("neler yaptın?", "yok vazgeçtim o kartı sil", "az öncekini değiştir" gibi devam cümlelerini doğru anla).',
+    'ARAYA GİRME VE BAĞLAM BİRLEŞTİRME KURALI: Kullanıcı sen önceki isteği işlerken, konuşurken veya adım uygularken araya girmişse ("ARAYA GİRİLEN ÖNCEKİ İSTEK" bloğu gelir), önceki isteği ASLA unutma! Kullanıcı ekleme/devam etme istiyorsa (ör. önceki: "görevler sayfasını aç", araya girerek: "açtıktan sonra yeni kart oluştur"), henüz tamamlanmamış önceki adımlarla yeni isteği mantıklı sırada TEK bir birleşik "items" planında birleştir (zaten tamamlanmış adımları tekrar etme). Kullanıcı iptal/yön değiştirme istiyorsa (ör. "yok dur, dosyaları aç", "vazgeçtim"), yarım kalan adımları bırakıp sadece yeni isteği uygula.',
     hasDirectAudio ? 'DOĞRUDAN SES MODU: Ekli Türkçe ses kaydını dikkatle dinle, kullanıcının söylediğini birebir "transcript" alanına yaz ve doğrudan yanıtla. Eğer kayıtta hiç insan konuşması yoksa (yalnızca sessizlik/gürültü) transcript="" ve reply="" dön.' : '',
     'ÖNEMLİ HIZ KURALI: Dosya sistemi aracı, kabuk komutu veya MCP aracı ÇAĞIRMA! Doğrudan tek seferde saf JSON yanıtı üret ve JSON içinde İLK ALAN olarak mutlaka "reply" yaz.',
     pendingPlan
@@ -2171,14 +2343,29 @@ async function analyzeRequest({
     const acts = Array.isArray(t.actions) && t.actions.length ? ' [' + t.actions.map(a => `${a.type}:${a.title}`).join(', ') + ']' : '';
     return `${t.role === 'user' ? 'Kullanıcı' : 'Asistan'}: ${String(t.text || '').slice(0, 260)}${acts}`;
   }).join('\n');
+  let interruptedBlock = '';
+  if (hasInterrupted) {
+    const iBits = [];
+    if (interruptedContext.prevUserText) iBits.push(`Kesilen önceki kullanıcı isteği: "${String(interruptedContext.prevUserText).slice(0, 260)}"`);
+    if (Array.isArray(interruptedContext.completedSteps) && interruptedContext.completedSteps.length) {
+      iBits.push('Önceki istekten ZATEN tamamlanan adımlar (tekrar etme): ' + interruptedContext.completedSteps.slice(0, 6).map(x => x.title || x.type).join(', '));
+    }
+    if (Array.isArray(interruptedContext.remainingSteps) && interruptedContext.remainingSteps.length) {
+      iBits.push('Önceki istekten YARIM KALAN adımlar (iptal edilmediyse yeni istekle birleştir): ' + JSON.stringify(interruptedContext.remainingSteps.slice(0, 6)));
+    }
+    if (iBits.length) {
+      interruptedBlock = 'ARAYA GİRİLEN ÖNCEKİ İSTEK (kullanıcı sen çalışırken/konuşurken araya girdi):\n' + iBits.join('\n');
+    }
+  }
   const userPrompt = [
     'Katman özeti:\n' + buildCompactContext(appSnap),
     recentConv ? 'Son konuşma:\n' + recentConv : '',
-    pendingPlan ? 'Bekleyen plan: ' + JSON.stringify(pendingPlan.items.map(x => ({ title: x.title, action: x.action }))) : '',
+    interruptedBlock,
+    pendingPlan && !hasInterrupted ? 'Bekleyen plan: ' + JSON.stringify(pendingPlan.items.map(x => ({ title: x.title, action: x.action }))) : '',
     revising ? 'Kullanıcı mevcut planda düzeltme istiyor.' : '',
     hasDirectAudio
       ? (cleaned ? `Ekli Türkçe ses kaydını dinle (canlı ön-izleme ipucu: "${cleaned}"). Söyleneni "transcript" alanına yaz ve doğrudan cevapla.` : 'Ekli Türkçe ses kaydını dinle, söyleneni "transcript" alanına yaz ve doğrudan cevapla.')
-      : 'Kullanıcı:\n"""\n' + cleaned + '\n"""'
+      : (hasInterrupted ? 'Kullanıcı araya girerek şunu söyledi:\n"""\n' + cleaned + '\n"""' : 'Kullanıcı:\n"""\n' + cleaned + '\n"""')
   ].filter(Boolean).join('\n\n');
 
   const tryApiProvider = async (prov, key, mod, bUrl, useAudio = false) => {
@@ -2232,12 +2419,21 @@ async function analyzeRequest({
   const chosenEngine = resolved.engine;
   if (runLiveModel && ['claude', 'codex'].includes(chosenEngine) && engineData?.[chosenEngine]?.installed) {
     const tracker = createReplyStreamTracker(onStream);
-    const raw = await runLiveModel(chosenEngine, resolved.model, systemPrompt + '\n\n' + userPrompt, delta => tracker.push(delta));
+    const raw = await runLiveModel(
+      chosenEngine,
+      resolved.model,
+      userPrompt,
+      delta => tracker.push(delta),
+      {
+        systemPrompt,
+        outputSchema: chosenEngine === 'codex' ? KATMAN_PLAN_OUTPUT_SCHEMA : null
+      }
+    );
     if (!tracker.raw) tracker.push(raw);
     tracker.finish();
     const parsed = unpackJson(raw);
     if (parsed && (Array.isArray(parsed.items) || parsed.intent || parsed.reply !== undefined)) {
-      return { ...normalizeAiPlan(parsed, cleaned, appSnap), aiSource: `live:${chosenEngine}` };
+      return { ...normalizeAiPlan(parsed, cleaned, appSnap, { liveMode }), aiSource: `live:${chosenEngine}` };
     }
     if (raw?.trim()) return { intent: 'chat', transcript: cleaned, reply: cleanTextForTts(raw), items: [], warnings: [], aiSource: `live:${chosenEngine}` };
     throw Error('Seçili model boş yanıt döndürdü.');
@@ -2259,7 +2455,7 @@ async function analyzeRequest({
         );
         const parsed = unpackJson(res?.text);
         if (parsed && (Array.isArray(parsed.items) || parsed.intent || parsed.reply)) {
-          return { ...normalizeAiPlan(parsed, cleaned, appSnap), aiSource: `cli:${chosenEngine}` };
+          return { ...normalizeAiPlan(parsed, cleaned, appSnap, { liveMode }), aiSource: `cli:${chosenEngine}` };
         }
         if (res?.text && String(res.text).trim()) {
           return { intent: 'chat', transcript: cleaned, reply: cleanTextForTts(res.text).slice(0, 600), summary: 'Doğal yanıt verildi.', filteredOutCount: 0, warnings: [], items: [], aiSource: `cli:${chosenEngine}` };
@@ -2303,6 +2499,9 @@ module.exports = {
   WATCH_MODES,
   WATCH_SPEEDS,
   DESTRUCTIVE_ACTIONS,
+  KATMAN_PLAN_OUTPUT_SCHEMA,
+  normalizePageKey,
+  tryFastLocalNavigation,
   isDangerousTerminalCommand,
   isSafeForAutoExec,
   summarizeCommandOutput,

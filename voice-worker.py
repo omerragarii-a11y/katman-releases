@@ -117,18 +117,38 @@ def _list_input_mics():
 
 
 def _normalize_tr_wake(text):
-    s = str(text or "").lower().strip()
-    for ch in ".,!?;:\"'`()[]{}":
+    s = str(text or "").replace("İ", "i").replace("I", "ı").lower().replace("\u0307", "").strip()
+    for ch in ".,!?;:\"'`()[]{}«»“”’‘-–—":
         s = s.replace(ch, " ")
     return re.sub(r"\s+", " ", s).strip()
 
 
+_WAKE_PREFIX_ALIASES = {
+    "hey": ("hey", "heyy", "heyyy", "ey", "eyy", "he"),
+    "uyan": ("uyan", "uyann", "uyannn"),
+}
+
+
 def _matches_wake_text(text, phrases, aliases):
     words = _normalize_tr_wake(text).split()
-    canonical = {_normalize_tr_wake(phrase).split()[0]: phrase for phrase in phrases}
-    for prefix, name in zip(words, words[1:]):
-        if prefix in canonical and name in aliases:
-            return canonical[prefix]
+    alias_set = {_normalize_tr_wake(a) for a in (aliases or []) if _normalize_tr_wake(a)}
+    canonical = {}
+    for phrase in (phrases or []):
+        parts = _normalize_tr_wake(phrase).split()
+        if not parts:
+            continue
+        p0 = parts[0]
+        for p_al in _WAKE_PREFIX_ALIASES.get(p0, (p0,)):
+            canonical[p_al] = phrase
+    for i, w in enumerate(words):
+        for p_al, canon_phrase in canonical.items():
+            if w.startswith(p_al) and w[len(p_al):] in alias_set:
+                return canon_phrase
+        if w in canonical and i + 1 < len(words):
+            if words[i + 1] in alias_set:
+                return canonical[w]
+            if i + 2 < len(words) and (words[i + 1] + words[i + 2]) in alias_set:
+                return canonical[w]
     return ""
 
 
@@ -164,7 +184,8 @@ def _wake_loop(stop_ev, cfg):
 
     phrases = list(cfg.get("phrases") or [])
     aliases = list(cfg.get("aliases") or [])
-    whisper_model = str(cfg.get("whisperModel") or "tiny")
+    whisper_model = str(cfg.get("whisperModel") or "base")
+    initial_prompt = (", ".join(phrases) + ".") if phrases else None
 
     use_whisper = _has_faster_whisper() or _has_openai_whisper()
     if not use_whisper:
@@ -172,26 +193,38 @@ def _wake_loop(stop_ev, cfg):
         return
     sample_rate = 16000
     input_rate = sample_rate
-    resample_positions = None
-    ring_len = int(2.2 * sample_rate)
+    ring_len = int(2.8 * sample_rate)
+    overlap_len = int(0.45 * sample_rate)
     ring = np.zeros(ring_len, dtype=np.float32)
     ring_lock = threading.Lock()
     triggered = {"done": False}
     first_voice = last_voice = 0.0
+    noise_floor = 0.004
+    speech_frames = 0
 
     def on_audio(indata, frames, t, status):
-        nonlocal ring, first_voice, last_voice
+        nonlocal ring, first_voice, last_voice, noise_floor, speech_frames
         if stop_ev.is_set() or triggered["done"]:
             return
         chunk_i16 = indata[:, 0]
-        if resample_positions is not None:
-            chunk_i16 = np.interp(resample_positions, np.arange(chunk_i16.size), chunk_i16).astype(np.int16)
+        if input_rate != sample_rate and chunk_i16.size > 1:
+            out_len = max(1, round(chunk_i16.size * sample_rate / input_rate))
+            positions = np.linspace(0, chunk_i16.size - 1, out_len)
+            chunk_i16 = np.interp(positions, np.arange(chunk_i16.size), chunk_i16).astype(np.int16)
         f32 = chunk_i16.astype(np.float32) / 32768.0
+        rms = float(np.sqrt(np.mean(f32 * f32))) if f32.size else 0.0
         with ring_lock:
             ring = np.concatenate([ring, f32])[-ring_len:]
-            if f32.size and float(np.sqrt(np.mean(f32 * f32))) >= 0.007:
-                last_voice = time.monotonic()
-                first_voice = first_voice or last_voice
+            thresh = max(0.0055, noise_floor * 2.3)
+            if rms >= thresh:
+                speech_frames += 1
+                if speech_frames >= 2:
+                    last_voice = time.monotonic()
+                    first_voice = first_voice or last_voice
+            else:
+                noise_floor = max(0.0018, min(0.025, noise_floor * 0.94 + rms * 0.06))
+                if not first_voice:
+                    speech_frames = max(0, speech_frames - 1)
 
     try:
         try:
@@ -199,8 +232,6 @@ def _wake_loop(stop_ev, cfg):
         except sd.PortAudioError:
             input_rate = int(sd.query_devices(mic_index, "input")["default_samplerate"])
         block_size = round(input_rate * 0.08)
-        if input_rate != sample_rate:
-            resample_positions = np.arange(1280) * input_rate / sample_rate
         with sd.InputStream(
             samplerate=input_rate,
             channels=1,
@@ -214,6 +245,11 @@ def _wake_loop(stop_ev, cfg):
             _emit({
                 "event": "wake_status", "listening": True, "micIndex": mic_index,
             })
+            # Modeli beklemeden önceden belleğe yükle ki ilk uyandırma cümlesinde gecikme olmasın
+            try:
+                _load_whisper(whisper_model)
+            except Exception:
+                pass
 
             while not stop_ev.is_set() and not triggered["done"]:
                 sd.sleep(90)
@@ -221,11 +257,22 @@ def _wake_loop(stop_ev, cfg):
                     continue
                 now = time.monotonic()
                 with ring_lock:
-                    if not first_voice or (now - last_voice < 0.25 and now - first_voice < 1.75):
+                    if not first_voice:
+                        continue
+                    spoken_dur = last_voice - first_voice
+                    silent_dur = now - last_voice
+                    if silent_dur < 0.45 and (now - first_voice) < 2.5:
+                        continue
+                    if spoken_dur < 0.16 and (now - first_voice) < 0.35:
+                        first_voice = last_voice = 0.0
+                        speech_frames = 0
                         continue
                     clip = ring.copy()
-                    ring.fill(0)
+                    # Kuyruk örtüşmesini koru; konuşma ortasında sıfırlama yapma
+                    if overlap_len < ring_len:
+                        ring[:-overlap_len] = 0.0
                     first_voice = last_voice = 0.0
+                    speech_frames = 0
                 try:
                     backend, _dev, model = _load_whisper(whisper_model)
                     if backend == "faster":
@@ -233,6 +280,7 @@ def _wake_loop(stop_ev, cfg):
                             segs, _info = model.transcribe(
                                 clip,
                                 language="tr",
+                                initial_prompt=initial_prompt,
                                 beam_size=1,
                                 best_of=1,
                                 temperature=0.0,
@@ -242,10 +290,20 @@ def _wake_loop(stop_ev, cfg):
                             )
                             seg_list = list(segs)
                         txt = " ".join(str(s.text or "").strip() for s in seg_list).strip()
+                        probs = [float(getattr(s, "no_speech_prob", 0.0)) for s in seg_list]
+                        txt = _clean_whisper_text(txt, probs)
                     else:
                         with _whisper_thread_lock:
-                            result = model.transcribe(clip, language="tr", fp16=_dev == "cuda", condition_on_previous_text=False)
-                        txt = str(result.get("text") or "")
+                            result = model.transcribe(
+                                clip,
+                                language="tr",
+                                initial_prompt=initial_prompt,
+                                fp16=_dev == "cuda",
+                                condition_on_previous_text=False,
+                            )
+                        txt = _clean_whisper_text(result.get("text"))
+                    if not txt:
+                        continue
                     matched = _matches_wake_text(txt, phrases, aliases)
                     if matched and not triggered["done"] and not stop_ev.is_set():
                         triggered["done"] = True
@@ -257,6 +315,8 @@ def _wake_loop(stop_ev, cfg):
                             "transcript": txt,
                         })
                         break
+                    if not stop_ev.is_set():
+                        _emit({"event": "wake_heard", "text": txt[:60]})
                 except Exception as exc:
                     if not stop_ev.is_set():
                         _emit({"event": "wake_status", "listening": False, "error": str(exc)})

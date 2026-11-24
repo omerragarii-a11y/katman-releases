@@ -7,6 +7,33 @@ import { captureLiveUiSnapshot } from './assistant-ui-inspector.js';
 
 export const ASST_CATEGORIES = ['Tümü', 'Görev Panosu', 'Ajan & Ekip', 'Sohbet', 'Terminal & Git', 'Hafıza & Not', 'İş & Proje', 'Yazılım', 'Kişisel', 'Diğer'];
 
+export function formatTurnDuration(ms = 0) {
+  const safe = Math.max(0, Number(ms) || 0);
+  const totalSec = Math.floor(safe / 1000);
+  if (totalSec < 60) {
+    return `${(safe / 1000).toFixed(1)} sn`;
+  }
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+  if (hrs > 0) {
+    return `${hrs} sa ${String(mins).padStart(2, '0')} dk ${String(secs).padStart(2, '0')} sn`;
+  }
+  return `${mins} dk ${String(secs).padStart(2, '0')} sn`;
+}
+
+function liveElapsedMsOf(ui = {}) {
+  if (ui?.turnTimerRunning && ui.turnTimerStartedAt > 0) {
+    return Math.max(0, Date.now() - ui.turnTimerStartedAt);
+  }
+  return Math.max(0, Number(ui?.turnElapsedMs) || 0);
+}
+
+function elapsedPillHtml(ms, { running = false, liveAttr = false, extraCls = '' } = {}) {
+  const txt = formatTurnDuration(ms);
+  return `<span class="asst-elapsed-pill mono${running ? ' is-running' : ''}${extraCls ? ' ' + extraCls : ''}"${liveAttr ? ' data-asst-elapsed' : ''} title="${running ? 'Düşünme / işlem süresi' : 'Toplam geçen süre'}">${icon('clock')}<span${liveAttr ? ' data-asst-elapsed-txt' : ''}>${esc(txt)}</span></span>`;
+}
+
 const ACTION_BADGE = {
   board_task: ['Panoya Kart', 'columns-3', 'is-board'],
   todos_to_board: ['To-Do → Pano', 'columns-3', 'is-board'],
@@ -77,27 +104,38 @@ function mascotWakePhrases(mascotId) {
 }
 
 function browserMatchesWake(transcript, mascotId) {
-  const norm = s => String(s || '').toLocaleLowerCase('tr').replace(/[.,!?;:"'`()[\]{}]/g, ' ').replace(/\s+/g, ' ').trim();
+  const norm = s => String(s || '').toLocaleLowerCase('tr').replace(/\u0307/g, '').replace(/[.,!?;:"'`()[\]{}\-–—]/g, ' ').replace(/\s+/g, ' ').trim();
   const text = norm(transcript);
   if (!text) return '';
   const m = mascotById(mascotId);
   const mName = norm(m?.name || 'luma');
   const aliasMap = {
-    luma: ['luma', 'lüma', 'lumaa', 'looma', 'loma'],
-    zuzu: ['zuzu', 'züzu', 'züzü', 'suzu', 'zuzo'],
-    piko: ['piko', 'pico', 'piku', 'biko', 'peko'],
-    momo: ['momo', 'momu', 'mumu', 'mamo'],
-    kibo: ['kibo', 'kipo', 'kibu', 'gibo', 'kebo'],
-    mira: ['mira', 'mıra', 'meera', 'mera'],
-    nova: ['nova', 'nava', 'nuva', 'nofa'],
+    luma: ['luma', 'lüma', 'lumaa', 'looma', 'loma', 'luna', 'duma'],
+    zuzu: ['zuzu', 'züzu', 'züzü', 'suzu', 'zuzo', 'susu'],
+    piko: ['piko', 'pico', 'piku', 'biko', 'peko', 'pigo', 'pikoo'],
+    momo: ['momo', 'momu', 'mumu', 'mamo', 'momoo'],
+    kibo: ['kibo', 'kipo', 'kibu', 'gibo', 'kebo', 'kibe', 'kipa', 'kivo', 'çibo', 'cibo', 'kigo', 'keyboard', 'kiboo'],
+    mira: ['mira', 'mıra', 'meera', 'mera', 'miro', 'miraa'],
+    nova: ['nova', 'nava', 'nuva', 'nofa', 'nowa', 'novaa'],
     taktik: ['taktik', 'tactik', 'taktık', 'takti']
   };
+  const prefixAliases = { hey: ['hey', 'heyy', 'heyyy', 'ey', 'eyy', 'he'], uyan: ['uyan', 'uyann', 'uyannn'] };
   const targets = aliasMap[m?.id] || [mName];
   const phrases = mascotWakePhrases(mascotId);
   const words = text.split(' ').filter(Boolean);
-  for (let i = 0; i < words.length - 1; i++) {
-    const phrase = phrases.find(p => norm(p).split(' ')[0] === words[i]);
-    if (phrase && targets.includes(words[i + 1])) return phrase;
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    for (const phrase of phrases) {
+      const p0 = norm(phrase).split(' ')[0];
+      const pList = prefixAliases[p0] || [p0];
+      for (const pAl of pList) {
+        if (w.startsWith(pAl) && targets.includes(w.slice(pAl.length))) return phrase;
+      }
+      if (pList.includes(w) && i + 1 < words.length) {
+        if (targets.includes(words[i + 1])) return phrase;
+        if (i + 2 < words.length && targets.includes(words[i + 1] + words[i + 2])) return phrase;
+      }
+    }
   }
   return '';
 }
@@ -457,6 +495,7 @@ export function assistantPageHtml(s, ui = {}) {
                     <div class="asst-turn-head">
                       <strong>${tr.role === 'user' ? 'Sen' : esc(activeMascot.name)}</strong>
                       <span class="mono">${esc(fmtTimeOnly(tr.time))}${tr.via === 'voice' ? ' · Sesli' : ''}</span>
+                      ${tr.role === 'assistant' && tr.durationMs > 0 ? elapsedPillHtml(tr.durationMs, { extraCls: 'is-xs' }) : ''}
                       ${tr.role === 'assistant' ? `<button type="button" class="asst-turn-play" data-asst="speakText" data-text="${esc(tr.text.slice(0, 600))}" title="Tekrar sesli dinle">${icon('volume-2')}</button>` : ''}
                     </div>
                     <p>${esc(tr.text)}</p>
@@ -676,7 +715,7 @@ export function assistantPageHtml(s, ui = {}) {
           </div>
           <div class="asst-wake-status-row${wakeCfg.enabled && ui.wakeListening ? ' is-live' : ''}">
             <span>${esc(ui.wakeListening
-              ? `${ui.wakeSource || 'Türkçe uyandırma'} · Bekleniyor…`
+              ? `${ui.wakeSource || 'Türkçe uyandırma'} · ${ui.wakeLastHeard ? `Duyulan: «${ui.wakeLastHeard}»` : 'Bekleniyor…'}`
               : (wakeCfg.enabled && ui.wakeError) || (wakeCfg.enabled ? 'Dinleyici başlatılıyor…' : 'Uyandırma kapalı'))}</span>
             ${voiceCaps && (!voiceCaps.sounddevice || !voiceCaps.whisper)
               ? `<button type="button" class="asst-btn-ghost is-xs" data-asst="installWakeWord"${ui.installingWake ? ' disabled' : ''}>${ui.installingWake ? 'Kuruluyor…' : 'Uyandırma Desteğini Kur'}</button>`
@@ -764,6 +803,7 @@ export function assistantPageHtml(s, ui = {}) {
             <div class="asst-cap-body">
               <div class="asst-cap-head">
                 <span data-asst-cap-title>${esc(capTitle)}</span>
+                ${(ui.turnTimerRunning || ui.turnElapsedMs > 0) ? elapsedPillHtml(liveElapsedMsOf(ui), { running: Boolean(ui.turnTimerRunning), liveAttr: true, extraCls: 'is-xs' }) : ''}
                 <span class="mono" data-asst-cap-hint>${esc(capHint)}</span>
               </div>
               <p data-asst-cap-text data-asst-live-interim-text>${esc(capBody)}</p>
@@ -869,6 +909,7 @@ export function assistantLiveOverlayHtml(s, ui = {}) {
               <div class="asst-live-meta">
                 <span>${tr.role === 'user' ? 'Sen' : esc(m.name)}</span>
                 <span class="mono">${esc(fmtTimeOnly(tr.time))}</span>
+                ${tr.role === 'assistant' && tr.durationMs > 0 ? elapsedPillHtml(tr.durationMs, { extraCls: 'is-xs' }) : ''}
                 ${tr.role === 'assistant' ? `<button type="button" class="asst-turn-play" data-asst="speakText" data-text="${esc(tr.text.slice(0, 600))}" title="Tekrar dinle">${icon('volume-2')}</button>` : ''}
               </div>
               <div class="asst-live-bubble" ${isTyping ? 'data-asst-live-typing' : ''}>${esc(shownText)}</div>
@@ -899,6 +940,7 @@ export function assistantLiveOverlayHtml(s, ui = {}) {
         </button>
         <div class="asst-live-status-row">
           <span data-asst-live-status>${esc(statusText)}</span>
+          ${(ui.turnTimerRunning || ui.turnElapsedMs > 0) ? elapsedPillHtml(liveElapsedMsOf(ui), { running: Boolean(ui.turnTimerRunning), liveAttr: true }) : ''}
           <div class="asst-live-silence-bar" data-asst-silence-bar${ui.liveHasSpoken && phase === 'listening' ? '' : ' hidden'}><i data-asst-silence-fill></i></div>
         </div>
       </div>
@@ -939,6 +981,9 @@ export function assistantWidgetHtml(s, ui = {}) {
   const sessions = Array.isArray(asst.sessions) ? asst.sessions : [];
   const activeSess = sessions.find(x => x.id === asst.activeSessionId && !x.closed) || sessions[0] || null;
   const recentTurns = (activeSess?.turns || []).slice(-5);
+  const lastAsstDurationMs = [...(activeSess?.turns || [])].reverse().find(t => t.role === 'assistant' && t.durationMs > 0)?.durationMs || 0;
+  const bubbleElapsedRunning = Boolean(ui.turnTimerRunning);
+  const bubbleElapsedMs = bubbleElapsedRunning ? liveElapsedMsOf(ui) : (Number(ui.turnElapsedMs) || lastAsstDurationMs);
 
   const bubbleMsg = isLive
     ? (executing
@@ -973,6 +1018,7 @@ export function assistantWidgetHtml(s, ui = {}) {
       <div class="asst-bubble-head">
         <strong>${esc(m.name)}</strong>
         ${isLive ? `<span class="asst-live-mini-tag">CANLI</span>` : ''}
+        ${(bubbleElapsedRunning || bubbleElapsedMs > 0) ? elapsedPillHtml(bubbleElapsedMs, { running: bubbleElapsedRunning, liveAttr: true, extraCls: 'is-xs' }) : ''}
         ${hasPending ? `<span class="mono">${pending.items.length} madde</span>` : ''}
         ${isLive ? `<button type="button" class="asst-bubble-x" data-asst="toggleLiveMute" title="${ui.liveMuted ? 'Mikrofonu aç' : 'Mikrofonu sessize al'}">${icon(ui.liveMuted ? 'mic-off' : 'mic')}</button>
           <button type="button" class="asst-bubble-x" data-asst="expandLiveVoice" title="Tam ekran canlı görünüme genişlet">${icon('maximize-2')}</button>
@@ -1019,6 +1065,7 @@ export function assistantWidgetHtml(s, ui = {}) {
             </button>
             <div class="asst-md-live-info">
               <strong data-asst-live-status>${esc(livePhaseLabel(phase, ui.liveHasSpoken, silMs, ui.liveNarration))}</strong>
+              ${(bubbleElapsedRunning || bubbleElapsedMs > 0) ? elapsedPillHtml(bubbleElapsedMs, { running: bubbleElapsedRunning, liveAttr: true, extraCls: 'is-xs' }) : ''}
               <div class="asst-live-silence-bar is-mini" data-asst-silence-bar${ui.liveHasSpoken && phase === 'listening' ? '' : ' hidden'}><i data-asst-silence-fill></i></div>
             </div>
             <div class="asst-md-live-btns">
@@ -1030,7 +1077,10 @@ export function assistantWidgetHtml(s, ui = {}) {
           <div class="asst-md-live-chat" data-asst-live-feed>
             ${recentTurns.length
           ? recentTurns.map(tr => `<div class="asst-md-turn is-${tr.role}">
-                  <span class="asst-md-turn-who">${tr.role === 'user' ? 'Sen' : esc(m.name)}</span>
+                  <div class="asst-md-turn-head">
+                    <span class="asst-md-turn-who">${tr.role === 'user' ? 'Sen' : esc(m.name)}</span>
+                    ${tr.role === 'assistant' && tr.durationMs > 0 ? elapsedPillHtml(tr.durationMs, { extraCls: 'is-xs' }) : ''}
+                  </div>
                   <p>${esc(tr.text)}</p>
                 </div>`).join('')
           : `<p class="asst-muted-txt">Konuşmaya başla; seni dinleyip Türkçe sesli cevap vereceğim.</p>`}
@@ -1666,13 +1716,123 @@ export function createAssistantController({ getState, setState, api, toast, erro
     for (const fill of document.querySelectorAll('[data-asst-silence-fill]')) fill.style.width = pct;
   }
 
+  let liveInterruptedContext = null;
+  let liveCurrentUserText = '';
+  let livePhaseStartedAt = 0;
+  let turnTimerInterval = null;
+
+  function updateElapsedDom() {
+    const ms = liveElapsedMsOf(ui);
+    const txt = formatTurnDuration(ms);
+    for (const el of document.querySelectorAll('[data-asst-elapsed]')) {
+      el.classList.toggle('is-running', Boolean(ui.turnTimerRunning));
+      const t = el.querySelector('[data-asst-elapsed-txt]');
+      if (t) t.textContent = txt;
+    }
+  }
+
+  function startTurnTimer() {
+    clearInterval(turnTimerInterval);
+    ui.turnTimerStartedAt = Date.now();
+    ui.turnTimerRunning = true;
+    ui.turnElapsedMs = 0;
+    turnTimerInterval = setInterval(() => {
+      if (!ui.turnTimerRunning) {
+        clearInterval(turnTimerInterval);
+        turnTimerInterval = null;
+        return;
+      }
+      ui.turnElapsedMs = Math.max(0, Date.now() - ui.turnTimerStartedAt);
+      updateElapsedDom();
+    }, 100);
+    updateElapsedDom();
+  }
+
+  function freezeTurnTimer(finalMs = 0) {
+    clearInterval(turnTimerInterval);
+    turnTimerInterval = null;
+    const computed = ui.turnTimerStartedAt > 0 ? Math.max(0, Date.now() - ui.turnTimerStartedAt) : (ui.turnElapsedMs || 0);
+    ui.turnTimerRunning = false;
+    ui.turnElapsedMs = Number.isFinite(Number(finalMs)) && Number(finalMs) > 0 ? Math.round(Number(finalMs)) : computed;
+    updateElapsedDom();
+  }
+
+  function resetTurnTimer({ keepLast = false } = {}) {
+    clearInterval(turnTimerInterval);
+    turnTimerInterval = null;
+    ui.turnTimerRunning = false;
+    ui.turnTimerStartedAt = 0;
+    if (!keepLast) ui.turnElapsedMs = 0;
+    updateElapsedDom();
+  }
+
+  function buildInterruptedContext(prevPhase, wasExecuting) {
+    const s = getState();
+    const pending = s?.assistant?.pendingPlan;
+    const activeSess = (s?.assistant?.sessions || []).find(x => x.id === s?.assistant?.activeSessionId);
+    const lastUserTurn = [...(activeSess?.turns || [])].reverse().find(t => t.role === 'user');
+    const prevText = String(
+      (wasExecuting && pending?.transcript)
+      || liveCurrentUserText
+      || lastUserTurn?.text
+      || ''
+    ).trim().slice(0, 320);
+
+    const completedSteps = (wasExecuting && Array.isArray(pending?.items))
+      ? pending.items.filter(x => x.status === 'done').map(x => ({
+        title: String(x.title || '').slice(0, 120),
+        type: String(x.action?.type || ''),
+        result: String(x.resultMessage || '').slice(0, 140)
+      }))
+      : [];
+    const remainingSteps = (wasExecuting && Array.isArray(pending?.items))
+      ? pending.items.filter(x => x.status !== 'done' && x.status !== 'error').map(x => ({
+        title: String(x.title || '').slice(0, 120),
+        type: String(x.action?.type || ''),
+        params: x.action?.params || {}
+      }))
+      : [];
+
+    // Art arda birden fazla araya girme olursa önceki yarım kalan bağlamı da koru
+    const chainedText = liveInterruptedContext?.prevUserText && prevText && liveInterruptedContext.prevUserText !== prevText
+      ? `${liveInterruptedContext.prevUserText} -> ${prevText}`.slice(0, 380)
+      : (prevText || liveInterruptedContext?.prevUserText || '');
+    const chainedRemaining = remainingSteps.length ? remainingSteps : (liveInterruptedContext?.remainingSteps || []);
+    const chainedCompleted = completedSteps.length ? completedSteps : (liveInterruptedContext?.completedSteps || []);
+
+    if (!chainedText && !chainedRemaining.length && !chainedCompleted.length) return null;
+    return {
+      phase: prevPhase,
+      prevUserText: chainedText,
+      completedSteps: chainedCompleted.slice(0, 6),
+      remainingSteps: chainedRemaining.slice(0, 6),
+      interruptedAt: Date.now()
+    };
+  }
+
   function triggerBargeIn(initialText = '') {
-    if (!ui.liveActive || ui.executing || ui.livePhase !== 'speaking') return;
-    if (activeStreamToken) void api('assistantLiveCancel', { token: activeStreamToken }).catch(() => { });
+    if (!ui.liveActive || !['speaking', 'thinking', 'executing'].includes(ui.livePhase)) return;
+    const prevPhase = ui.livePhase;
+    const wasExecuting = Boolean(ui.executing || prevPhase === 'executing');
+    const nextCtx = buildInterruptedContext(prevPhase, wasExecuting);
+    if (nextCtx) liveInterruptedContext = nextCtx;
+    if (activeStreamToken || wasExecuting) {
+      void api('assistantLiveCancel', {
+        token: activeStreamToken || '',
+        cancelPendingPlan: wasExecuting
+      }).catch(() => { });
+    }
     liveSessionGen++;
+    resetTurnTimer();
     stopSpeech();
     stopLiveTypewriter(true);
+    if (wasExecuting) {
+      hideAssistantHand();
+      ui.executing = false;
+      ui.liveNarration = '';
+    }
     ui.livePhase = 'listening';
+    livePhaseStartedAt = performance.now();
     ui.liveHasSpoken = true;
     ui.liveUserDraft = initialText || '';
     liveSpeechFrames = 0;
@@ -1745,8 +1905,10 @@ export function createAssistantController({ getState, setState, api, toast, erro
     }
     ui.executing = true;
     ui.livePhase = 'executing';
+    livePhaseStartedAt = performance.now();
+    liveBargeFrames = 0;
     renderBoth();
-    queueLiveTaskSpeech(introText || 'Tamam, başlıyorum.');
+    if (watch) queueLiveTaskSpeech(introText || 'Tamam, başlıyorum.');
     try {
       const total = pending.items.length;
       let lastRes = null;
@@ -1774,7 +1936,7 @@ export function createAssistantController({ getState, setState, api, toast, erro
             renderWidget();
           }
         }) : null;
-        if (myGen !== liveSessionGen || !ui.liveActive) return;
+        if (handRes?.aborted || myGen !== liveSessionGen || !ui.liveActive) return;
         const willWaitCmd = !handRes?.uiHandled && (actType === 'run_operation' || actType === 'run_terminal') && (item.action?.params?.waitForResult || item.action?.params?.readOutput);
         if (willWaitCmd) {
           ui.liveNarration = 'Çalıştırdım, tamamlanmasını bekliyorum…';
@@ -1783,22 +1945,22 @@ export function createAssistantController({ getState, setState, api, toast, erro
         lastRes = await api('assistantExecItem', {
           index: i,
           planId: pending.id,
-          ...(handRes?.uiHandled ? { uiAlreadyExecuted: true, resultMessage: handRes.resultMessage || '' } : {})
+          ...(handRes?.uiHandled ? { uiAlreadyExecuted: true, uiError: handRes.uiError, resultMessage: handRes.resultMessage || '' } : {})
         });
         if (myGen !== liveSessionGen || !ui.liveActive) return;
         if (lastRes?.state) setState(lastRes.state);
         if (!handRes?.uiHandled) {
-          if (lastRes?.navigatePage) goPage(lastRes.navigatePage);
-          if (lastRes?.uiEffect) runUiEffect?.(lastRes.uiEffect);
+          if (lastRes?.navigatePage && (watch || actType === 'navigate')) await goPage(lastRes.navigatePage);
+          if (lastRes?.uiEffect) await runUiEffect?.(lastRes.uiEffect);
         }
         renderBoth();
-        if (watch) await highlightAssistantResult(item, { speed });
+        if (watch && lastRes?.itemStatus === 'done') await highlightAssistantResult(item, { speed, mode: curWatchMode });
         if (myGen !== liveSessionGen || !ui.liveActive) return;
         const stepDoneMsg = lastRes?.itemResultMessage || '';
         if (stepDoneMsg) {
           ui.liveNarration = stepDoneMsg;
           renderWidget();
-          if (!lastRes.done && lastRes.itemStatus === 'done') queueLiveTaskSpeech(stepDoneMsg);
+          if (watch && !lastRes.done && lastRes.itemStatus === 'done') queueLiveTaskSpeech(stepDoneMsg);
         }
       }
       hideAssistantHand();
@@ -1808,16 +1970,21 @@ export function createAssistantController({ getState, setState, api, toast, erro
       setTimeout(() => { ui.justFinished = false; renderWidget(); }, 3000);
       if (myGen !== liveSessionGen || !ui.liveActive) return;
       if (!lastRes?.done) return;
+      freezeTurnTimer(lastRes?.durationMs);
       const fullReply = lastRes.state?.assistant?.lastReply || lastRes.summary || '';
       const allSucceeded = lastRes?.summary?.startsWith(`${total}/${total} `);
       const doneMsg = total > 1 && allSucceeded && lastRes.itemResultMessage
         ? lastRes.itemResultMessage : fullReply;
-      queueLiveTaskSpeech(doneMsg);
-      await waitStreamTtsDone();
+      if (watch) {
+        queueLiveTaskSpeech(doneMsg);
+        await waitStreamTtsDone();
+      }
     } catch (err) {
+      resetTurnTimer();
       if (myGen === liveSessionGen && ui.liveActive) toast(errorMsg(err));
     } finally {
       if (myGen === liveSessionGen && ui.liveActive) {
+        if (ui.turnTimerRunning) freezeTurnTimer();
         hideAssistantHand();
         ui.executing = false;
         ui.liveNarration = '';
@@ -1854,9 +2021,13 @@ export function createAssistantController({ getState, setState, api, toast, erro
   }
 
   async function commitLiveUtterance({ typedText = '' } = {}) {
-    if (!ui.liveActive || ui.executing || ui.livePhase === 'thinking') return;
-    const myGen = liveSessionGen;
+    if (!ui.liveActive) return;
     const isTyped = Boolean(typedText);
+    if (isTyped && ['speaking', 'thinking', 'executing'].includes(ui.livePhase)) {
+      triggerBargeIn(typedText);
+    }
+    if (ui.executing || ui.livePhase === 'thinking') return;
+    const myGen = liveSessionGen;
     const chunks = isTyped ? [] : [...liveUtteranceChunks];
     liveUtteranceChunks = [];
     liveUtteranceSamples = 0;
@@ -1872,9 +2043,14 @@ export function createAssistantController({ getState, setState, api, toast, erro
       return;
     }
 
+    const ctxToSend = liveInterruptedContext;
+    liveInterruptedContext = null;
+    liveCurrentUserText = isTyped ? typedText : (ui.liveUserDraft || '');
     const myStreamTok = 'st_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
     beginStreamSession(myStreamTok);
     ui.livePhase = 'thinking';
+    livePhaseStartedAt = performance.now();
+    startTurnTimer();
     renderBoth();
 
     try {
@@ -1882,16 +2058,18 @@ export function createAssistantController({ getState, setState, api, toast, erro
       const currentPage = getCurrentPage?.() || '';
       const uiSnapshot = captureLiveUiSnapshot({ page: currentPage });
       const payload = isTyped
-        ? { text: typedText, revising: ui.revising, liveMode: true, autoExecute, currentPage, uiSnapshot, streamToken: myStreamTok }
-        : { base64Audio: encodePcm16WavBase64(chunks), mimeType: 'audio/wav', revising: ui.revising, liveMode: true, autoExecute, currentPage, uiSnapshot, streamToken: myStreamTok };
+        ? { text: typedText, revising: ui.revising, liveMode: true, autoExecute, currentPage, uiSnapshot, streamToken: myStreamTok, ...(ctxToSend ? { interruptedContext: ctxToSend } : {}) }
+        : { base64Audio: encodePcm16WavBase64(chunks), mimeType: 'audio/wav', revising: ui.revising, liveMode: true, autoExecute, currentPage, uiSnapshot, streamToken: myStreamTok, ...(ctxToSend ? { interruptedContext: ctxToSend } : {}) };
       const res = await api('assistantLiveTurn', payload);
       if (myGen !== liveSessionGen || !ui.liveActive) return;
 
       ui.liveUserDraft = '';
+      if (res?.transcript) liveCurrentUserText = res.transcript;
       if (res?.state) setState(res.state);
       if (res?.navigatePage) goPage(res.navigatePage);
-      for (const ef of res?.uiEffects || []) runUiEffect?.(ef);
+      for (const ef of res?.uiEffects || []) await runUiEffect?.(ef);
       if (res?.empty || res?.cancelled) {
+        resetTurnTimer({ keepLast: true });
         stopSpeech();
         ui.livePhase = ui.liveMuted ? 'muted' : 'listening';
         renderBoth();
@@ -1904,6 +2082,7 @@ export function createAssistantController({ getState, setState, api, toast, erro
         return;
       }
 
+      freezeTurnTimer(res?.durationMs);
       const reply = res?.plan?.reply || res?.state?.assistant?.lastReply || '';
       const shouldSleep = Boolean(res?.shouldSleep || res?.plan?.shouldSleep || res?.plan?.intent === 'sleep');
       if (res?.plan?.directSleep) {
@@ -1935,6 +2114,7 @@ export function createAssistantController({ getState, setState, api, toast, erro
       }
     } catch (err) {
       if (myGen !== liveSessionGen || !ui.liveActive) return;
+      resetTurnTimer();
       stopSpeech();
       ui.liveUserDraft = '';
       ui.livePhase = ui.liveMuted ? 'muted' : 'listening';
@@ -1946,6 +2126,8 @@ export function createAssistantController({ getState, setState, api, toast, erro
   let wakeBrowserRec = null;
   let wakeResumeTimer = null;
   let wakeLastTriggeredAt = 0;
+  let wakeStarting = false;
+  let wakeAutoBooted = false;
 
   async function refreshMicList() {
     try {
@@ -1974,9 +2156,11 @@ export function createAssistantController({ getState, setState, api, toast, erro
   async function stopWakeListener({ silent = false } = {}) {
     clearTimeout(wakeResumeTimer);
     wakeResumeTimer = null;
+    wakeStarting = false;
     stopBrowserWake();
     ui.wakeListening = false;
     ui.wakeError = '';
+    ui.wakeLastHeard = '';
     try { await api('assistantWakeStop', {}); } catch { }
     if (!silent) renderBoth();
   }
@@ -1985,75 +2169,84 @@ export function createAssistantController({ getState, setState, api, toast, erro
     const asst = getState()?.assistant;
     const wakeCfg = asst?.wakeWord;
     if (!wakeCfg?.enabled) return;
-    if (ui.liveActive || liveStarting || ui.dockState !== 'idle') return;
+    if (ui.liveActive || liveStarting || ui.dockState !== 'idle' || wakeStarting) return;
     clearTimeout(wakeResumeTimer);
     wakeResumeTimer = null;
+    wakeStarting = true;
+    try {
+      if (!ui.voiceCaps && !browserOnly) {
+        try { ui.voiceCaps = await api('assistantVoiceStatus', {}); } catch { }
+      }
+      if (!getState()?.assistant?.wakeWord?.enabled || ui.liveActive || liveStarting) return;
+      const caps = ui.voiceCaps;
+      if (!browserOnly && caps?.sounddevice && caps?.whisper) {
+        stopBrowserWake();
+        try {
+          await api('assistantWakeStart', {});
+          ui.wakeError = '';
+          return;
+        } catch (err) { ui.wakeError = errorMsg(err); }
+      }
 
-    const caps = ui.voiceCaps;
-    if (!browserOnly && caps?.sounddevice && caps?.whisper) {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) {
+        ui.wakeListening = false;
+        ui.wakeError ||= 'Türkçe uyandırma başlatılamadı. Mikrofonu ve yerel Whisper kurulumunu kontrol et.';
+        renderBoth();
+        return;
+      }
       stopBrowserWake();
       try {
-        await api('assistantWakeStart', {});
-        return;
-      } catch (err) { ui.wakeError = errorMsg(err); }
-    }
-
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) {
-      ui.wakeListening = false;
-      ui.wakeError ||= 'Türkçe uyandırma başlatılamadı. Mikrofonu ve yerel Whisper kurulumunu kontrol et.';
-      renderBoth();
-      return;
-    }
-    stopBrowserWake();
-    try {
-      const rec = new SR();
-      rec.lang = 'tr-TR';
-      rec.continuous = true;
-      rec.interimResults = true;
-      rec.onresult = ev => {
-        if (ui.liveActive || liveStarting || ui.dockState !== 'idle') return;
-        const latest = getState()?.assistant;
-        if (!latest?.wakeWord?.enabled) return;
-        for (let i = ev.resultIndex; i < ev.results.length; i++) {
-          const text = ev.results[i]?.[0]?.transcript || '';
-          const hit = browserMatchesWake(text, latest.mascot);
-          if (hit) {
-            void onWakeTriggered({ source: 'browser', phrase: hit, transcript: text });
-            return;
+        const rec = new SR();
+        rec.lang = 'tr-TR';
+        rec.continuous = true;
+        rec.interimResults = true;
+        rec.onresult = ev => {
+          if (ui.liveActive || liveStarting || ui.dockState !== 'idle') return;
+          const latest = getState()?.assistant;
+          if (!latest?.wakeWord?.enabled) return;
+          for (let i = ev.resultIndex; i < ev.results.length; i++) {
+            const text = ev.results[i]?.[0]?.transcript || '';
+            const hit = browserMatchesWake(text, latest.mascot);
+            if (hit) {
+              void onWakeTriggered({ source: 'browser', phrase: hit, transcript: text });
+              return;
+            }
           }
-        }
-      };
-      rec.onend = () => {
-        if (wakeBrowserRec !== rec) return;
-        const latest = getState()?.assistant;
-        if (latest?.wakeWord?.enabled && !ui.liveActive && !liveStarting && ui.dockState === 'idle') {
-          wakeResumeTimer = setTimeout(() => { void startWakeListener({ browserOnly: true }); }, 600);
-        } else {
-          ui.wakeListening = false;
+        };
+        rec.onend = () => {
+          if (wakeBrowserRec !== rec) return;
+          const latest = getState()?.assistant;
+          if (latest?.wakeWord?.enabled && !ui.liveActive && !liveStarting && ui.dockState === 'idle') {
+            wakeResumeTimer = setTimeout(() => { void startWakeListener({ browserOnly: true }); }, 600);
+          } else {
+            ui.wakeListening = false;
+            renderBoth();
+          }
+        };
+        rec.onstart = () => {
+          if (wakeBrowserRec !== rec) return;
+          ui.wakeListening = true;
+          ui.wakeError = '';
+          ui.wakeSource = 'Türkçe · Tarayıcı';
           renderBoth();
-        }
-      };
-      rec.onstart = () => {
-        if (wakeBrowserRec !== rec) return;
-        ui.wakeListening = true;
-        ui.wakeError = '';
-        ui.wakeSource = 'Türkçe · Tarayıcı';
+        };
+        rec.onerror = ev => {
+          if (wakeBrowserRec !== rec || ev.error === 'no-speech') return;
+          stopBrowserWake();
+          ui.wakeListening = false;
+          ui.wakeError = `Tarayıcı mikrofonu başlatılamadı (${ev.error}).`;
+          renderBoth();
+        };
+        wakeBrowserRec = rec;
+        rec.start();
         renderBoth();
-      };
-      rec.onerror = ev => {
-        if (wakeBrowserRec !== rec || ev.error === 'no-speech') return;
-        stopBrowserWake();
+      } catch {
         ui.wakeListening = false;
-        ui.wakeError = `Tarayıcı mikrofonu başlatılamadı (${ev.error}).`;
         renderBoth();
-      };
-      wakeBrowserRec = rec;
-      rec.start();
-      renderBoth();
-    } catch {
-      ui.wakeListening = false;
-      renderBoth();
+      }
+    } finally {
+      wakeStarting = false;
     }
   }
 
@@ -2160,13 +2353,17 @@ export function createAssistantController({ getState, setState, api, toast, erro
 
         const now = performance.now();
         const speechThresh = Math.max(0.022, liveNoiseFloor * 2.6);
-        const bargeThresh = Math.max(0.055, liveNoiseFloor * 3.8);
+        const audioPlaying = ui.livePhase === 'speaking' || Boolean(ui.speaking);
+        const bargeThresh = audioPlaying
+          ? Math.max(0.042, liveNoiseFloor * 3.2)
+          : Math.max(0.026, liveNoiseFloor * 2.8);
 
-        if (ui.livePhase === 'speaking' && !ui.executing) {
-          if (now - liveSpeakStartedAt > 120) {
+        if (['speaking', 'thinking', 'executing'].includes(ui.livePhase)) {
+          const phaseAge = now - Math.max(audioPlaying ? liveSpeakStartedAt : 0, livePhaseStartedAt);
+          if (phaseAge > (audioPlaying ? 220 : 260)) {
             if (rms > bargeThresh) {
               liveBargeFrames++;
-              if (liveBargeFrames >= 4) triggerBargeIn('');
+              if (liveBargeFrames >= 3) triggerBargeIn('');
             } else {
               liveBargeFrames = Math.max(0, liveBargeFrames - 1);
             }
@@ -2245,6 +2442,9 @@ export function createAssistantController({ getState, setState, api, toast, erro
     void api('assistantLiveCancel', { close: true }).catch(() => { });
     stopSpeech();
     cleanupLiveAudio();
+    resetTurnTimer({ keepLast: true });
+    liveInterruptedContext = null;
+    liveCurrentUserText = '';
     ui.liveActive = false;
     ui.executing = false;
     ui.liveNarration = '';
@@ -2452,7 +2652,7 @@ export function createAssistantController({ getState, setState, api, toast, erro
   async function executeApprovedPlan({ streamIntroActive = false, introText = '' } = {}) {
     const s = getState();
     const pending = s?.assistant?.pendingPlan;
-    if (!pending?.items?.length) return;
+    if (ui.executing || !pending?.items?.length) return;
     if (ui.liveActive) {
       await executeLiveWatchPlan(liveSessionGen, { introText });
       return;
@@ -2461,24 +2661,17 @@ export function createAssistantController({ getState, setState, api, toast, erro
     const watch = watchMode !== 'off';
     lastSpokenNorm = introText ? normSpoken(introText) : '';
 
-    if (streamIntroActive) {
-      await waitStreamTtsDone();
-    }
-
     if (!watch) {
+      if (streamIntroActive) stopSpeech();
       const res = await api('assistantConfirm', {});
+      freezeTurnTimer(res?.durationMs);
       if (res?.state) setState(res.state);
       ui.revising = false; ui.justFinished = true;
       setTimeout(() => { ui.justFinished = false; renderWidget(); }, 3500);
       if (res?.navigatePage) goPage(res.navigatePage);
-      for (const ef of res?.uiEffects || []) runUiEffect?.(ef);
+      for (const ef of res?.uiEffects || []) await runUiEffect?.(ef);
       renderBoth();
-      const doneReply = res?.state?.assistant?.lastReply || res?.summary || 'Plan maddeleri uygulandı.';
       toast(res?.summary || 'Plan maddeleri uygulandı.');
-      if (!isDuplicateSpeech(doneReply)) {
-        markSpoken(doneReply);
-        void speakText(doneReply);
-      }
       return;
     }
 
@@ -2487,24 +2680,27 @@ export function createAssistantController({ getState, setState, api, toast, erro
     ui.open = false;
     ui.bubbleOpen = true;
     renderBoth();
+    liveTaskSpeech = new Set(introText ? [normSpoken(introText)] : []);
+    if (!streamIntroActive) {
+      beginStreamSession('watch-task-' + pending.id);
+      liveTaskSpeech.clear();
+      queueLiveTaskSpeech(introText || 'Tamam, başlıyorum.');
+    }
     try {
       const total = pending.items.length;
       let lastRes = null;
       for (let i = 0; i < total; i++) {
         const curPlan = getState()?.assistant?.pendingPlan;
+        if (curPlan?.id !== pending.id) break;
         const item = curPlan?.items?.[i];
         if (!item) break;
+        if (item.status === 'done' || item.status === 'error') continue;
         const actType = item.action?.type || '';
         const stepNarration = item.narration || `${item.title} uygulanıyor.`;
         ui.liveNarration = stepNarration;
         renderWidget();
         const speed = getState()?.assistant?.watchSpeed || 'medium';
         const curWatchMode = resolveWatchMode(getState()?.assistant);
-        let speechP = Promise.resolve();
-        if (!(total === 1 && actType === 'navigate') && !isDuplicateSpeech(stepNarration)) {
-          markSpoken(stepNarration);
-          speechP = speakText(stepNarration);
-        }
         const handRes = await playAssistantHandStep(item, {
           goPage,
           getCurrentPage,
@@ -2523,27 +2719,24 @@ export function createAssistantController({ getState, setState, api, toast, erro
         }
         lastRes = await api('assistantExecItem', {
           index: i,
-          ...(handRes?.uiHandled ? { uiAlreadyExecuted: true, resultMessage: handRes.resultMessage || '' } : {})
+          planId: pending.id,
+          ...(handRes?.uiHandled ? { uiAlreadyExecuted: true, uiError: handRes.uiError, resultMessage: handRes.resultMessage || '' } : {})
         });
         if (lastRes?.state) setState(lastRes.state);
         if (!handRes?.uiHandled) {
-          if (lastRes?.navigatePage) goPage(lastRes.navigatePage);
-          if (lastRes?.uiEffect) runUiEffect?.(lastRes.uiEffect);
+          if (lastRes?.navigatePage) await goPage(lastRes.navigatePage);
+          if (lastRes?.uiEffect) await runUiEffect?.(lastRes.uiEffect);
         }
         renderBoth();
-        await highlightAssistantResult(item, { speed });
-        await Promise.race([speechP, new Promise(r => setTimeout(r, 2600))]);
+        if (lastRes?.itemStatus === 'done') await highlightAssistantResult(item, { speed, mode: curWatchMode });
         const stepDoneMsg = lastRes?.itemResultMessage || item.doneNarration || '';
         if (stepDoneMsg) {
           ui.liveNarration = stepDoneMsg;
           renderWidget();
-          if (i < total - 1 && !isDuplicateSpeech(stepDoneMsg)) {
-            markSpoken(stepDoneMsg);
-            await speakText(stepDoneMsg);
-          }
         }
       }
       hideAssistantHand();
+      freezeTurnTimer(lastRes?.durationMs);
       ui.executing = false;
       ui.liveNarration = '';
       ui.revising = false;
@@ -2552,11 +2745,9 @@ export function createAssistantController({ getState, setState, api, toast, erro
       renderBoth();
       const doneMsg = lastRes?.state?.assistant?.lastReply || lastRes?.summary || 'Tüm maddeler tamamlandı!';
       toast(lastRes?.summary || 'Tüm maddeler uygulandı.');
-      if (!isDuplicateSpeech(doneMsg)) {
-        markSpoken(doneMsg);
-        void speakText(doneMsg);
-      }
+      if (lastRes?.done) queueLiveTaskSpeech(doneMsg);
     } catch (err) {
+      resetTurnTimer();
       hideAssistantHand();
       ui.executing = false;
       ui.liveNarration = '';
@@ -2627,16 +2818,24 @@ export function createAssistantController({ getState, setState, api, toast, erro
   async function handleAnalyzeResponse(res, streamTok = '') {
     if (res?.state) setState(res.state);
     if (res?.navigatePage) goPage(res.navigatePage);
-    for (const ef of res?.uiEffects || []) runUiEffect?.(ef);
+    for (const ef of res?.uiEffects || []) await runUiEffect?.(ef);
+    if (res?.didAutoExecBackground && resolveWatchMode(getState()?.assistant) === 'off') {
+      freezeTurnTimer(res?.durationMs);
+      stopSpeech();
+      renderBoth();
+      return;
+    }
     ui.revising = res?.plan?.intent === 'reject';
-    renderBoth();
     if (res?.autoExecWatch || res?.needsConfirmExecution) {
+      renderBoth();
       const introStreamed = Boolean(streamTok && streamStarted && activeStreamToken === streamTok);
       const introText = res?.plan?.reply || '';
       if (!introStreamed) stopSpeech();
       await executeApprovedPlan({ streamIntroActive: introStreamed, introText });
       return;
     }
+    freezeTurnTimer(res?.durationMs);
+    renderBoth();
     const reply = res?.plan?.reply || res?.state?.assistant?.lastReply || res?.error || '';
     if (streamTok && streamStarted && activeStreamToken === streamTok) {
       await waitStreamTtsDone();
@@ -2660,6 +2859,7 @@ export function createAssistantController({ getState, setState, api, toast, erro
     ui.statusHint = 'Gemini 3 Flash sesini doğrudan dinliyor…';
     ui.captionText = 'Doğrudan Gemini 3 Flash ile işleniyor…';
     ui.bubbleOpen = true;
+    startTurnTimer();
     renderBoth();
     try {
       const ab = await blob.arrayBuffer();
@@ -2685,6 +2885,7 @@ export function createAssistantController({ getState, setState, api, toast, erro
       ui.dockState = 'idle'; ui.captionText = '';
       await handleAnalyzeResponse(res, myStreamTok);
     } catch (err) {
+      resetTurnTimer();
       stopSpeech();
       ui.dockState = 'idle'; ui.captionText = '';
       renderBoth(); toast(errorMsg(err));
@@ -2701,6 +2902,7 @@ export function createAssistantController({ getState, setState, api, toast, erro
     ui.statusHint = 'Analiz ediliyor…';
     ui.captionText = clean;
     ui.bubbleOpen = true;
+    startTurnTimer();
     renderBoth();
     try {
       const autoExecute = getState()?.assistant?.autoExecute !== false;
@@ -2710,6 +2912,7 @@ export function createAssistantController({ getState, setState, api, toast, erro
       ui.dockState = 'idle'; ui.captionText = '';
       await handleAnalyzeResponse(res, myStreamTok);
     } catch (err) {
+      resetTurnTimer();
       stopSpeech();
       ui.dockState = 'idle'; ui.captionText = '';
       renderBoth(); toast(errorMsg(err));
@@ -2793,7 +2996,7 @@ export function createAssistantController({ getState, setState, api, toast, erro
     if (act === 'toggleLiveMute') return toggleLiveMute();
     if (act === 'liveCommitNow') return commitLiveUtterance();
     if (act === 'liveOrbTap') {
-      if (ui.livePhase === 'speaking') return triggerBargeIn('');
+      if (['speaking', 'thinking', 'executing'].includes(ui.livePhase)) return triggerBargeIn('');
       if (ui.livePhase === 'listening' && ui.liveHasSpoken) return commitLiveUtterance();
       if (ui.liveMuted) return toggleLiveMute();
       return;
@@ -3258,7 +3461,7 @@ export function createAssistantController({ getState, setState, api, toast, erro
     else if (e.code === 'Space' && !typing && !document.querySelector('#modal[open]')) {
       e.preventDefault();
       if (ui.liveActive) {
-        if (ui.livePhase === 'speaking') triggerBargeIn('');
+        if (['speaking', 'thinking', 'executing'].includes(ui.livePhase)) triggerBargeIn('');
         else if (ui.liveHasSpoken) void commitLiveUtterance();
       } else if (ui.dockState === 'idle') void startVoice();
       else if (ui.dockState === 'recording') stopVoice(false);
@@ -3273,7 +3476,11 @@ export function createAssistantController({ getState, setState, api, toast, erro
       if (ev?.wakeEvent) {
         const we = ev.wakeEvent;
         if (we.event === 'wake') {
+          ui.wakeLastHeard = '';
           void onWakeTriggered(we);
+        } else if (we.event === 'wake_heard') {
+          ui.wakeLastHeard = String(we.text || '').trim().slice(0, 60);
+          if (isAssistantPage()) renderPage();
         } else if (we.event === 'wake_status') {
           ui.wakeListening = Boolean(we.listening && getState()?.assistant?.wakeWord?.enabled && !ui.liveActive);
           ui.wakeError = we.error || '';
@@ -3293,7 +3500,7 @@ export function createAssistantController({ getState, setState, api, toast, erro
         const capEl = document.querySelector('[data-asst-cap-text]');
         if (capEl && ((ui.liveActive && !ui.liveHasSpoken) || ui.dockState === 'processing')) capEl.textContent = ev.text;
       }
-      if (ev.sentence && !ui.liveActive) {
+      if (ev.sentence && !ui.liveActive && resolveWatchMode(getState()?.assistant) !== 'off') {
         enqueueStreamSentence(ev.sentence, ev.token);
       }
     });
@@ -3304,14 +3511,23 @@ export function createAssistantController({ getState, setState, api, toast, erro
     api('assistantVoiceStatus', {}).then(v => {
       ui.voiceCaps = v;
       void refreshMicList();
-      if (getState()?.assistant?.wakeWord?.enabled && !ui.liveActive) void startWakeListener();
+      if (getState()?.assistant?.wakeWord?.enabled && !ui.liveActive) {
+        wakeAutoBooted = true;
+        void startWakeListener();
+      }
       if (isAssistantPage()) renderPage();
     }).catch(() => { });
   }, 1200);
 
   return {
     ui,
-    renderWidget,
+    renderWidget: () => {
+      renderWidget();
+      if (!wakeAutoBooted && !ui.wakeListening && !wakeStarting && !ui.liveActive && ui.dockState === 'idle' && getState()?.assistant?.wakeWord?.enabled) {
+        wakeAutoBooted = true;
+        void startWakeListener();
+      }
+    },
     stopLiveVoice,
     renderPageHtml: s => assistantPageHtml(s, ui),
     openMiniMascot: async () => {

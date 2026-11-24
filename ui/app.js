@@ -98,7 +98,7 @@ const assistantCtrl = createAssistantController({
   getCurrentPage: () => page,
   isAssistantPage: () => page === 'assistant',
   renderPage: () => { if (page === 'assistant' && s) $('#main').innerHTML = assistantCtrl.renderPageHtml(s); },
-  runUiEffect: effect => {
+  runUiEffect: async effect => {
     if (!effect || typeof effect !== 'object') return;
     if (effect.type === 'replaySplash') {
       go('about');
@@ -106,16 +106,16 @@ const assistantCtrl = createAssistantController({
       return;
     }
     if (effect.type === 'openMemory') {
-      if (s) void memoryWindow(s);
+      if (s) await memoryWindow(s);
       return;
     }
     if (effect.type === 'openNotebook') {
-      if (s) void notebook(s);
+      if (s) await notebook(s);
       return;
     }
     if (effect.type === 'openFile') {
       go('files');
-      if (effect.rel) setTimeout(() => { void file(effect.rel); }, 140);
+      if (effect.rel) await file(effect.rel);
       return;
     }
     if (effect.type === 'officeControl') {
@@ -135,7 +135,7 @@ const assistantCtrl = createAssistantController({
       return;
     }
     if (effect.type === 'openNormalChat') {
-      if (effect.id) void openSession(NORMAL_TARGET, effect.id);
+      if (effect.id) await openSession(NORMAL_TARGET, effect.id);
       else go('chat');
       return;
     }
@@ -146,24 +146,22 @@ const assistantCtrl = createAssistantController({
     }
     if (effect.type === 'expandOperation') {
       go('operations');
-      if (effect.id) setTimeout(() => expandOperation(effect.id), 140);
+      if (effect.id) await expandOperation(effect.id);
       return;
     }
     if (effect.type === 'clickUi') {
       if (effect.page && names[effect.page] && page !== effect.page) go(effect.page);
-      setTimeout(() => {
-        const target = findClickableControl({
-          label: effect.label || '',
-          action: effect.action || '',
-          id: effect.id || '',
-          cardQuery: effect.cardQuery || ''
-        });
-        if (target) target.click();
-      }, effect.page && page !== effect.page ? 240 : 90);
+      const target = findClickableControl({
+        label: effect.label || '',
+        action: effect.action || '',
+        id: effect.id || '',
+        cardQuery: effect.cardQuery || ''
+      });
+      if (target) target.click();
       return;
     }
     if (effect.type === 'fillUi') {
-      void runSilentUiFill(effect, { goPage: p => go(p), getCurrentPage: () => page });
+      await runSilentUiFill(effect, { goPage: p => go(p), getCurrentPage: () => page });
       return;
     }
     if (effect.type === 'closeModal') {
@@ -210,13 +208,18 @@ function apply(state) {
   if (focusedAgent && !getAgent(focusedAgent)) { focusedAgent = ''; scene?.view(mode) }
   cancelAnimationFrame(frame); frame = requestAnimationFrame(() => render(false));
 }
+let lastNavHtml = '';
 function nav() {
   const gitCount = repoInfo && !repoInfo.noRepo && Array.isArray(repoInfo.files) ? repoInfo.files.length : 0;
   const todoCount = (s?.todoPlanner?.tasks || []).filter(t => !t.completed).length;
   const floatOn = s?.assistant?.floatingVisible !== false;
-  $('#navigation').innerHTML = menus.map(([group, items]) => `<div class="navgroup">${group}</div>${items.map(([k, n, i]) => k === 'assistant'
+  const nextNavHtml = menus.map(([group, items]) => `<div class="navgroup">${group}</div>${items.map(([k, n, i]) => k === 'assistant'
     ? `<div class="nav-asst-row"><button data-page="assistant" class="${k === page ? 'active' : ''}">${icon(i)}<span>${n}</span></button><button type="button" class="nav-asst-pop${floatOn ? ' is-on' : ''}" data-action="assistantMiniOpen" title="Yüzen küçük maskot asistanı aç">${icon('mic')}</button></div>`
     : `<button data-page="${k}" class="${k === page ? 'active' : ''}"${k === 'git' && gitCount ? ` title="Kaynak kontrolü (Ctrl+Shift+G) - ${gitCount} bekleyen değişiklik"` : ''}>${icon(i)}<span>${n}</span>${k === 'git' && gitCount ? `<span class="nav-count-badge">${gitCount}</span>` : (k === 'todo' && todoCount ? `<span class="nav-count-badge">${todoCount}</span>` : '')}</button>`).join('')}`).join('');
+  if (nextNavHtml !== lastNavHtml) {
+    $('#navigation').innerHTML = nextNavHtml;
+    lastNavHtml = nextNavHtml;
+  }
   for (const b of document.querySelectorAll('.nav-bottom [data-page]')) b.classList.toggle('active', b.dataset.page === page);
   $('#workspaceName').textContent = s.projects?.find(p => p.folder === s.project)?.name || s.project.split(/[\\/]/).pop(); $('#crumb').textContent = names[page];
   if (s.appVersion) { const vb = $('#appVersionBadge'); if (vb) vb.textContent = 'v' + s.appVersion; document.title = 'Katman v' + s.appVersion + ' · Ajan Ofisi'; }
@@ -225,6 +228,7 @@ function nav() {
 let splashHold = Boolean(document.getElementById('katmanSplash'));
 function render(force) {
   if (!s) return; nav(); $('#main').hidden = page === 'terminal'; $('#terminalPage').hidden = page !== 'terminal';
+  $('#main').dataset.renderedPage = page;
   $('#main').classList.toggle('is-board', page === 'tasks');
   $('#main').classList.toggle('is-chat', page === 'chat');
   $('#main').classList.toggle('is-studio-page', ['files', 'git'].includes(page));

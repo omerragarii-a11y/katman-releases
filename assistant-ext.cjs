@@ -5,22 +5,27 @@
 const { randomUUID } = require('node:crypto');
 
 const MASCOT_WAKE_PROFILES = Object.freeze({
-  luma: { id: 'luma', name: 'Luma', aliases: ['luma', 'lüma', 'lumaa', 'looma', 'loma'] },
-  zuzu: { id: 'zuzu', name: 'Zuzu', aliases: ['zuzu', 'züzu', 'züzü', 'suzu', 'zuzo'] },
-  piko: { id: 'piko', name: 'Piko', aliases: ['piko', 'pico', 'piku', 'biko', 'peko'] },
-  momo: { id: 'momo', name: 'Momo', aliases: ['momo', 'momu', 'mumu', 'mamo'] },
-  kibo: { id: 'kibo', name: 'Kibo', aliases: ['kibo', 'kipo', 'kibu', 'gibo', 'kebo'] },
-  mira: { id: 'mira', name: 'Mira', aliases: ['mira', 'mıra', 'meera', 'mera'] },
-  nova: { id: 'nova', name: 'Nova', aliases: ['nova', 'nava', 'nuva', 'nofa'] },
+  luma: { id: 'luma', name: 'Luma', aliases: ['luma', 'lüma', 'lumaa', 'looma', 'loma', 'luna', 'duma'] },
+  zuzu: { id: 'zuzu', name: 'Zuzu', aliases: ['zuzu', 'züzu', 'züzü', 'suzu', 'zuzo', 'susu'] },
+  piko: { id: 'piko', name: 'Piko', aliases: ['piko', 'pico', 'piku', 'biko', 'peko', 'pigo', 'pikoo'] },
+  momo: { id: 'momo', name: 'Momo', aliases: ['momo', 'momu', 'mumu', 'mamo', 'momoo'] },
+  kibo: { id: 'kibo', name: 'Kibo', aliases: ['kibo', 'kipo', 'kibu', 'gibo', 'kebo', 'kibe', 'kipa', 'kivo', 'çibo', 'cibo', 'kigo', 'keyboard', 'kiboo'] },
+  mira: { id: 'mira', name: 'Mira', aliases: ['mira', 'mıra', 'meera', 'mera', 'miro', 'miraa'] },
+  nova: { id: 'nova', name: 'Nova', aliases: ['nova', 'nava', 'nuva', 'nofa', 'nowa', 'novaa'] },
   taktik: { id: 'taktik', name: 'Taktik', aliases: ['taktik', 'tactik', 'taktık', 'takti'] }
 });
 
 const WAKE_PREFIXES = ['Hey', 'Uyan'];
+const WAKE_PREFIX_ALIASES = Object.freeze({
+  Hey: ['hey', 'heyy', 'heyyy', 'ey', 'eyy', 'he'],
+  Uyan: ['uyan', 'uyann', 'uyannn']
+});
 
 function normTr(s) {
   return String(s || '')
     .toLocaleLowerCase('tr')
-    .replace(/[.,!?;:"'`()[\]{}“”’‘]/g, ' ')
+    .replace(/\u0307/g, '')
+    .replace(/[.,!?;:"'`()[\]{}“”’‘\-–—]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -40,13 +45,37 @@ function buildMascotWakePhrases(mascotId = 'luma') {
   };
 }
 
+function matchWakePrefix(word) {
+  for (const prefix of WAKE_PREFIXES) {
+    if ((WAKE_PREFIX_ALIASES[prefix] || [normTr(prefix)]).includes(word)) return prefix;
+  }
+  return '';
+}
+
 function matchesWakePhrase(transcript = '', { mascot = 'luma' } = {}) {
   const prof = mascotWakeProfile(mascot);
-  const words = normTr(transcript).split(' ');
-  for (let i = 0; i < words.length - 1; i++) {
-    const prefix = WAKE_PREFIXES.find(p => normTr(p) === words[i]);
-    if (prefix && prof.aliases.includes(words[i + 1])) {
-      return { matched: true, phrase: `${prefix} ${prof.name}` };
+  const words = normTr(transcript).split(' ').filter(Boolean);
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    // Birleşik yazım: "heykibo" / "uyankibo"
+    for (const prefix of WAKE_PREFIXES) {
+      for (const pAl of (WAKE_PREFIX_ALIASES[prefix] || [])) {
+        if (w.startsWith(pAl) && prof.aliases.includes(w.slice(pAl.length))) {
+          return { matched: true, phrase: `${prefix} ${prof.name}` };
+        }
+      }
+    }
+    if (i < words.length - 1) {
+      const prefix = matchWakePrefix(w);
+      if (prefix) {
+        if (prof.aliases.includes(words[i + 1])) {
+          return { matched: true, phrase: `${prefix} ${prof.name}` };
+        }
+        // Hece bölünmesi: "hey ki bo"
+        if (i + 2 < words.length && prof.aliases.includes(words[i + 1] + words[i + 2])) {
+          return { matched: true, phrase: `${prefix} ${prof.name}` };
+        }
+      }
     }
   }
   return { matched: false, phrase: '' };

@@ -4,16 +4,48 @@
 import { esc } from './shared.js';
 import { isVisibleElement, describeFieldLabel } from './assistant-ui-inspector.js';
 
-const wait = ms => new Promise(r => setTimeout(r, ms));
+let handAbortGen = 0;
+const handWaitCancelers = new Set();
+
+function cancelPendingHandWaits() {
+  handAbortGen++;
+  for (const fn of handWaitCancelers) {
+    try { fn(); } catch { }
+  }
+  handWaitCancelers.clear();
+}
+
+const wait = (ms, gen = handAbortGen) => new Promise(resolve => {
+  if (gen !== handAbortGen) return resolve();
+  const done = () => {
+    clearTimeout(t);
+    handWaitCancelers.delete(done);
+    resolve();
+  };
+  const t = setTimeout(done, ms);
+  handWaitCancelers.add(done);
+});
+const nextPaint = () => new Promise(resolve => requestAnimationFrame(resolve));
 
 export const WATCH_SPEED_PRESETS = {
-  very_slow: { label: 'Çok Yavaş', moveMs: 920, settleMs: 360, clickMs: 340, typeStepMs: 56, afterStepMs: 520 },
-  medium:    { label: 'Orta',      moveMs: 620, settleMs: 240, clickMs: 250, typeStepMs: 36, afterStepMs: 340 },
-  fast:      { label: 'Hızlı',     moveMs: 390, settleMs: 150, clickMs: 180, typeStepMs: 20, afterStepMs: 200 }
+  very_slow: { label: 'Çok Yavaş', moveMs: 960, settleMs: 360, clickMs: 360, pageSettleMs: 540, modalSettleMs: 380, typeStepMs: 54, afterStepMs: 520 },
+  medium:    { label: 'Orta',      moveMs: 680, settleMs: 250, clickMs: 280, pageSettleMs: 360, modalSettleMs: 260, typeStepMs: 36, afterStepMs: 360 },
+  fast:      { label: 'Hızlı',     moveMs: 440, settleMs: 160, clickMs: 200, pageSettleMs: 220, modalSettleMs: 160, typeStepMs: 22, afterStepMs: 220 }
 };
 
-function speedOf(key) {
-  return WATCH_SPEED_PRESETS[key] || WATCH_SPEED_PRESETS.medium;
+function speedOf(key, mode = 'detailed') {
+  const preset = WATCH_SPEED_PRESETS[key] || WATCH_SPEED_PRESETS.medium;
+  if (mode === 'detailed') return preset;
+  // Normal mod: detaylıya göre daha seri ama elin hareketi ve tıklaması her zaman net görünür
+  return {
+    ...preset,
+    moveMs: Math.max(320, Math.round(preset.moveMs * 0.65)),
+    settleMs: Math.max(120, Math.round(preset.settleMs * 0.65)),
+    clickMs: Math.max(190, Math.round(preset.clickMs * 0.82)),
+    pageSettleMs: Math.max(150, Math.round(preset.pageSettleMs * 0.52)),
+    modalSettleMs: Math.max(120, Math.round(preset.modalSettleMs * 0.55)),
+    afterStepMs: Math.max(180, Math.round(preset.afterStepMs * 0.65))
+  };
 }
 
 function normTr(v) {
@@ -38,16 +70,25 @@ function scoreTextMatch(haystack, query) {
 
 const HAND_SVG = `<svg viewBox="0 0 48 48" class="ah-hand-svg" aria-hidden="true">
   <defs>
-    <radialGradient id="ah-g1" cx="35%" cy="24%" r="74%">
-      <stop offset="0%" stop-color="#f7fee7"/>
-      <stop offset="42%" stop-color="#d2f47a"/>
-      <stop offset="100%" stop-color="#15803d"/>
+    <radialGradient id="ah-g1" cx="34%" cy="22%" r="76%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="36%" stop-color="#ecfccb"/>
+      <stop offset="72%" stop-color="#bef264"/>
+      <stop offset="100%" stop-color="#22c55e"/>
     </radialGradient>
+    <linearGradient id="ah-cuff" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1e293b"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
   </defs>
-  <path d="M18 6 C18 3.5 23 3.5 23 6 L23 20 L26 18.5 C28 17.5 30.5 19 30.5 21 L30.5 22 L33 21 C35 20.3 37.5 21.8 37.5 24 L37.5 31 C37.5 39 31.5 44 24 44 C17.5 44 13.5 39.5 11.5 33 L8.5 25.5 C7.5 23 9.5 20.5 12 21.5 L16 23.5 L16 6 Z"
-    fill="url(#ah-g1)" stroke="#0d120e" stroke-width="1.8" stroke-linejoin="round"/>
-  <path d="M19.5 8 L19.5 17" stroke="rgba(255,255,255,0.72)" stroke-width="1.6" stroke-linecap="round"/>
+  <path d="M18 5.5 C18 2.8 23.2 2.8 23.2 5.5 L23.2 19.6 L26.2 18.2 C28.4 17.2 31 18.8 31 21 L31 22.1 L33.5 21 C35.6 20.2 38.2 21.8 38.2 24.2 L38.2 31.2 C38.2 38.8 32.2 44.2 24.2 44.2 C17.6 44.2 13.4 39.8 11.4 33.4 L8.4 25.8 C7.3 23.1 9.5 20.4 12.1 21.5 L16 23.4 L16 5.5 Z"
+    fill="url(#ah-g1)" stroke="#09110b" stroke-width="2.1" stroke-linejoin="round"/>
+  <path d="M19.8 7.5 L19.8 18.5" stroke="rgba(255,255,255,0.9)" stroke-width="1.9" stroke-linecap="round"/>
+  <path d="M27.4 21.5 L27.4 27.5 M33.2 23.6 L33.2 28.8" stroke="rgba(15,23,42,0.28)" stroke-width="1.2" stroke-linecap="round"/>
+  <rect x="17.5" y="40.2" width="13.4" height="4.4" rx="2.2" fill="url(#ah-cuff)" stroke="#d2f47a" stroke-width="1.1"/>
 </svg>`;
+
+const handPos = { x: 0, y: 0, initialized: false };
 
 function ensureHandEl() {
   let el = document.getElementById('assistantGhostHand');
@@ -55,10 +96,57 @@ function ensureHandEl() {
     el = document.createElement('div');
     el.id = 'assistantGhostHand';
     el.className = 'asst-ghost-hand';
-    el.innerHTML = `<div class="ah-pointer">${HAND_SVG}<span class="ah-ripple"></span></div><div class="ah-tag" hidden></div>`;
+    el.setAttribute('popover', 'manual');
+    el.setAttribute('aria-hidden', 'true');
+    el.innerHTML = `<div class="ah-pointer"><span class="ah-tip-dot"></span>${HAND_SVG}<span class="ah-ripple"></span><span class="ah-ripple-2"></span></div><div class="ah-tag" hidden></div>`;
     document.body.appendChild(el);
   }
   return el;
+}
+
+async function bringHandToFront(el) {
+  if (!el) return;
+  const modal = document.querySelector('#modal[open]');
+  const isOpen = el.matches?.(':popover-open');
+  if (isOpen && modal === el.visibleOverModal) return;
+  const prevTransition = el.style.transition;
+  el.style.transition = 'none';
+  if (isOpen) {
+    try { el.hidePopover(); } catch { }
+  }
+  try { el.showPopover?.(); } catch { }
+  el.visibleOverModal = modal;
+  if (handPos.initialized) {
+    el.style.transform = `translate3d(${Math.round(handPos.x)}px, ${Math.round(handPos.y)}px, 0)`;
+  }
+  el.getBoundingClientRect();
+  await nextPaint();
+  el.style.transition = prevTransition;
+}
+
+async function spawnHandAtStart(el) {
+  if (!el) return;
+  if (el.classList.contains('is-visible') && el.matches?.(':popover-open') && handPos.initialized) {
+    await bringHandToFront(el);
+    return;
+  }
+  const fab = centerOf('#smartAssistantWidget [data-asst-fab]');
+  const sx = fab ? fab.x : Math.max(40, window.innerWidth - 72);
+  const sy = fab ? fab.y : Math.max(40, window.innerHeight - 72);
+  handPos.x = sx;
+  handPos.y = sy;
+  handPos.initialized = true;
+  el.style.transition = 'none';
+  try {
+    if (!el.matches?.(':popover-open')) el.showPopover?.();
+  } catch { }
+  el.visibleOverModal = document.querySelector('#modal[open]');
+  el.style.transform = `translate3d(${Math.round(sx)}px, ${Math.round(sy)}px, 0)`;
+  el.classList.add('is-visible');
+  el.getBoundingClientRect();
+  await nextPaint();
+  el.style.transition = '';
+  await nextPaint();
 }
 
 function centerOf(sel) {
@@ -78,10 +166,10 @@ async function scrollAndCenter(node) {
   if (!node) return null;
   if (!isVisibleElement(node)) return null;
   const r0 = node.getBoundingClientRect();
-  const outOfView = r0.top < 44 || r0.bottom > window.innerHeight - 44 || r0.left < 16 || r0.right > window.innerWidth - 16;
+  const outOfView = r0.top < 8 || r0.bottom > window.innerHeight - 8 || r0.left < 8 || r0.right > window.innerWidth - 8;
   if (outOfView && typeof node.scrollIntoView === 'function') {
-    node.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
-    await wait(240);
+    node.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'nearest' });
+    await nextPaint();
   }
   return centerOf(node);
 }
@@ -235,19 +323,32 @@ function setNativeInputValue(el, value) {
 
 async function moveHand(el, x, y, label = '', sp = WATCH_SPEED_PRESETS.medium) {
   if (!el) return;
-  el.style.setProperty('--ah-move-ms', sp.moveMs + 'ms');
+  await spawnHandAtStart(el);
+  await bringHandToFront(el);
+  const rx = Math.round(x), ry = Math.round(y);
+  const dist = Math.hypot(rx - handPos.x, ry - handPos.y);
+  // Mesafeye orantılı doğal kayma süresi (çok kısa hareketlerde bile net izlenebilir)
+  const effMoveMs = dist < 12 ? Math.min(180, sp.moveMs) : Math.max(Math.round(sp.moveMs * 0.72), Math.min(Math.round(sp.moveMs * 1.25), Math.round(sp.moveMs * (0.65 + dist / 900))));
+  el.style.setProperty('--ah-move-ms', effMoveMs + 'ms');
   el.classList.add('is-visible');
-  el.style.transform = `translate3d(${Math.round(x)}px, ${Math.round(y)}px, 0)`;
+  el.classList.toggle('is-leftward', rx > window.innerWidth - 340 && rx > 340);
+  el.classList.toggle('is-upward', ry > window.innerHeight - 90);
+  handPos.x = rx;
+  handPos.y = ry;
+  handPos.initialized = true;
+  el.style.transform = `translate3d(${rx}px, ${ry}px, 0)`;
   const tag = el.querySelector('.ah-tag');
   if (tag) {
     if (label) { tag.hidden = false; tag.innerHTML = esc(label); }
     else tag.hidden = true;
   }
-  await wait(sp.moveMs + sp.settleMs);
+  await wait(effMoveMs + sp.settleMs);
 }
 
 async function clickRipple(el, targetEl = null, sp = WATCH_SPEED_PRESETS.medium, extraGlowEl = null) {
   if (!el) return;
+  el.classList.remove('is-clicking');
+  el.getBoundingClientRect();
   el.classList.add('is-clicking');
   targetEl?.classList?.add('ah-target-glow');
   extraGlowEl?.classList?.add('ah-target-glow');
@@ -256,30 +357,58 @@ async function clickRipple(el, targetEl = null, sp = WATCH_SPEED_PRESETS.medium,
   setTimeout(() => {
     targetEl?.classList?.remove('ah-target-glow');
     extraGlowEl?.classList?.remove('ah-target-glow');
-  }, Math.max(520, sp.moveMs));
+  }, Math.max(680, sp.moveMs));
 }
 
-async function clickRealControl(handEl, targetEl, label, sp, { extraGlowEl = null, actuallyClick = true } = {}) {
-  if (!targetEl || !isVisibleElement(targetEl)) return false;
-  const pt = await scrollAndCenter(targetEl);
-  if (!pt) return false;
+async function clickRealControl(handEl, targetEl, label, sp, { extraGlowEl = null, actuallyClick = true, reselect = null } = {}) {
+  const gen = handAbortGen;
+  let node = targetEl;
+  if ((!node || !node.isConnected || !isVisibleElement(node)) && typeof reselect === 'function') node = reselect();
+  if (!node || !node.isConnected || node.disabled || !isVisibleElement(node)) return false;
+  const pt = await scrollAndCenter(node);
+  if (!pt || gen !== handAbortGen) return false;
   if (handEl) {
     await moveHand(handEl, pt.x, pt.y, label || '', sp);
-    await clickRipple(handEl, pt.el, sp, extraGlowEl && extraGlowEl !== pt.el ? extraGlowEl : null);
   }
+  if (gen !== handAbortGen) return false;
+  let liveEl = pt.el;
+  if ((!liveEl || !liveEl.isConnected || !isVisibleElement(liveEl)) && typeof reselect === 'function') {
+    const fresh = reselect();
+    if (fresh && fresh.isConnected && !fresh.disabled && isVisibleElement(fresh)) liveEl = fresh;
+  }
+  if (!liveEl || !liveEl.isConnected || liveEl.disabled || !isVisibleElement(liveEl)) return false;
+  const ripple = clickRipple(handEl, liveEl, sp, extraGlowEl && extraGlowEl !== liveEl ? extraGlowEl : null);
   if (actuallyClick) {
-    if (pt.el.tagName === 'SUMMARY' && pt.el.parentElement?.tagName === 'DETAILS') {
-      pt.el.parentElement.open = true;
+    if (liveEl.tagName === 'SUMMARY' && liveEl.parentElement?.tagName === 'DETAILS') {
+      liveEl.parentElement.open = true;
     } else {
-      pt.el.click();
+      liveEl.click();
     }
-    await wait(handEl ? Math.max(120, sp.settleMs) : 90);
+    await nextPaint();
+    if (gen !== handAbortGen) return false;
+    if (handEl) await bringHandToFront(handEl);
   }
-  return true;
+  await ripple;
+  return gen === handAbortGen;
+}
+
+async function submitDialog(handEl, button, label, sp) {
+  const form = button?.form;
+  const dialog = form?.closest('dialog');
+  if (!dialog?.open) return { ok: false, error: 'Kaydedilecek form bulunamadı.' };
+  const errorText = () => form.querySelector('.form-error')?.textContent?.trim() || '';
+  if (!form.checkValidity()) return { ok: false, error: 'Formdaki gerekli alanlar doldurulamadı.' };
+  if (!await clickRealControl(handEl, button, label, sp)) return { ok: false, error: 'Kaydet düğmesi kullanılamadı.' };
+  const deadline = Date.now() + 8000;
+  while (dialog.open && dialog.contains(form) && !errorText() && Date.now() < deadline) await wait(50);
+  if (errorText()) return { ok: false, error: errorText() };
+  if (dialog.open && dialog.contains(form)) return { ok: false, error: 'Kaydetme işlemi henüz doğrulanamadı.' };
+  if (handEl) await bringHandToFront(handEl);
+  return { ok: true };
 }
 
 async function typeIntoRealInput(handEl, inputEl, text, { detailed = true, sp = WATCH_SPEED_PRESETS.medium, onPhase = null } = {}) {
-  if (!inputEl) return false;
+  if (!inputEl?.isConnected || inputEl.disabled) return false;
   const label = describeFieldLabel(inputEl) || inputEl.name || 'Alan';
   const pt = await scrollAndCenter(inputEl);
   if (handEl && pt) {
@@ -287,6 +416,7 @@ async function typeIntoRealInput(handEl, inputEl, text, { detailed = true, sp = 
     await moveHand(handEl, pt.x, pt.y, `${label}`, sp);
     await clickRipple(handEl, pt.el, sp);
   }
+  if (!inputEl.isConnected) return false;
   inputEl.focus?.();
 
   if (inputEl.tagName === 'SELECT') {
@@ -320,8 +450,9 @@ async function typeIntoRealInput(handEl, inputEl, text, { detailed = true, sp = 
     await wait(Math.min(180, sp.settleMs));
     setNativeInputValue(inputEl, '');
   }
-  const chunk = full.length > 90 ? 4 : full.length > 40 ? 2 : 1;
+  const chunk = Math.max(1, Math.ceil(full.length / 32));
   for (let i = chunk; i <= full.length; i += chunk) {
+    if (!inputEl.isConnected) return false;
     const cur = full.slice(0, i);
     setNativeInputValue(inputEl, cur);
     if (tag) {
@@ -371,6 +502,37 @@ const PAGE_LABELS = {
   projects: 'Çalışma Alanı'
 };
 
+const PAGE_ALIAS_MAP = {
+  office: 'office', ofis: 'office', '3d ofis': 'office', '3b ofis': 'office', stüdyo: 'office',
+  agents: 'agents', teams: 'agents', ajanlar: 'agents', takımlar: 'agents', 'takımlar ve ajanlar': 'agents', 'ajanlar ve takımlar': 'agents', roller: 'agents', ekip: 'agents', ekipler: 'agents',
+  chat: 'chat', chats: 'chat', sohbet: 'chat', sohbetler: 'chat', konuşmalar: 'chat',
+  assistant: 'assistant', asistan: 'assistant', 'akıllı asistan': 'assistant',
+  tasks: 'tasks', task: 'tasks', board: 'tasks', kanban: 'tasks', pano: 'tasks', 'görev panosu': 'tasks', 'görev paneli': 'tasks', 'görevler': 'tasks', 'görev tahtası': 'tasks',
+  todo: 'todo', todos: 'todo', 'to-do': 'todo', 'to-do list': 'todo', 'to do': 'todo', 'to do list': 'todo', yapılacaklar: 'todo', 'yapılacaklar listesi': 'todo',
+  reports: 'reports', report: 'reports', rapor: 'reports', raporlar: 'reports',
+  decisions: 'decisions', decision: 'decisions', karar: 'decisions', kararlar: 'decisions',
+  files: 'files', file: 'files', dosya: 'files', dosyalar: 'files',
+  git: 'git', 'source control': 'git', 'kaynak kontrolü': 'git', 'kaynak kontrol': 'git',
+  terminal: 'terminal', terminals: 'terminal', terminaller: 'terminal', konsol: 'terminal',
+  operations: 'operations', operation: 'operations', ops: 'operations', işlem: 'operations', işlemler: 'operations',
+  motors: 'motors', tools: 'motors', engines: 'motors', araçlar: 'motors', motorlar: 'motors',
+  about: 'about', hakkında: 'about',
+  projects: 'projects', project: 'projects', workspace: 'projects', proje: 'projects', projeler: 'projects', 'çalışma alanı': 'projects', 'projeleri yönet': 'projects'
+};
+
+export function normalizePageKey(raw = '') {
+  const n = normTr(raw)
+    .replace(/\b(?:sayfası(?:nı|na)?|sekmesi(?:ni|ne)?|bölümü(?:nü|ne)?|alanı(?:nı|na)?|ekranı(?:nı|na)?|menüsü(?:nü|ne)?)\b/giu, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!n) return '';
+  if (PAGE_ALIAS_MAP[n]) return PAGE_ALIAS_MAP[n];
+  for (const [alias, canon] of Object.entries(PAGE_ALIAS_MAP)) {
+    if (alias.length >= 4 && (n === alias || n.includes(alias))) return canon;
+  }
+  return PAGE_LABELS[n] ? n : '';
+}
+
 // Katman'ın tüm 16 bölümü için [hedefSayfa, solMenüSeçici, altAdımEtiketi]
 const ACTION_PAGE_MAP = {
   board_task:            ['tasks',      '[data-page="tasks"]',      'Yeni görev kartı ekleniyor'],
@@ -414,7 +576,15 @@ const ACTION_PAGE_MAP = {
   click_ui:              ['',           '',                         'Arayüz butonuna tıklanıyor'],
   fill_ui:               ['',           '',                         'Form alanları dolduruluyor'],
   close_modal:           ['',           '',                         'Açık pencere kapatılıyor'],
-  navigate:              ['',           '',                         'Sayfaya geçiliyor']
+  navigate:              ['',           '',                         'Sayfaya geçiliyor'],
+  ext_open_website:      ['',           '',                         'Web sitesi tarayıcıda açılıyor'],
+  ext_web_search:        ['',           '',                         'Google araması açılıyor'],
+  ext_youtube:           ['',           '',                         'YouTube’da açılıyor'],
+  ext_open_app:          ['',           '',                         'Uygulama başlatılıyor'],
+  ext_desktop_folder:    ['',           '',                         'Masaüstünde klasör oluşturuluyor'],
+  ext_create_doc:        ['',           '',                         'Belge yazılıyor ve açılıyor'],
+  ext_lock_screen:       ['',           '',                         'Ekran kilitleniyor'],
+  ext_clock:             ['',           '',                         'Saat okunuyor']
 };
 
 function navSelectorForPage(targetPage, fallbackSel = '') {
@@ -423,62 +593,114 @@ function navSelectorForPage(targetPage, fallbackSel = '') {
   return fallbackSel || '';
 }
 
-async function navigateVisibly(handEl, targetPage, navSel, { goPage, getCurrentPage, sp, onPhase, forceNav = false } = {}) {
-  const curPage = typeof getCurrentPage === 'function' ? getCurrentPage() : '';
-  const needNav = Boolean(navSel && (!targetPage || curPage !== targetPage || forceNav));
-  if (!needNav && targetPage && curPage !== targetPage && typeof goPage === 'function') {
-    goPage(targetPage);
-    await wait(handEl ? sp.settleMs + 140 : 120);
-    return;
+function pageReadyElement(expectedPage) {
+  const main = document.getElementById('main');
+  if (expectedPage === 'terminal') {
+    const tp = document.getElementById('terminalPage');
+    return tp && !tp.hidden ? (tp.querySelector('#twLaunchBtn, .tw-pane') || tp) : null;
   }
-  if (!needNav) return;
+  if (!main || main.hidden) return null;
+  if (main.dataset.renderedPage && main.dataset.renderedPage !== expectedPage) return null;
+  let hit = null;
+  if (expectedPage === 'tasks') hit = main.querySelector('.board-bar, .lane, .lanegrid');
+  else if (expectedPage === 'agents') hit = main.querySelector('[data-action="peopleTab"], [data-action="teamsTab"], [data-action="agent"]');
+  else if (expectedPage === 'chat') hit = main.querySelector('#chatDirectory, #chatInput, .normal-start-card');
+  else if (expectedPage === 'operations') hit = main.querySelector('#opsGrid, .operation-card, [data-action="opAdd"]');
+  else if (expectedPage === 'todo') hit = main.querySelector('[data-todo="openManualModal"], .todo-page');
+  else if (expectedPage === 'projects') hit = main.querySelector('[data-action="projectEdit"], .grid-cards, .page-bar');
+  else if (expectedPage === 'office') hit = main.querySelector('#officeCanvas, [data-action="iso"], .office');
+  else if (expectedPage === 'files') hit = main.querySelector('#fileStructure, .vsc-workspace');
+  else if (expectedPage === 'git') hit = main.querySelector('#gitBox, [data-action="gitRefresh"]');
+  else if (expectedPage === 'motors') hit = main.querySelector('.engine-card, .page-bar, h1, h2');
+  else if (expectedPage === 'about') hit = main.querySelector('[data-action="replaySplash"], .ab-replay-btn, .about-page');
+  else if (expectedPage === 'assistant') hit = main.querySelector('[data-asst-page]');
+  if (hit && isVisibleElement(hit)) return hit;
+  if (main.dataset.renderedPage === expectedPage && main.childElementCount > 0) return main;
+  return hit || (main.dataset.renderedPage === expectedPage ? main : null);
+}
 
-  const navNode = document.querySelector(navSel);
-  const pageTitle = PAGE_LABELS[targetPage] || navNode?.textContent?.trim() || 'Sayfa';
-  if (handEl && navNode && isVisibleElement(navNode)) {
-    const navPt = await scrollAndCenter(navNode);
-    if (navPt) {
-      onPhase?.(`${pageTitle} açılıyor`);
-      await moveHand(handEl, navPt.x, navPt.y, `${pageTitle} açılıyor`, sp);
-      await clickRipple(handEl, navPt.el, sp);
+async function navigateVisibly(handEl, targetPage, navSel, { goPage, getCurrentPage, sp, onPhase, forceNav = false } = {}) {
+  const normalizedTarget = normalizePageKey(targetPage) || String(targetPage || '').trim();
+  if (!normalizedTarget) return true;
+  const expectedPage = normalizedTarget === 'teams' ? 'agents' : normalizedTarget;
+  const resolvedNavSel = navSel || navSelectorForPage(expectedPage);
+  const curPage = getCurrentPage?.() || '';
+  const needNav = curPage !== expectedPage || forceNav;
+  const navNode = resolvedNavSel ? document.querySelector(resolvedNavSel) : null;
+  const pageTitle = PAGE_LABELS[expectedPage] || navNode?.textContent?.trim() || 'Sayfa';
+  if (needNav) {
+    onPhase?.(`${pageTitle} sayfasına gidiliyor`);
+    const navVisible = Boolean(navNode && isVisibleElement(navNode));
+    const isDirectRouteBtn = navVisible && (navNode.dataset?.page === expectedPage || (expectedPage === 'projects' && navNode.dataset?.action === 'project'));
+    if (handEl && isDirectRouteBtn) {
+      await clickRealControl(handEl, navNode, `${pageTitle} açılıyor`, sp, {
+        reselect: () => (resolvedNavSel ? document.querySelector(resolvedNavSel) : null)
+      });
+    } else {
+      if (handEl && navVisible) {
+        await clickRealControl(handEl, navNode, `${pageTitle} açılıyor`, sp, {
+          actuallyClick: false,
+          reselect: () => (resolvedNavSel ? document.querySelector(resolvedNavSel) : null)
+        });
+      } else if (handEl) {
+        const crumbPt = centerOf('.topbar .crumb') || centerOf('[data-action="panel"]');
+        if (crumbPt) {
+          await moveHand(handEl, crumbPt.x, crumbPt.y, `${pageTitle} açılıyor`, sp);
+          await clickRipple(handEl, crumbPt.el, sp);
+        }
+      }
+      await goPage?.(expectedPage);
+      await nextPaint();
+    }
+    if (getCurrentPage && getCurrentPage() !== expectedPage) {
+      await goPage?.(expectedPage);
+      await nextPaint();
     }
   }
-  if (targetPage && typeof goPage === 'function') {
-    goPage(targetPage);
-    await wait(handEl ? sp.settleMs + 150 : 120);
+  const ready = await waitForElement(() => {
+    if (getCurrentPage && getCurrentPage() !== expectedPage) return null;
+    return pageReadyElement(expectedPage);
+  }, 2400);
+  if (ready && needNav) {
+    await nextPaint();
+    // Sayfa açıldıktan sonra kullanıcının gözünün yeni sayfayı netçe görmesi için kısa yerleşme süresi
+    await wait(sp.pageSettleMs || 260);
     onPhase?.(`${pageTitle} açıldı`);
-  } else if (navNode && !targetPage && handEl) {
-    navNode.click();
-    await wait(sp.settleMs + 150);
   }
+  return Boolean(ready) || (Boolean(getCurrentPage) && getCurrentPage() === expectedPage);
 }
 
 export async function performUiFill(params = {}, { handEl = null, goPage, getCurrentPage, detailed = true, speed = 'medium', onPhase = null } = {}) {
-  const sp = speedOf(speed);
+  const sp = speedOf(speed, detailed ? 'detailed' : 'normal');
   const page = String(params.page || '').trim();
   if (page) {
-    await navigateVisibly(handEl, page, navSelectorForPage(page), { goPage, getCurrentPage, sp, onPhase });
+    if (!await navigateVisibly(handEl, page, navSelectorForPage(page), { goPage, getCurrentPage, sp, onPhase })) {
+      return { ok: false, filledCount: 0, submitted: false };
+    }
   }
   if (params.tab) {
-    const tabEl = findClickableControl({ action: params.tab, label: params.tab });
+    const tabEl = await waitForElement(() => findClickableControl({ action: params.tab, label: params.tab }));
+    if (!tabEl) return { ok: false, filledCount: 0, submitted: false };
     if (tabEl && !tabEl.classList.contains('selected') && !tabEl.classList.contains('is-active')) {
       onPhase?.(`${tabEl.textContent?.trim() || params.tab} sekmesine geçiliyor`);
-      await clickRealControl(handEl, tabEl, tabEl.textContent?.trim() || 'Sekme', sp, { actuallyClick: true });
-      await wait(140);
+      if (!await clickRealControl(handEl, tabEl, tabEl.textContent?.trim() || 'Sekme', sp)) {
+        return { ok: false, filledCount: 0, submitted: false };
+      }
     }
   }
   if (params.openAction || params.openTrigger) {
-    const triggerEl = findClickableControl({
+    const triggerEl = await waitForElement(() => findClickableControl({
       action: params.openAction || '',
       label: params.openTrigger || '',
       cardQuery: params.openCardQuery || ''
-    });
+    }));
     if (triggerEl) {
       const lbl = params.openTrigger || triggerEl.textContent?.trim() || 'Pencere açılıyor';
       onPhase?.(`${lbl} açılıyor`);
-      await clickRealControl(handEl, triggerEl, lbl, sp, { actuallyClick: true });
-      await waitForElement(() => document.querySelector('#modal[open] input:not([type="hidden"]), #modal[open] textarea, #modal[open] button[type="submit"], form.session-rename input'), 1400);
-    }
+      if (!await clickRealControl(handEl, triggerEl, lbl, sp)) return { ok: false, filledCount: 0, submitted: false };
+      const opened = await waitForElement(() => document.querySelector('#modal[open] input:not([type="hidden"]), #modal[open] textarea, #modal[open] button[type="submit"], form.session-rename input'), 1400);
+      if (!opened) return { ok: false, filledCount: 0, submitted: false };
+    } else return { ok: false, filledCount: 0, submitted: false };
   }
 
   const root = document.getElementById('modal')?.open ? document.getElementById('modal') : document.getElementById('main');
@@ -518,10 +740,11 @@ export async function performUiFill(params = {}, { handEl = null, goPage, getCur
       }
     }
 
-    const inp = findFormField(root, fName);
-    if (inp) {
-      await typeIntoRealInput(handEl, inp, fVal, { detailed, sp, onPhase });
+    const inp = await waitForElement(() => findFormField(root, fName), 900);
+    if (inp && await typeIntoRealInput(handEl, inp, fVal, { detailed, sp, onPhase })) {
       filledCount++;
+    } else {
+      return { ok: false, filledCount, submitted: false };
     }
   }
 
@@ -531,12 +754,15 @@ export async function performUiFill(params = {}, { handEl = null, goPage, getCur
       || root?.querySelector('button[type="submit"]:not([disabled])');
     if (subBtn && isVisibleElement(subBtn)) {
       onPhase?.('Kaydediliyor');
-      await clickRealControl(handEl, subBtn, subBtn.textContent?.trim() || 'Kaydet', sp, { actuallyClick: true });
-      await wait(240);
-      submitted = true;
+      const label = subBtn.textContent?.trim() || 'Kaydet';
+      if (subBtn.closest('dialog')) {
+        const saved = await submitDialog(handEl, subBtn, label, sp);
+        return { ok: saved.ok, filledCount, submitted: saved.ok, error: saved.error };
+      }
+      submitted = await clickRealControl(handEl, subBtn, label, sp);
     }
   }
-  return { ok: true, filledCount, submitted };
+  return { ok: !params.submit || submitted, filledCount, submitted };
 }
 
 export async function runSilentUiFill(params = {}, { goPage, getCurrentPage } = {}) {
@@ -729,7 +955,7 @@ async function executeDetailedChoreography(handEl, item, { goPage, getCurrentPag
     const msg = r.submitted
       ? `Formu doldurdum ve kaydettim${fNames ? ` (${fNames})` : ''}.`
       : `${pr.openTrigger ? `"${pr.openTrigger}" penceresini açtım` : 'Alanları doldurdum'}${fNames ? ` ve ${fNames} bilgisini girdim` : ''}. Şu an ekranda açık, görebilirsin.`;
-    return { uiHandled: true, resultMessage: msg };
+    return { uiHandled: true, uiError: !r.ok, resultMessage: r.ok ? msg : r.error || 'Form açılamadı veya işlem tamamlanamadı.' };
   }
 
   if (type === 'click_ui') {
@@ -744,10 +970,10 @@ async function executeDetailedChoreography(handEl, item, { goPage, getCurrentPag
     if (target) {
       const lbl = pr.label || target.textContent?.trim() || 'Butona tıklanıyor';
       onPhase?.(`"${lbl}" tıklanıyor`);
-      await clickRealControl(handEl, target, lbl, sp, { extraGlowEl: card, actuallyClick: true });
-      return { uiHandled: true, resultMessage: `"${lbl}" butonuna tıkladım.` };
+      const clicked = await clickRealControl(handEl, target, lbl, sp, { extraGlowEl: card, actuallyClick: true });
+      return { uiHandled: true, uiError: !clicked, resultMessage: clicked ? `"${lbl}" butonuna tıkladım.` : `"${lbl}" butonu artık kullanılabilir değil.` };
     }
-    return { uiHandled: false };
+    return { uiHandled: true, uiError: true, resultMessage: 'Tıklanacak kontrol bulunamadı.' };
   }
 
   if (type === 'close_modal') {
@@ -770,12 +996,12 @@ async function executeDetailedChoreography(handEl, item, { goPage, getCurrentPag
     await clickRealControl(handEl, target, `Kaldır: ${pName}`, sp, { extraGlowEl: card, actuallyClick: true });
     const confirmBtn = await waitForElement(() => document.querySelector('#modal[open] button[type="submit"].danger, #modal[open] button[type="submit"]'), 1400);
     if (confirmBtn) {
+      await wait(sp.modalSettleMs || 220);
       onPhase?.(`"${pName}" için onay veriliyor`);
-      await clickRealControl(handEl, confirmBtn, 'Kaldır', sp, { actuallyClick: true });
-      await wait(280);
-      return { uiHandled: true, resultMessage: `"${pName}" projesini çalışma alanından kaldırdım.` };
+      const saved = await submitDialog(handEl, confirmBtn, 'Kaldır', sp);
+      return { uiHandled: true, uiError: !saved.ok, resultMessage: saved.ok ? `"${pName}" projesini çalışma alanından kaldırdım.` : saved.error };
     }
-    return { uiHandled: false };
+    return { uiHandled: true, uiError: true, resultMessage: 'Kaldırma onayı açılamadı.' };
   }
 
   if (type === 'add_project') {
@@ -785,6 +1011,7 @@ async function executeDetailedChoreography(handEl, item, { goPage, getCurrentPag
     await clickRealControl(handEl, addBtn, 'Proje ekle', sp, { actuallyClick: true });
     const nameInp = await waitForElement(() => document.querySelector('#modal[open] input[name="name"]'), 1400);
     if (!nameInp) return { uiHandled: false };
+    await wait(sp.modalSettleMs || 220);
     if (pr.name) await typeIntoRealInput(handEl, nameInp, pr.name, { detailed, sp, onPhase });
     if (pr.description) {
       const descInp = document.querySelector('#modal[open] textarea[name="description"]');
@@ -795,9 +1022,8 @@ async function executeDetailedChoreography(handEl, item, { goPage, getCurrentPag
       if (fInp) setNativeInputValue(fInp, pr.folder);
       const saveBtn = document.querySelector('#modal[open] button[type="submit"]');
       if (saveBtn) {
-        await clickRealControl(handEl, saveBtn, 'Kaydet', sp, { actuallyClick: true });
-        await wait(280);
-        return { uiHandled: true, resultMessage: `"${pr.name || pr.folder}" projesini çalışma alanına ekledim.` };
+        const saved = await submitDialog(handEl, saveBtn, 'Kaydet', sp);
+        return { uiHandled: true, uiError: !saved.ok, resultMessage: saved.ok ? `"${pr.name || pr.folder}" projesini çalışma alanına ekledim.` : saved.error };
       }
     }
     return {
@@ -812,7 +1038,7 @@ async function executeDetailedChoreography(handEl, item, { goPage, getCurrentPag
     const tabBtn = document.querySelector('[data-action="peopleTab"]');
     if (tabBtn && !tabBtn.classList.contains('selected')) {
       await clickRealControl(handEl, tabBtn, 'Ajanlar sekmesi', sp, { actuallyClick: true });
-      await wait(140);
+      await wait(sp.modalSettleMs || 180);
     }
     const createBtn = document.querySelector('[data-action="agent"]');
     if (!createBtn) return { uiHandled: false };
@@ -820,6 +1046,7 @@ async function executeDetailedChoreography(handEl, item, { goPage, getCurrentPag
     await clickRealControl(handEl, createBtn, 'Ajan oluştur', sp, { actuallyClick: true });
     const nameInp = await waitForElement(() => document.querySelector('#modal[open] #astNameInput, #modal[open] input[name="name"]'), 1600);
     if (!nameInp) return { uiHandled: false };
+    await wait(sp.modalSettleMs || 220);
     if (pr.name) await typeIntoRealInput(handEl, nameInp, pr.name, { detailed, sp, onPhase });
     if (pr.role) {
       const roleCard = document.querySelector(`#modal[open] [data-role-card="${CSS.escape(String(pr.role).toLowerCase())}"]`);
@@ -833,7 +1060,7 @@ async function executeDetailedChoreography(handEl, item, { goPage, getCurrentPag
       const engTab = document.querySelector('#modal[open] [data-ast-tab="engine"]');
       if (engTab) {
         await clickRealControl(handEl, engTab, 'Motor & Yetki', sp, { actuallyClick: true });
-        await wait(140);
+        await wait(sp.modalSettleMs || 180);
         const engCard = document.querySelector(`#modal[open] [data-eng-card="${CSS.escape(String(pr.engine).toLowerCase())}"]`);
         if (engCard) await clickRealControl(handEl, engCard, `Motor: ${pr.engine}`, sp, { actuallyClick: true });
       }
@@ -849,9 +1076,8 @@ async function executeDetailedChoreography(handEl, item, { goPage, getCurrentPag
     const saveBtn = document.querySelector('#modal[open] button[type="submit"]');
     if (saveBtn) {
       onPhase?.('Ajan kaydediliyor');
-      await clickRealControl(handEl, saveBtn, saveBtn.textContent?.trim() || 'Oluştur', sp, { actuallyClick: true });
-      await wait(300);
-      return { uiHandled: true, resultMessage: `${pr.name || nameInp.value || 'Yeni'} ajanını oluşturdum ve kaydettim.` };
+      const saved = await submitDialog(handEl, saveBtn, saveBtn.textContent?.trim() || 'Oluştur', sp);
+      return { uiHandled: true, uiError: !saved.ok, resultMessage: saved.ok ? `${pr.name || nameInp.value || 'Yeni'} ajanını oluşturdum ve kaydettim.` : saved.error };
     }
     return { uiHandled: false };
   }
@@ -860,7 +1086,7 @@ async function executeDetailedChoreography(handEl, item, { goPage, getCurrentPag
     const tabBtn = document.querySelector('[data-action="teamsTab"]');
     if (tabBtn && !tabBtn.classList.contains('selected')) {
       await clickRealControl(handEl, tabBtn, 'Takımlar sekmesi', sp, { actuallyClick: true });
-      await wait(140);
+      await wait(sp.modalSettleMs || 180);
     }
     const createBtn = document.querySelector('[data-action="roomAdd"]');
     if (!createBtn) return { uiHandled: false };
@@ -868,6 +1094,7 @@ async function executeDetailedChoreography(handEl, item, { goPage, getCurrentPag
     await clickRealControl(handEl, createBtn, 'Takım kur', sp, { actuallyClick: true });
     const nameInp = await waitForElement(() => document.querySelector('#modal[open] input[name="name"]'), 1500);
     if (!nameInp) return { uiHandled: false };
+    await wait(sp.modalSettleMs || 220);
     if (pr.name) await typeIntoRealInput(handEl, nameInp, pr.name, { detailed, sp, onPhase });
     if (pr.description) {
       const descInp = document.querySelector('#modal[open] textarea[name="description"], #modal[open] input[name="description"]');
@@ -878,33 +1105,38 @@ async function executeDetailedChoreography(handEl, item, { goPage, getCurrentPag
     }
     const saveBtn = document.querySelector('#modal[open] button[type="submit"]');
     if (saveBtn) {
-      await clickRealControl(handEl, saveBtn, saveBtn.textContent?.trim() || 'Oluştur', sp, { actuallyClick: true });
-      await wait(300);
-      return { uiHandled: true, resultMessage: `"${pr.name || nameInp.value || 'Yeni'}" takımını oluşturdum ve kaydettim.` };
+      const saved = await submitDialog(handEl, saveBtn, saveBtn.textContent?.trim() || 'Oluştur', sp);
+      return { uiHandled: true, uiError: !saved.ok, resultMessage: saved.ok ? `"${pr.name || nameInp.value || 'Yeni'}" takımını oluşturdum ve kaydettim.` : saved.error };
     }
     return { uiHandled: false };
   }
 
   if (type === 'board_task') {
+    if (pr.targetName) return { uiHandled: false };
     const st = pr.status || 'Yapılacak';
-    const trigger = document.querySelector(`.lane[data-lane="${CSS.escape(st)}"] .lane-add`) || document.querySelector('.board-new-btn, [data-action="task"]');
+    const laneButton = st === 'Yapılacak' ? null : document.querySelector(`.lane[data-lane="${CSS.escape(st)}"] .lane-add`);
+    laneButton?.classList.add('ah-target-glow');
+    const trigger = await waitForElement(() => laneButton || document.querySelector('.board-new-btn'), 900);
     if (!trigger) return { uiHandled: false };
     onPhase?.('Görev kartı penceresini açıyorum');
-    await clickRealControl(handEl, trigger, `${st} + Kart`, sp, { actuallyClick: true });
+    if (!await clickRealControl(handEl, trigger, `${st} + Kart`, sp)) return { uiHandled: false };
     const descArea = await waitForElement(() => document.querySelector('#modal[open] textarea[name="description"]'), 1400);
-    if (!descArea) return { uiHandled: false };
-    const fullText = pr.title && pr.description && pr.description !== pr.title
-      ? `${pr.title}\n\n${pr.description}`
-      : (pr.title || pr.description || item.title || '');
-    await typeIntoRealInput(handEl, descArea, fullText, { detailed, sp, onPhase });
-    const saveBtn = document.querySelector('#modal[open] button[type="submit"]');
-    if (saveBtn) {
-      onPhase?.('Kartı kaydediyorum');
-      await clickRealControl(handEl, saveBtn, saveBtn.textContent?.trim() || 'Kaydet', sp, { actuallyClick: true });
-      await wait(300);
-      return { uiHandled: true, resultMessage: `Görev panosundaki "${st}" sütununa "${pr.title || item.title}" kartını oluşturdum ve kaydettim.` };
+    if (!descArea) return { uiHandled: true, uiError: true, resultMessage: 'Görev kartı formu açılamadı.' };
+    await wait(sp.modalSettleMs || 220);
+    const title = pr.title || item.title || '';
+    const description = pr.description || item.detail || item.title || '';
+    if (!await typeIntoRealInput(handEl, descArea, description, { detailed, sp, onPhase })) {
+      return { uiHandled: true, uiError: true, resultMessage: 'Görev metni girilemedi.' };
     }
-    return { uiHandled: false };
+    const saveBtn = document.querySelector('#modal[open] button[type="submit"]');
+    const addTitle = event => event.formData.set('title', title);
+    descArea.form.addEventListener('formdata', addTitle, { once: true });
+    onPhase?.('Kart kaydediliyor');
+    const saved = await submitDialog(handEl, saveBtn, 'Kaydet', sp);
+    descArea.form?.removeEventListener('formdata', addTitle);
+    return { uiHandled: true, uiError: !saved.ok, resultMessage: saved.ok
+      ? `Görev panosundaki "${st}" sütununa "${title}" kartını oluşturdum ve kaydettim.`
+      : saved.error };
   }
 
   if (type === 'create_normal_chat') {
@@ -914,9 +1146,17 @@ async function executeDetailedChoreography(handEl, item, { goPage, getCurrentPag
     await clickRealControl(handEl, newSummary, '+ Yeni', sp, { actuallyClick: true });
     const normBtn = await waitForElement(() => document.querySelector('details.session-new [data-action="newNormalChat"]'), 1000);
     if (!normBtn) return { uiHandled: false };
+    const previousSession = document.querySelector('#chatDirectory .session-row.active [data-session]')?.dataset.session;
     onPhase?.('Yeni Normal Sohbet oluşturuyorum');
-    await clickRealControl(handEl, normBtn, 'Normal Sohbet', sp, { actuallyClick: true });
-    await wait(340);
+    if (!await clickRealControl(handEl, normBtn, 'Normal Sohbet', sp)) {
+      return { uiHandled: true, uiError: true, resultMessage: 'Normal Sohbet düğmesine ulaşılamadı.' };
+    }
+    const activeRow = await waitForElement(() => {
+      const row = document.querySelector('#chatDirectory .session-row.active.is-normal-row');
+      const session = row?.querySelector('[data-session]')?.dataset.session;
+      return session && session !== previousSession ? row : null;
+    }, 2200);
+    if (!activeRow) return { uiHandled: true, uiError: true, resultMessage: 'Yeni sohbetin açıldığı doğrulanamadı.' };
 
     const newTitle = String(pr.title || '').trim();
     if (newTitle) {
@@ -974,62 +1214,164 @@ async function executeDetailedChoreography(handEl, item, { goPage, getCurrentPag
     return { uiHandled: false };
   }
 
+  if (type === 'checklist_only') {
+    const openBtn = await waitForElement(() => document.querySelector('[data-todo="openManualModal"]'), 1200);
+    if (!openBtn) return { uiHandled: false };
+    onPhase?.('Yeni görev ekleme penceresini açıyorum');
+    if (!await clickRealControl(handEl, openBtn, 'Metin / Görev', sp)) return { uiHandled: false };
+    const directTab = await waitForElement(() => document.querySelector('#modal[open] [data-tm-tab="direct"]'), 1400);
+    if (!directTab) return { uiHandled: false };
+    await wait(sp.modalSettleMs || 220);
+    if (!directTab.classList.contains('is-active')) {
+      onPhase?.('Tekil Görev Ekle sekmesine geçiyorum');
+      await clickRealControl(handEl, directTab, 'Tekil Görev Ekle', sp);
+      await wait(160);
+    }
+    const titleInp = await waitForElement(() => document.querySelector('#modal[open] input[name="title"]'), 1000);
+    if (!titleInp) return { uiHandled: false };
+    const title = pr.title || item.title || '';
+    if (!await typeIntoRealInput(handEl, titleInp, title, { detailed, sp, onPhase })) return { uiHandled: false };
+    if (item.timeframe) {
+      const tfInp = document.querySelector('#modal[open] input[name="timeframe"]');
+      if (tfInp) await typeIntoRealInput(handEl, tfInp, item.timeframe, { detailed, sp, onPhase });
+    }
+    if (item.detail && item.detail !== title) {
+      const detInp = document.querySelector('#modal[open] input[name="detail"]');
+      if (detInp) await typeIntoRealInput(handEl, detInp, item.detail, { detailed, sp, onPhase });
+    }
+    const saveBtn = document.querySelector('#modal[open] #todoManualSubmitBtn, #modal[open] button[type="submit"]');
+    if (saveBtn) {
+      onPhase?.('To-Do List’e kaydediliyor');
+      const saved = await submitDialog(handEl, saveBtn, 'Listeye Ekle', sp);
+      return { uiHandled: true, uiError: !saved.ok, resultMessage: saved.ok ? `To-Do List’e "${title}" maddesini ekledim.` : saved.error };
+    }
+    return { uiHandled: false };
+  }
+
+  if (type === 'complete_todo' || type === 'delete_todo') {
+    const rows = document.querySelectorAll('.todo-row');
+    const row = bestMatchingNode(rows, pr.titleQuery || item.title, r => r.querySelector('.todo-row-title')?.textContent || r.textContent || '');
+    const btn = row?.querySelector(type === 'delete_todo' ? '.todo-del-btn' : '.todo-done-btn');
+    if (!row || !btn) return { uiHandled: false };
+    const rowTitle = row.querySelector('.todo-row-title')?.textContent?.trim() || pr.titleQuery || item.title;
+    const lbl = type === 'delete_todo' ? `Sil: ${rowTitle}` : `Tamamla: ${rowTitle}`;
+    onPhase?.(lbl);
+    const ok = await clickRealControl(handEl, btn, lbl, sp, { extraGlowEl: row, actuallyClick: true });
+    await wait(sp.afterStepMs);
+    return {
+      uiHandled: ok,
+      resultMessage: type === 'delete_todo' ? `"${rowTitle}" To-Do List’ten silindi.` : `"${rowTitle}" To-Do List’te tamamlandı.`
+    };
+  }
+
+  if (type === 'send_chat') {
+    const msgText = String(pr.text || item.detail || item.title || '').trim();
+    if (!msgText) return { uiHandled: false };
+    if (pr.targetName) {
+      const rows = document.querySelectorAll('#chatDirectory .session-row');
+      const hitRow = bestMatchingNode(rows, pr.targetName, r => r.textContent || '');
+      if (hitRow && !hitRow.classList.contains('active')) {
+        onPhase?.(`"${pr.targetName}" sohbetine geçiliyor`);
+        await clickRealControl(handEl, hitRow, pr.targetName, sp, { actuallyClick: true });
+        await wait(sp.pageSettleMs || 260);
+      }
+    }
+    const chatInp = await waitForElement(() => document.querySelector('#chatInput'), 1400);
+    const sendBtn = document.querySelector('#normalComposer button[type="submit"], #composer button[type="submit"], .conversation-send');
+    if (!chatInp || !sendBtn) return { uiHandled: false };
+    await typeIntoRealInput(handEl, chatInp, msgText, { detailed, sp, onPhase });
+    onPhase?.('Mesaj gönderiliyor');
+    const ok = await clickRealControl(handEl, sendBtn, 'Gönder', sp, { actuallyClick: true });
+    await wait(sp.afterStepMs);
+    return { uiHandled: ok, resultMessage: `Mesajı sohbete gönderdim.` };
+  }
+
+  if (type === 'office_control' && pr.viewMode) {
+    const modeBtn = document.querySelector(`[data-action="${CSS.escape(pr.viewMode)}"]`);
+    if (modeBtn && isVisibleElement(modeBtn)) {
+      const lbl = pr.viewMode === 'top' ? 'Üstten görünüm' : pr.viewMode === 'fps' ? 'FPS görünümü' : 'İzometrik görünüm';
+      onPhase?.(`${lbl} seçiliyor`);
+      await clickRealControl(handEl, modeBtn, lbl, sp, { actuallyClick: true });
+      await wait(sp.afterStepMs);
+      return { uiHandled: true, resultMessage: `Ofis kamerasını ${lbl} moduna aldım.` };
+    }
+  }
+
+  if (type === 'replay_splash') {
+    const btn = await waitForElement(() => document.querySelector('[data-action="replaySplash"], .ab-replay-btn'), 1200);
+    if (btn) {
+      onPhase?.('Açılış animasyonu başlatılıyor');
+      await clickRealControl(handEl, btn, 'Açılış animasyonunu izle', sp, { actuallyClick: true });
+      return { uiHandled: true, resultMessage: 'Hakkında sayfasına geçtim ve açılış animasyonunu başlattım.' };
+    }
+  }
+
+  if (type === 'refresh_quotas') {
+    const btn = document.querySelector('[data-action="quotaDockRefresh"]');
+    if (btn && isVisibleElement(btn)) {
+      onPhase?.('Motor kotaları yenileniyor');
+      await clickRealControl(handEl, btn, 'Kotaları yenile', sp, { actuallyClick: true });
+      await wait(sp.afterStepMs);
+      return { uiHandled: true, resultMessage: 'Araçlar sayfasını açtım ve motor kotalarını yeniledim.' };
+    }
+  }
+
   return { uiHandled: false };
 }
 
 export async function playAssistantHandStep(item, { goPage, getCurrentPage, speed = 'medium', mode = 'normal', onPhase = null } = {}) {
-  const sp = speedOf(speed);
+  if (mode === 'off') return { uiHandled: false };
+  const gen = handAbortGen;
+  const sp = speedOf(speed, mode);
   const el = ensureHandEl();
   const act = item?.action || { type: 'checklist_only', params: {} };
   const pr = act.params || {};
-  const mapped = ACTION_PAGE_MAP[act.type] || ACTION_PAGE_MAP.navigate;
-  const targetPage = ['navigate', 'click_ui', 'fill_ui'].includes(act.type)
-    ? String(pr.page || mapped[0] || '')
+  const mapped = ACTION_PAGE_MAP[act.type] || ['', '', item?.title];
+  const rawTargetPage = ['navigate', 'click_ui', 'fill_ui'].includes(act.type)
+    ? String(pr.page || (act.type === 'navigate' ? (pr.target || item?.title || '') : '') || mapped[0] || '')
     : (mapped[0] || '');
+  const targetPage = normalizePageKey(rawTargetPage) || rawTargetPage;
   const navSel = navSelectorForPage(targetPage, mapped[1] || '');
   const stepHint = mapped[2] || item.title || 'İşlem hazırlanıyor';
 
-  // Başlangıç konumu: maskotun üstünden yumuşakça çıksın
-  const fab = centerOf('#smartAssistantWidget [data-asst-fab]');
-  if (!el.classList.contains('is-visible')) {
-    const sx = fab ? fab.x : window.innerWidth - 64;
-    const sy = fab ? fab.y : window.innerHeight - 64;
-    el.style.transition = 'none';
-    el.style.transform = `translate3d(${sx}px, ${sy}px, 0)`;
-    el.offsetHeight;
-    el.style.transition = '';
-  }
+  // Başlangıç konumu: top-layer'da maskotun üstünden pürüzsüz çıkış (asla ışınlanmaz!)
+  await spawnHandAtStart(el);
+  if (gen !== handAbortGen) return { uiHandled: true, aborted: true };
 
-  // 1) Sol menüdeki ilgili sayfaya / kısayola yumuşakça kay ve tıkla
-  await navigateVisibly(el, targetPage, navSel, {
+  // 1) Sol menüdeki ilgili sayfaya / kısayola yumuşakça kay ve tıkla, sayfa açılana kadar bekle
+  const pageReady = await navigateVisibly(el, targetPage, navSel, {
     goPage,
     getCurrentPage,
     sp,
     onPhase,
     forceNav: act.type === 'navigate'
   });
+  if (gen !== handAbortGen) return { uiHandled: true, aborted: true };
+  if (!pageReady) return { uiHandled: true, uiError: true, resultMessage: `${PAGE_LABELS[targetPage] || targetPage} hazır olmadığı için adım uygulanamadı.` };
 
   if (act.type === 'navigate') {
-    await wait(sp.afterStepMs);
-    return { uiHandled: false };
+    await wait(sp.afterStepMs, gen);
+    if (gen !== handAbortGen) return { uiHandled: true, aborted: true };
+    return { uiHandled: true, resultMessage: `${PAGE_LABELS[targetPage] || targetPage} sayfasını açtım.` };
   }
 
   // 2) Detaylı modda (veya evrensel UI/form aksiyonlarında) gerçek UI pencere & form koreografisi
   const detailedRes = await executeDetailedChoreography(el, item, { goPage, getCurrentPage, sp, onPhase, mode });
+  if (gen !== handAbortGen) return { uiHandled: true, aborted: true };
   if (detailedRes?.uiHandled) return detailedRes;
 
-  // 3) Normal mod: hızlı, öz ve nokta atışı sekme/buton tıklama + kısa önizleme
+  // 3) Normal mod: hızlı, öz ve nokta atışı sekme/buton tıklama + net görsel geri bildirim
   if (['create_agent', 'update_agent', 'delete_agent'].includes(act.type)) {
     const tabBtn = document.querySelector('[data-action="peopleTab"]');
     if (tabBtn && !tabBtn.classList.contains('selected')) {
       await clickRealControl(el, tabBtn, 'Ajanlar sekmesi', sp, { actuallyClick: true });
-      await wait(120);
+      await wait(sp.modalSettleMs || 160);
     }
     if (act.type === 'create_agent') {
       const createBtn = document.querySelector('[data-action="agent"]');
       if (createBtn) await clickRealControl(el, createBtn, 'Ajan oluştur', sp, { actuallyClick: false });
       const summary = [pr.name || 'Yeni Ajan', pr.role || 'dev', pr.effort ? `efor: ${pr.effort}` : ''].filter(Boolean).join(' · ');
-      await typePreview(el, 'Ajan:', summary, sp);
+      if (mode === 'detailed') await typePreview(el, 'Ajan:', summary, sp);
       return { uiHandled: false };
     }
   }
@@ -1038,19 +1380,20 @@ export async function playAssistantHandStep(item, { goPage, getCurrentPage, spee
     const tabBtn = document.querySelector('[data-action="teamsTab"]');
     if (tabBtn && !tabBtn.classList.contains('selected')) {
       await clickRealControl(el, tabBtn, 'Takımlar sekmesi', sp, { actuallyClick: true });
-      await wait(120);
+      await wait(sp.modalSettleMs || 160);
     }
     if (act.type === 'create_team') {
       const createBtn = document.querySelector('[data-action="roomAdd"]');
       if (createBtn) await clickRealControl(el, createBtn, 'Takım kur', sp, { actuallyClick: false });
-      await typePreview(el, 'Takım:', pr.name || item.title || 'Yeni Takım', sp);
+      if (mode === 'detailed') await typePreview(el, 'Takım:', pr.name || item.title || 'Yeni Takım', sp);
       return { uiHandled: false };
     }
   }
 
   const { target, card, label: customHint } = resolveActionTarget(act, item);
   const label = customHint || stepHint;
-  const actPt = target ? await scrollAndCenter(target) : null;
+  const cue = target || (!targetPage && navSel ? document.querySelector(navSel) : null);
+  const actPt = cue ? await scrollAndCenter(cue) : null;
   if (actPt) {
     onPhase?.(label);
     await moveHand(el, actPt.x, actPt.y, label, sp);
@@ -1066,10 +1409,16 @@ export async function playAssistantHandStep(item, { goPage, getCurrentPage, spee
       }
       return { uiHandled: false };
     }
+  } else {
+    onPhase?.(label);
+    const fallbackX = Math.round(window.innerWidth * 0.5);
+    const fallbackY = Math.round(window.innerHeight * 0.42);
+    await moveHand(el, fallbackX, fallbackY, label, sp);
+    await clickRipple(el, null, sp);
   }
 
   const previewText = pr.title || pr.newTitle || pr.newName || pr.name || pr.projectName || pr.command || pr.text || pr.pathQuery || (act.type === 'todos_to_board' ? 'To-Do List -> Yapılacak Kartı' : '') || '';
-  if (previewText && !['navigate', 'replay_splash', 'run_operation', 'read_operation_output', 'click_ui', 'refresh_quotas', 'open_memory', 'open_notebook', 'remove_project'].includes(act.type)) {
+  if (mode === 'detailed' && previewText && !['navigate', 'replay_splash', 'run_operation', 'read_operation_output', 'click_ui', 'refresh_quotas', 'open_memory', 'open_notebook', 'remove_project'].includes(act.type)) {
     onPhase?.(`İçerik yazılıyor: ${String(previewText).slice(0, 60)}`);
     await typePreview(el, 'Yazılıyor:', previewText, sp);
     if (actPt) await clickRipple(el, actPt.el, sp, card && card !== actPt.el ? card : null);
@@ -1079,7 +1428,8 @@ export async function playAssistantHandStep(item, { goPage, getCurrentPage, spee
   return { uiHandled: false };
 }
 
-export async function highlightAssistantResult(item, { speed = 'medium' } = {}) {
+export async function highlightAssistantResult(item, { speed = 'medium', mode = 'normal' } = {}) {
+  if (mode === 'off') return;
   const act = item?.action || {};
   const pr = act.params || {};
   let node = null;
@@ -1097,18 +1447,24 @@ export async function highlightAssistantResult(item, { speed = 'medium' } = {}) 
     node = document.querySelector('#chatDirectory .session-row.active');
   }
   if (!node) return;
-  const sp = speedOf(speed);
+  const sp = speedOf(speed, mode);
   const el = ensureHandEl();
   const pt = await scrollAndCenter(node);
   if (pt) {
-    await moveHand(el, pt.x, pt.y, 'Tamamlandı', { ...sp, moveMs: Math.min(420, sp.moveMs), settleMs: 120 });
+    await moveHand(el, pt.x, pt.y, 'Tamamlandı', { ...sp, moveMs: Math.min(480, sp.moveMs), settleMs: 180 });
     node.classList.add('ah-target-glow');
-    setTimeout(() => node.classList.remove('ah-target-glow'), 900);
+    setTimeout(() => node.classList.remove('ah-target-glow'), 1100);
   }
 }
 
 export function hideAssistantHand() {
+  cancelPendingHandWaits();
   const el = document.getElementById('assistantGhostHand');
+  handPos.initialized = false;
   if (!el) return;
   el.classList.remove('is-visible', 'is-clicking');
+  el.visibleOverModal = null;
+  try {
+    if (el.matches?.(':popover-open')) el.hidePopover();
+  } catch { }
 }

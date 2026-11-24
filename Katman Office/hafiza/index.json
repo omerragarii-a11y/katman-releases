@@ -10,7 +10,7 @@
       "author": null,
       "links": [],
       "archivedAt": null,
-      "uses": 1195,
+      "uses": 1263,
       "id": "811382d8-50eb-497d-941f-2f1f10e1448a",
       "title": "Oturum: Görev",
       "body": "Plan: \nTamamlanan işler: verify\nSonuç: ok",
@@ -22,7 +22,7 @@
       "source": "Takım oturumu",
       "status": "active",
       "time": 1795088882389,
-      "updated": 1795526955949,
+      "updated": 1795540419930,
       "sessionKey": "oturum:t"
     },
     {
@@ -31,7 +31,7 @@
       "author": null,
       "links": [],
       "archivedAt": null,
-      "uses": 6484,
+      "uses": 6827,
       "id": "833f75ff-b278-4e5f-a89f-e77ba61220c4",
       "title": "Oturum: Test teslimi",
       "body": "Plan: Onaylı plan\nTamamlanan işler: a, b, q\nSonuç: Teslim edildi",
@@ -43,7 +43,7 @@
       "source": "Takım oturumu",
       "status": "active",
       "time": 1795088882530,
-      "updated": 1795528893997,
+      "updated": 1795540420250,
       "sessionKey": "oturum:card"
     },
     {
@@ -52,7 +52,7 @@
       "author": null,
       "links": [],
       "archivedAt": null,
-      "uses": 6484,
+      "uses": 6827,
       "id": "efa1d222-923e-4c2a-9c71-f7e9f1bd835e",
       "title": "Oturum: Test teslimi",
       "body": "Plan: P\nTamamlanan işler: a\nSonuç: Rapor",
@@ -73,7 +73,7 @@
       "author": null,
       "links": [],
       "archivedAt": null,
-      "uses": 6484,
+      "uses": 6827,
       "id": "f08f9541-5f73-4ac8-bdef-8d39338ed7b5",
       "title": "Oturum: Test teslimi",
       "body": "Plan: Plan 1\nTamamlanan işler: a\nSonuç: Teslim raporu",
@@ -85,7 +85,7 @@
       "source": "Takım oturumu",
       "status": "active",
       "time": 1795088883097,
-      "updated": 1795528899629,
+      "updated": 1795540426249,
       "sessionKey": "oturum:gate-approve"
     },
     {
@@ -94,7 +94,7 @@
       "author": null,
       "links": [],
       "archivedAt": null,
-      "uses": 6484,
+      "uses": 6827,
       "id": "8a8641cf-5a4a-4abd-b9d0-c82358253353",
       "title": "Oturum: Test teslimi",
       "body": "Plan: Plan 2\nTamamlanan işler: x\nSonuç: Teslim raporu",
@@ -106,7 +106,7 @@
       "source": "Takım oturumu",
       "status": "active",
       "time": 1795088883203,
-      "updated": 1795528900216,
+      "updated": 1795540426998,
       "sessionKey": "oturum:gate-edit"
     },
     {
@@ -115,7 +115,7 @@
       "author": null,
       "links": [],
       "archivedAt": null,
-      "uses": 6484,
+      "uses": 6827,
       "id": "34fa58c8-5a69-426e-95ad-6d901bac8f4d",
       "title": "Oturum: Test teslimi",
       "body": "Plan: P\nTamamlanan işler: a\nSonuç: ok",
@@ -128,7 +128,7 @@
       "status": "active",
       "secrets": [],
       "time": 1795110170593,
-      "updated": 1795528899014,
+      "updated": 1795540425698,
       "sessionKey": "oturum:gate-write"
     },
     {
@@ -137,7 +137,7 @@
       "author": null,
       "links": [],
       "archivedAt": null,
-      "uses": 1513,
+      "uses": 1604,
       "id": "22fb43fa-48cd-4143-aee8-3dd11cbee61f",
       "title": "Oturum: Takıma aktarıldı",
       "body": "Plan: QA doğrulaması\nTamamlanan işler: qa1\nSonuç: Lider inceledi ve ekip onayıyla tamamladı.",
@@ -150,7 +150,7 @@
       "status": "active",
       "secrets": [],
       "time": 1795215109062,
-      "updated": 1795528894364,
+      "updated": 1795540420987,
       "sessionKey": "oturum:S1"
     },
     {
@@ -159,7 +159,7 @@
       "author": null,
       "links": [],
       "archivedAt": null,
-      "uses": 248,
+      "uses": 390,
       "id": "8cc4578d-bacf-4d71-8f08-a9146a8bd38b",
       "title": "Oturum: Ekip görevi",
       "body": "Plan: İki adımlı teslimat\nTamamlanan işler: j1\nSonuç: Onaylandı",
@@ -172,7 +172,7 @@
       "status": "active",
       "secrets": [],
       "time": 1795434078605,
-      "updated": 1795528894151,
+      "updated": 1795539830119,
       "sessionKey": "oturum:team-t1"
     }
   ],
@@ -187,10 +187,10 @@
     }
   },
   "stats": {
-    "turns": 7585,
-    "notesInjected": 35376,
-    "tokensInjected": 834252,
-    "lastTurn": 1795528900953
+    "turns": 7992,
+    "notesInjected": 37392,
+    "tokensInjected": 882209,
+    "lastTurn": 1795540427863
   },
   "garden": {
     "lastRun": 0,

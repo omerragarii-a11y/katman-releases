@@ -17,6 +17,7 @@ const memory = require('./memory.cjs'), memoryTools = require('./memory-tools.cj
 const { openAssistantSession, closeAssistantSession } = require('./assistant-session.cjs');
 const speechRequests = new Map();
 let liveAssistantTurn;
+let lastLiveUserTranscript = '';
 memoryTools.configure({ dir: () => path.join(app.getPath('userData'), 'araclar') });
 const GARDEN_TIMEOUT = 10 * 60 * 1000;
 const gardenJob = { ctrl: null, running: false, kind: '', project: '', engine: '', model: '', startedAt: 0, finishedAt: 0, activity: '', steps: [], result: null, error: '' };
@@ -2423,7 +2424,7 @@ async function action(op, p = {}) {
       return assistantMod.startWakeWordListener({
         mascot: a.mascot,
         wakeWord: a.wakeWord,
-        whisperModel: a.whisperModel || 'tiny'
+        whisperModel: a.whisperModel || 'base'
       });
     }
     case 'assistantWakeStop': {
@@ -2524,8 +2525,17 @@ async function action(op, p = {}) {
       return null;
     }
     case 'assistantLiveCancel': {
-      if (p?.close || (p?.token && liveAssistantTurn?.token === p.token)) liveAssistantTurn?.controller.abort();
-      if (p?.close) closeAssistantSession();
+      if (p?.close || p?.cancelPendingPlan || (p?.token && liveAssistantTurn?.token === p.token)) liveAssistantTurn?.controller.abort();
+      if (p?.cancelPendingPlan) {
+        const a = assistantMod.ensureAssistantState(s);
+        a.pendingPlan = null;
+        a.status = 'idle';
+        save(); changed();
+      }
+      if (p?.close) {
+        lastLiveUserTranscript = '';
+        closeAssistantSession();
+      }
       return null;
     }
     case 'assistantTranscribeLive': {
@@ -2545,6 +2555,8 @@ async function action(op, p = {}) {
     case 'assistantVoice':
     case 'assistantLiveTurn': {
       const a = assistantMod.ensureAssistantState(s);
+      const turnStartedAt = Date.now();
+      const elapsedTurnMs = () => Math.max(100, Date.now() - turnStartedAt);
       const isLive = op === 'assistantLiveTurn' || Boolean(p?.liveMode);
       const wantAutoExec = typeof p?.autoExecute === 'boolean' ? p.autoExecute : (a.autoExecute !== false);
       const streamToken = str(p?.streamToken, 48);
@@ -2601,6 +2613,16 @@ async function action(op, p = {}) {
           }
         }
 
+        const rawInterrupted = (p?.interruptedContext && typeof p.interruptedContext === 'object') ? p.interruptedContext : null;
+        const interruptedContext = rawInterrupted ? {
+          phase: str(rawInterrupted.phase, 24),
+          prevUserText: str(rawInterrupted.prevUserText, 400) || (isLive ? lastLiveUserTranscript : ''),
+          completedSteps: Array.isArray(rawInterrupted.completedSteps) ? rawInterrupted.completedSteps.slice(0, 6) : [],
+          remainingSteps: Array.isArray(rawInterrupted.remainingSteps) ? rawInterrupted.remainingSteps.slice(0, 6) : []
+        } : null;
+        if (interruptedContext && a.pendingPlan) a.pendingPlan = null;
+        if (isLive && inputText && !useDirectGeminiAudio) lastLiveUserTranscript = inputText;
+
         const activeSessPre = useDirectGeminiAudio
           ? assistantMod.ensureActiveSession(a)
           : assistantMod.appendSessionTurn(a, 'user', inputText, { via });
@@ -2647,6 +2669,7 @@ async function action(op, p = {}) {
           onStream,
           appSnap: snap,
           pendingPlan: a.pendingPlan,
+          interruptedContext,
           sessionTurns: activeSessPre?.turns || [],
           revising: Boolean(p?.revising),
           liveMode: isLive,
@@ -2662,8 +2685,9 @@ async function action(op, p = {}) {
           workdir: root(),
           executeFn: execute,
           signal,
-          runLiveModel: (turn && !pureGeminiMode) ? (engine, model, prompt, onDelta) =>
-            openAssistantSession(engine, model, s.project).run(prompt, onDelta, signal) : null
+          runLiveModel: (turn && !pureGeminiMode) ? (engine, model, prompt, onDelta, liveOpts = {}) =>
+            openAssistantSession(engine, model, s.project, { systemPrompt: liveOpts?.systemPrompt || '' })
+              .run(prompt, onDelta, signal, { outputSchema: liveOpts?.outputSchema || null }) : null
         });
         signal.throwIfAborted();
         if (plan?.empty) {
@@ -2673,30 +2697,34 @@ async function action(op, p = {}) {
         }
         if (useDirectGeminiAudio) {
           inputText = str(plan.transcript || inputText, 20000) || '(Sesli mesaj)';
+          if (isLive) lastLiveUserTranscript = inputText;
           assistantMod.appendSessionTurn(a, 'user', inputText, { via: 'voice' });
         }
         if (plan.intent === 'sleep' || plan.shouldSleep) {
+          const durationMs = elapsedTurnMs();
           a.lastReply = plan.reply || 'Tamam, uykuya geçiyorum. İhtiyacın olduğunda seslenmen yeterli.';
-          assistantMod.appendSessionTurn(a, 'assistant', a.lastReply, { via: 'text' });
+          assistantMod.appendSessionTurn(a, 'assistant', a.lastReply, { via: 'text', durationMs });
           a.pendingPlan = null;
           a.status = 'idle';
           save(); changed();
-          return { state: snapshot(), plan, transcript: inputText, shouldSleep: true };
+          return { state: snapshot(), plan, transcript: inputText, shouldSleep: true, durationMs };
         }
         if (plan.intent === 'confirm' && a.pendingPlan?.items?.length) {
+          const durationMs = elapsedTurnMs();
           a.lastReply = plan.reply || a.lastReply;
-          assistantMod.appendSessionTurn(a, 'assistant', a.lastReply, { via: 'text', itemsCount: a.pendingPlan.items.length });
+          assistantMod.appendSessionTurn(a, 'assistant', a.lastReply, { via: 'text', itemsCount: a.pendingPlan.items.length, durationMs });
           a.status = 'idle';
           save(); changed();
-          return { state: snapshot(), plan, transcript: inputText, needsConfirmExecution: true };
+          return { state: snapshot(), plan, transcript: inputText, needsConfirmExecution: true, durationMs };
         }
         if (plan.intent === 'reject') {
+          const durationMs = elapsedTurnMs();
           a.lastReply = plan.reply || a.lastReply;
-          assistantMod.appendSessionTurn(a, 'assistant', a.lastReply, { via: 'text' });
+          assistantMod.appendSessionTurn(a, 'assistant', a.lastReply, { via: 'text', durationMs });
           a.pendingPlan = null;
           a.status = 'idle';
           save(); changed();
-          return { state: snapshot(), plan, transcript: inputText };
+          return { state: snapshot(), plan, transcript: inputText, durationMs };
         }
         const now = Date.now();
         if (plan.items?.length && wantAutoExec && assistantMod.isSafeForAutoExec(plan)) {
@@ -2708,6 +2736,7 @@ async function action(op, p = {}) {
             a.pendingPlan = {
               id: 'plan_' + randomUUID().slice(0, 8),
               createdAt: now,
+              startedAt: turnStartedAt,
               transcript: plan.transcript || inputText,
               summary: plan.summary || '',
               reply: niceReply,
@@ -2728,7 +2757,7 @@ async function action(op, p = {}) {
             a.history = a.history.slice(0, 40);
             a.status = 'idle';
             save(); changed();
-            return { state: snapshot(), plan: { ...plan, reply: niceReply }, transcript: inputText, autoExecWatch: true };
+            return { state: snapshot(), plan: { ...plan, reply: niceReply }, transcript: inputText, autoExecWatch: true, durationMs: elapsedTurnMs() };
           }
           // Yaptıklarını İzle KAPALIYSA: arka planda anında uygula
           a.status = 'executing'; changed();
@@ -2738,7 +2767,7 @@ async function action(op, p = {}) {
           for (const item of plan.items) {
             signal.throwIfAborted();
             const r = await executeSingleAssistantItem(s, a, item);
-            if (r.navPage) navPage = r.navPage;
+            if (r.navPage && item.action?.type === 'navigate') navPage = r.navPage;
             if (r.uiEffect) uiEffects.push(r.uiEffect);
             executedItems.push({
               title: item.title,
@@ -2749,9 +2778,10 @@ async function action(op, p = {}) {
           }
           const okCount = executedItems.filter(x => x.status === 'done').length;
           const finalReply = assistantMod.buildCompletionReply(plan.items, plan.reply);
+          const durationMs = elapsedTurnMs();
           a.lastReply = finalReply;
           a.pendingPlan = null;
-          assistantMod.appendSessionTurn(a, 'assistant', finalReply, { via: 'text', executed: true, itemsCount: okCount, actions: executedItems });
+          assistantMod.appendSessionTurn(a, 'assistant', finalReply, { via: 'text', executed: true, itemsCount: okCount, actions: executedItems, durationMs });
           a.history.unshift({
             id: 'hist_' + randomUUID().slice(0, 8),
             timestamp: now,
@@ -2764,14 +2794,16 @@ async function action(op, p = {}) {
           a.history = a.history.slice(0, 40);
           a.status = 'idle';
           save(); changed();
-          return { state: snapshot(), plan: { ...plan, reply: finalReply }, transcript: inputText, executedItems, navigatePage: navPage, uiEffects, didAutoExecBackground: true };
+          return { state: snapshot(), plan: { ...plan, reply: finalReply }, transcript: inputText, executedItems, navigatePage: navPage, uiEffects, didAutoExecBackground: true, durationMs };
         }
+        const durationMs = elapsedTurnMs();
         a.lastReply = plan.reply || a.lastReply;
-        assistantMod.appendSessionTurn(a, 'assistant', a.lastReply, { via: 'text', itemsCount: (plan.items || []).length });
+        assistantMod.appendSessionTurn(a, 'assistant', a.lastReply, { via: 'text', itemsCount: (plan.items || []).length, durationMs });
         if (plan.items?.length) {
           a.pendingPlan = {
             id: 'plan_' + randomUUID().slice(0, 8),
             createdAt: now,
+            startedAt: turnStartedAt,
             transcript: plan.transcript || inputText,
             summary: plan.summary || '',
             reply: plan.reply || '',
@@ -2792,7 +2824,7 @@ async function action(op, p = {}) {
         }
         a.status = 'idle';
         save(); changed();
-        return { state: snapshot(), plan, transcript: inputText };
+        return { state: snapshot(), plan, transcript: inputText, durationMs };
       } catch (err) {
         if (turn && signal.aborted) {
           if (liveAssistantTurn === turn) { a.status = 'idle'; changed(); }
@@ -2828,12 +2860,14 @@ async function action(op, p = {}) {
       }
       const allDone = plan.items.every(x => x.status === 'done' || x.status === 'error');
       let summary = '';
+      let durationMs = 0;
       if (allDone) {
         const okCount = plan.items.filter(x => x.status === 'done').length;
         const doneActs = plan.items.map(it => ({ title: it.title, type: it.action?.type || 'checklist_only', status: it.status, resultMessage: it.resultMessage || '' }));
         summary = `${okCount}/${plan.items.length} madde sırayla uygulandı.`;
+        durationMs = Math.max(100, Date.now() - Number(plan.startedAt || plan.createdAt || Date.now()));
         a.lastReply = assistantMod.buildCompletionReply(plan.items, plan.reply);
-        assistantMod.appendSessionTurn(a, 'assistant', a.lastReply, { executed: true, itemsCount: okCount, actions: doneActs });
+        assistantMod.appendSessionTurn(a, 'assistant', a.lastReply, { executed: true, itemsCount: okCount, actions: doneActs, durationMs });
         a.pendingPlan = null;
         a.status = 'idle';
       }
@@ -2845,7 +2879,8 @@ async function action(op, p = {}) {
         itemResultMessage: item.commandSummary || item.resultMessage || item.doneNarration || '',
         itemStatus: item.status,
         done: allDone,
-        summary
+        summary,
+        ...(durationMs > 0 ? { durationMs } : {})
       };
     }
     case 'assistantConfirm': {
@@ -3621,8 +3656,8 @@ async function executeSingleAssistantItem(s, a, item) {
       };
       item.resultMessage = `"${pr.label || pr.action || item.title}" butonuna tıkladım.`;
     } else if (act.type === 'navigate') {
-      navPage = String(pr.page || '').trim();
-      const pageNames = { office: 'Ofis', agents: 'Takımlar ve Ajanlar', chat: 'Sohbetler', assistant: 'Akıllı Asistan', tasks: 'Görev Panosu', todo: 'To-Do List', reports: 'Raporlar', decisions: 'Kararlar', files: 'Dosyalar', git: 'Kaynak Kontrolü', terminal: 'Terminal', operations: 'İşlemler', motors: 'Araçlar', about: 'Hakkında', projects: 'Projeler' };
+      navPage = assistantMod.normalizePageKey(pr.page || pr.target || item.title) || String(pr.page || '').trim();
+      const pageNames = { office: 'Ofis', agents: 'Takımlar ve Ajanlar', chat: 'Sohbetler', assistant: 'Akıllı Asistan', tasks: 'Görev Panosu', todo: 'To-Do List', reports: 'Raporlar', decisions: 'Kararlar', files: 'Dosyalar', git: 'Kaynak Kontrolü', terminal: 'Terminal', operations: 'İşlemler', motors: 'Araçlar', about: 'Hakkında', projects: 'Çalışma Alanı' };
       item.resultMessage = `${pageNames[navPage] || navPage || 'İlgili'} sayfasını açtım.`;
     } else if (act.type === 'complete_todo') {
       const tp = todoMod.ensureTodoState(s);
@@ -3773,17 +3808,18 @@ async function executeAssistantPendingPlan(s, a) {
   const uiEffects = [];
   for (const item of plan.items) {
     const r = await executeSingleAssistantItem(s, a, item);
-    if (r.navPage) navPage = r.navPage;
+    if (r.navPage && (a.watchActions !== false || item.action?.type === 'navigate')) navPage = r.navPage;
     if (r.uiEffect) uiEffects.push(r.uiEffect);
     if (item.status === 'done') okCount++;
   }
   const summary = `${okCount}/${plan.items.length} madde sırayla uygulandı.`;
+  const durationMs = Math.max(100, Date.now() - Number(plan.startedAt || plan.createdAt || Date.now()));
   a.lastReply = assistantMod.buildCompletionReply(plan.items, plan.reply);
-  assistantMod.appendSessionTurn(a, 'assistant', a.lastReply, { executed: true, itemsCount: okCount });
+  assistantMod.appendSessionTurn(a, 'assistant', a.lastReply, { executed: true, itemsCount: okCount, durationMs });
   a.pendingPlan = null;
   a.status = 'idle';
   save(); changed();
-  return { summary, navigatePage: navPage, uiEffects };
+  return { summary, navigatePage: navPage, uiEffects, durationMs };
 }
 function upsert(list, item) { const i = list.findIndex(x => x.id === item.id); if (i < 0) list.push(item); else list[i] = item }
 app.whenReady().then(() => {

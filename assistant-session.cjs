@@ -1,17 +1,31 @@
 const { spawn } = require('node:child_process');
-const { randomUUID } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { createInterface } = require('node:readline');
 const { tmpdir } = require('node:os');
 const { resolveTool, killTree } = require('./engine.cjs');
 
 let active;
 
+function hashSystemPrompt(str = '') {
+  const s = String(str || '').trim();
+  return s ? createHash('sha1').update(s).digest('hex').slice(0, 16) : '';
+}
+
 function closeAssistantSession() {
   active?.close();
 }
 
-function openAssistantSession(engine, model, scope) {
-  if (active?.engine === engine && active.model === model && active.scope === scope) return active;
+function openAssistantSession(engine, model, scope, options = {}) {
+  const systemPrompt = typeof options?.systemPrompt === 'string' ? options.systemPrompt.trim() : '';
+  const systemPromptHash = hashSystemPrompt(systemPrompt);
+  if (
+    active?.engine === engine
+    && active.model === model
+    && active.scope === scope
+    && active.systemPromptHash === systemPromptHash
+  ) {
+    return active;
+  }
   closeAssistantSession();
   const tool = resolveTool(engine);
   if (!tool) throw Error(`${engine} bulunamadı.`);
@@ -21,13 +35,14 @@ function openAssistantSession(engine, model, scope) {
     '--include-partial-messages', '--no-session-persistence', '--strict-mcp-config',
     '--disable-slash-commands', '--setting-sources', 'user', '--tools', '',
     '--settings', '{"disableAllHooks":true}', '--effort', 'low',
+    ...(systemPrompt ? ['--system-prompt', systemPrompt] : []),
     ...(model ? ['--model', model] : [])
   ];
   const proc = spawn(tool.file, [...tool.args, ...args], {
     cwd: tmpdir(), windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']
   });
   proc.stderr.resume();
-  let closed = false, requestId = 0, turn, thread, ready;
+  let closed = false, requestId = 0, turn, thread, ready, schemaUnsupported = false;
   const requests = new Map();
   const send = msg => {
     if (closed || !proc.stdin.writable) throw Error('Asistan model oturumu kapandı.');
@@ -116,20 +131,19 @@ function openAssistantSession(engine, model, scope) {
     await rpc('initialize', { clientInfo: { name: 'katman_assistant', title: 'Katman Assistant', version: '1.0.0' } });
     send({ method: 'initialized' });
     const result = await rpc('thread/start', {
-      ...(model ? { model } : {}), cwd: tmpdir(), sandbox: 'read-only',
-      approvalPolicy: 'never', ephemeral: true
+      ...(model ? { model } : {}),
+      ...(systemPrompt ? { developerInstructions: systemPrompt } : {}),
+      cwd: tmpdir(),
+      sandbox: 'read-only',
+      approvalPolicy: 'never',
+      ephemeral: true
     });
     thread = result.thread.id;
   })() : Promise.resolve();
   const startupTimeout = setTimeout(() => close(Error('Model bağlantısı zaman aşımına uğradı.')), 8000);
   void ready.finally(() => clearTimeout(startupTimeout)).catch(close);
 
-  const session = { engine, model, scope, close, ready, async run(prompt, onDelta, signal) {
-    await ready;
-    signal.throwIfAborted();
-    if (turn) await turn.done.catch(() => {});
-    signal.throwIfAborted();
-    if (closed || turn) throw Error('Asistan model oturumu şu anda hazır değil.');
+  async function executeSingleTurn(prompt, onDelta, signal, outputSchema) {
     let resolveTurn, rejectTurn;
     const done = new Promise((resolve, reject) => { resolveTurn = resolve; rejectTurn = reject; });
     void done.catch(() => {});
@@ -144,7 +158,13 @@ function openAssistantSession(engine, model, scope) {
     const timer = setTimeout(() => close(Error('Model yanıtı zaman aşımına uğradı.')), 30000);
     try {
       if (codex) {
-        void rpc('turn/start', { threadId: thread, effort: 'low', input: [{ type: 'text', text: prompt }] }).then(result => {
+        const turnParams = {
+          threadId: thread,
+          effort: 'low',
+          input: [{ type: 'text', text: prompt }],
+          ...(outputSchema && !schemaUnsupported ? { outputSchema } : {})
+        };
+        void rpc('turn/start', turnParams).then(result => {
           if (turn !== current) return;
           current.id = result.turn.id;
           if (current.cancelled) interrupt();
@@ -163,7 +183,35 @@ function openAssistantSession(engine, model, scope) {
       clearTimeout(interruptTimer);
       signal.removeEventListener('abort', abort);
     }
-  }};
+  }
+
+  const session = {
+    engine, model, scope, systemPromptHash, close, ready,
+    async run(prompt, onDelta, signal, runOptions = {}) {
+      await ready;
+      signal.throwIfAborted();
+      if (turn) await turn.done.catch(() => {});
+      signal.throwIfAborted();
+      if (closed || turn) throw Error('Asistan model oturumu şu anda hazır değil.');
+      const outputSchema = runOptions?.outputSchema || null;
+      try {
+        return await executeSingleTurn(prompt, onDelta, signal, outputSchema);
+      } catch (err) {
+        if (
+          codex
+          && outputSchema
+          && !schemaUnsupported
+          && !closed
+          && !signal.aborted
+          && /schema|outputSchema|response_format|additionalProperties/i.test(String(err?.message || ''))
+        ) {
+          schemaUnsupported = true;
+          return await executeSingleTurn(prompt, onDelta, signal, null);
+        }
+        throw err;
+      }
+    }
+  };
   active = session;
   return session;
 }
