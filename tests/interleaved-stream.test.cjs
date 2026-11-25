@@ -306,3 +306,163 @@ test('deriveAutoTodos ve bgTasksDockHtml: native todo olmasa da otomatik checkli
   assert.match(dock, /npm run package/);
   assert.match(dock, /data-bg-stop-code="r1"/);
 });
+
+test('formatRichReport ve extractSummary: GFM tabloları, görev listeleri, başlıklar, alıntılar ve satır içi biçimlendirme modern HTML üretir', async () => {
+  const { formatRichReport, extractSummary } = await import(pathToFileURL(path.join(__dirname, '..', 'ui', 'chat-view.js')).href);
+
+  const md = [
+    '- [x] Hafıza ve bağlam oku',
+    '- [~] Ekip modu kodunu incele (`office.cjs`)',
+    '- [ ] Puanla ve öner',
+    '',
+    '## Ekip modu: 10 üzerinden 6.5',
+    '',
+    'Temel sağlam ama dayanıklılık eksik. [Belge](https://example.com) ve ~~eski~~ *vurgu* ile `validatePlan` kontrolü.',
+    '',
+    '| Alan | Puan | Durum |',
+    '|---|---:|---|',
+    '| Planlama | 8.5 | `validatePlan` kontrol ediyor |',
+    '| Paralel yürütme | 6 | `Promise.all` kullanılıyor |',
+    '',
+    '> Önemli not: testler geçti.',
+    '---'
+  ].join('\n');
+
+  const html = formatRichReport(md);
+  assert.match(html, /class="rpt-checklist"/);
+  assert.match(html, /class="rpt-task is-done"/);
+  assert.match(html, /class="rpt-task is-active"/);
+  assert.match(html, /class="rpt-task is-pending"/);
+  assert.doesNotMatch(html, /\[x\]/);
+  assert.match(html, /<div class="rpt-table-wrap"><table class="rpt-table">/);
+  assert.match(html, /<th style="text-align:right">Puan<\/th>/);
+  assert.match(html, /<td style="text-align:right">8\.5<\/td>/);
+  assert.match(html, /<code class="msg-inline-code">validatePlan<\/code>/);
+  assert.doesNotMatch(html, /\|---\|/);
+  assert.match(html, /<h4 class="rpt-h rpt-h2">Ekip modu: 10 üzerinden 6\.5<\/h4>/);
+  assert.match(html, /<blockquote class="rpt-quote">/);
+  assert.match(html, /<hr class="rpt-hr">/);
+  assert.match(html, /<a class="rpt-link" href="https:\/\/example\.com"/);
+  assert.match(html, /<del class="rpt-del">eski<\/del>/);
+  assert.match(html, /<em>vurgu<\/em>/);
+
+  const sum = extractSummary(md);
+  assert.equal(sum.collapsible, true);
+  assert.match(sum.headline, /Ekip modu: 10 üzerinden 6\.5/);
+  assert.doesNotMatch(sum.headline, /\[x\]/);
+});
+
+test('Durum paneli: Normal CLI ve Ajan oturumlarında görevlerin toplam çalışma süresini birikimli ve canlı gösterir', async () => {
+  const { normalInspectorHtml } = await import(pathToFileURL(path.join(__dirname, '..', 'ui', 'normal-chat-view.js')).href);
+  const { roster } = await import(pathToFileURL(path.join(__dirname, '..', 'ui', 'composer.js')).href);
+
+  const now = Date.now();
+  const chat = {
+    id: 'nc-dur',
+    engine: 'claude',
+    model: 'claude-opus-5-5',
+    effort: 'medium',
+    cliMode: 'full',
+    messages: [
+      { id: 'u1', role: 'user', text: 'Görev 1', time: now - 1500000 },
+      { id: 'a1', role: 'assistant', text: 'Bitti 1', durationMs: 10 * 60 * 1000, tokens: 1200, cost: 0.1, time: now - 900000 },
+      { id: 'u2', role: 'user', text: 'Görev 2', time: now - 800000 },
+      { id: 'a2', role: 'assistant', text: 'Bitti 2', durationMs: 12 * 60 * 1000, tokens: 1800, cost: 0.2, time: now - 80000 }
+    ]
+  };
+  const s = { project: 'C:\\proj', engines: { claude: { installed: true, auth: 'Bağlı', models: [] } }, normalChatRunning: [] };
+  const htmlDone = normalInspectorHtml(s, chat);
+  assert.match(htmlDone, /Toplam çalışma süresi/);
+  assert.match(htmlDone, /22 dk 00 sn/);
+  assert.match(htmlDone, /2 görev/);
+
+  // Canlı 3. görev akarken data-total önceki 22 dakikayı taşır
+  chat.messages.push({ id: 'a3', role: 'assistant', running: true, text: '', time: now - 5000, liveStatus: { since: now - 5000 } });
+  s.normalChatRunning = ['nc-dur'];
+  const htmlLive = normalInspectorHtml(s, chat);
+  assert.match(htmlLive, /data-total="1320000"/);
+  assert.match(htmlLive, /süre akıyor/);
+
+  // Bireysel/Ekip oturumunda toplam çalışma süresi kartı
+  const agentState = {
+    agents: [{ id: 'ag1', name: 'Ömer', role: 'dev', engine: 'claude' }],
+    roles: [{ id: 'dev', name: 'Geliştirici' }],
+    teams: [],
+    tasks: [{ id: 't1', target: 'ag1', status: 'Bitti' }, { id: 't2', target: 'ag1', status: 'Bitti' }],
+    feed: [
+      { type: 'turn-end', agent: 'ag1', task: 't1', durationMs: 10 * 60 * 1000, time: now - 500000 },
+      { type: 'turn-end', agent: 'ag1', task: 't2', durationMs: 12 * 60 * 1000, time: now - 10000 }
+    ],
+    busy: {}
+  };
+  const rHtml = roster(agentState, 'ag1', new Set(), 'ozet');
+  assert.match(rHtml, /Toplam çalışma/);
+  assert.match(rHtml, /22 dk 00 sn/);
+  assert.match(rHtml, /2 görev/);
+});
+
+test('Oturum kota tüketimi: Normal CLI ve Ekip/Bireysel Durum panelinde 5 saatlik ve Haftalık toplamları gösterir', async () => {
+  const { aggregateSessionQuota, renderSessionQuotaCard } = await import(pathToFileURL(path.join(__dirname, '..', 'ui', 'quota-report.js')).href);
+  const { normalInspectorHtml } = await import(pathToFileURL(path.join(__dirname, '..', 'ui', 'normal-chat-view.js')).href);
+  const { roster } = await import(pathToFileURL(path.join(__dirname, '..', 'ui', 'composer.js')).href);
+
+  const rep1 = {
+    mode: 'normal',
+    engines: [{
+      engine: 'claude',
+      name: 'Claude Code',
+      windows: [
+        { id: '5h', label: '5 saatlik', before: 10, after: 16, delta: 6, reset: false },
+        { id: '7d', label: 'Haftalık', before: 20, after: 22, delta: 2, reset: false }
+      ]
+    }]
+  };
+  const rep2 = {
+    mode: 'normal',
+    engines: [{
+      engine: 'claude',
+      name: 'Claude Code',
+      windows: [
+        { id: '5h', label: '5 saatlik', before: 16, after: 25, delta: 9, reset: false },
+        { id: '7d', label: 'Haftalık', before: 22, after: 26, delta: 4, reset: false }
+      ]
+    }]
+  };
+
+  const agg = aggregateSessionQuota([rep1, rep2]);
+  assert.equal(agg.turnsWithQuota, 2);
+  assert.equal(agg.engines[0].windows[0].totalDelta, 15);
+  assert.equal(agg.engines[0].windows[0].latestAfter, 25);
+  assert.equal(agg.engines[0].windows[1].totalDelta, 6);
+  assert.equal(agg.engines[0].windows[1].latestAfter, 26);
+
+  const card = renderSessionQuotaCard([rep1, rep2]);
+  assert.match(card, /Oturum kota tüketimi/);
+  assert.match(card, /5 saatlik/);
+  assert.match(card, /\+%15/);
+  assert.match(card, /Haftalık/);
+  assert.match(card, /\+%6/);
+
+  const now = Date.now();
+  const ncHtml = normalInspectorHtml(
+    { project: 'C:\\proj', engines: { claude: { installed: true, auth: 'Bağlı', models: [] } }, normalChatRunning: [] },
+    { id: 'nc-q', engine: 'claude', model: 'claude-opus-5-5', cliMode: 'full', messages: [
+      { id: 'a1', role: 'assistant', text: '1', durationMs: 60000, quotaReport: rep1, time: now - 10000 },
+      { id: 'a2', role: 'assistant', text: '2', durationMs: 60000, quotaReport: rep2, time: now - 1000 }
+    ] }
+  );
+  assert.match(ncHtml, /Oturum kota tüketimi/);
+  assert.match(ncHtml, /\+%15/);
+  assert.match(ncHtml, /\+%6/);
+
+  const teamHtml = roster({
+    agents: [{ id: 'a1', name: 'Ömer', role: 'dev', engine: 'claude' }],
+    roles: [{ id: 'dev', name: 'Geliştirici' }],
+    teams: [{ id: 't1', name: 'Ekip', members: ['a1'], lead: 'a1' }],
+    tasks: [{ id: 'tk1', target: 't1', status: 'Bitti', quotaReport: rep1 }, { id: 'tk2', target: 't1', status: 'Bitti', quotaReport: rep2 }],
+    feed: [],
+    busy: {}
+  }, 't1', new Set(), 'ozet');
+  assert.match(teamHtml, /Oturum kota tüketimi/);
+  assert.match(teamHtml, /\+%15/);
+});

@@ -187,3 +187,18 @@ test('terminal-edit: xterm buffer üzerinde sarılmış satır ve TUI sahte ters
     '\x7f'.repeat(6)
   );
 });
+
+test('terminal-edit: program ekranında yapay tuş üretmez ve ölçeklenmiş fare koordinatını eşler', async () => {
+  const { computeTerminalClickMove, computeTerminalSelectionEdit, mouseEventToTerminalCell } = await import('../ui/terminal-edit.js');
+  const term = fakeBuffer(['PS C:\\> komut'], { cursorX: 13, cursorY: 0, baseY: 0, viewportY: 0, cols: 20, rows: 10 });
+  term.buffer.active.type = 'alternate';
+  assert.equal(computeTerminalClickMove(term, 0, 9), '');
+  assert.equal(computeTerminalSelectionEdit(term, { start: { x: 8, y: 0 }, end: { x: 12, y: 0 } }), null);
+  const unknown = fakeBuffer(['Uygulama menüsü'], { cursorX: 14, cursorY: 0, baseY: 0, viewportY: 0, cols: 20, rows: 10 });
+  assert.equal(computeTerminalClickMove(unknown, 0, 5), '');
+  const screen = { getBoundingClientRect: () => ({ left: 10, top: 20, width: 240, height: 220 }) };
+  const host = { querySelector: () => screen };
+  term._core = { _renderService: { dimensions: { css: { cell: { width: 8, height: 16 } } } } };
+  assert.deepEqual(mouseEventToTerminalCell(term, host, { clientX: 70, clientY: 87 }), { absRow: 3, viewRow: 3, col: 5 });
+  assert.equal(mouseEventToTerminalCell(term, host, { clientX: 270, clientY: 87 }), null);
+});

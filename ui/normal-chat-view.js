@@ -3,20 +3,29 @@ import {btn,esc,icon,idAttr,mark,registry,stamp,modelsForEngine,effortLabel,team
 import {activityView,messageContext,messageImages} from './composer.js';
 import {normalQuotaBox} from './resume.js';
 import {normalQueueList} from './queue.js';
-import {computeContextSnapshot,contextInspectorHtml,inspectorTabBar} from './context-inspector.js';
+import {computeContextSnapshot,contextInspectorHtml,inspectorTabBar,warmthAlertHtml} from './context-inspector.js';
 import {countDisabledTools} from './chat-tools-modal.js';
 import {normalChatTurns,turnRailHtml} from './turn-rail.js';
 import {collectSteps,parseTool,STEP_META,diffFor,fileExtBadgeHtml} from './step-cards.js';
 import {shortFileHint,statusFor,statusGlyphHtml,statusHtml} from './live-status.js';
 import {renderTaskStepsPill,deriveAutoTodos,todoDockHtml,resolveNormalTodoDock} from './todos.js';
-import {renderTurnQuotaPill} from './quota-report.js';
+import {renderTurnQuotaPill,renderSessionQuotaCard} from './quota-report.js';
 import {verifyBadge} from './verify.js';
 import {fileLink,projectRel} from './file-link.js';
 import {liveDiff,changesDockHtml,collectSessionChanges,formatRichReport,extractSummary} from './chat-view.js';
 import {buildInterleavedSegments,renderInterleavedTimelineHtml,renderRichStepRows,bgTaskCardHtml} from './interleaved-stream.js';
 
 const stampClock = t => new Date(t).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-const duration = ms => { const sec = Math.max(0, Math.floor((ms || 0) / 1000)); return sec < 60 ? sec + ' sn' : Math.floor(sec / 60) + ' dk ' + String(sec % 60).padStart(2, '0') + ' sn' };
+const duration = ms => {
+  const sec = Math.max(0, Math.floor((ms || 0) / 1000));
+  if (sec < 60) return sec + ' sn';
+  const mins = Math.floor(sec / 60);
+  const remSec = String(sec % 60).padStart(2, '0');
+  if (mins < 60) return mins + ' dk ' + remSec + ' sn';
+  const hrs = Math.floor(mins / 60);
+  const remMin = String(mins % 60).padStart(2, '0');
+  return hrs + ' sa ' + remMin + ' dk ' + remSec + ' sn';
+};
 
 const CLI_MODE_META = [
   ['read', 'eye', 'Salt okunur', 'Dosyaları yalnızca okur ve plan çıkarır; değişiklik yapmaz.'],
@@ -231,6 +240,19 @@ export function normalInspectorHtml(s, chat) {
   const effortText = effortLabel(chat.effort);
   const tokenText = tokens ? tokens.toLocaleString('tr-TR') : '—';
   const costText = hasCost ? '$' + cost.toFixed(cost >= 10 ? 2 : 4) : '—';
+  const assistantMsgs = msgs.filter(m => m.role === 'assistant');
+  const completedWorkMs = assistantMsgs.filter(m => !m.running).reduce((sum, m) => sum + Math.max(0, Number(m.durationMs) || 0), 0);
+  const liveReply = running ? assistantMsgs.findLast(m => m.running) : null;
+  const liveStart = liveReply ? (Number(liveReply.liveStatus?.since) || Number(liveReply.time) || Date.now()) : 0;
+  const totalWorkMs = completedWorkMs + (liveStart ? Math.max(0, Date.now() - liveStart) : 0);
+  const workCount = assistantMsgs.length;
+  const workTimeHtml = liveStart
+    ? `<time data-since="${liveStart}" data-total="${completedWorkMs}" data-compact-time="1">${esc(duration(totalWorkMs))}</time>`
+    : (completedWorkMs > 0 ? esc(duration(completedWorkMs)) : '—');
+  const sessionQuotaHtml = renderSessionQuotaCard(assistantMsgs.map(m => m.quotaReport).filter(Boolean));
+  const workSubText = workCount
+    ? `${workCount} görev · ${liveStart ? 'süre akıyor' : 'oturum başından beri'}`
+    : 'Henüz görev çalışmadı';
 
   const stepsHtml = recentSteps.map(e => {
     const meta = classifyInspectorStep(e);
@@ -275,7 +297,13 @@ export function normalInspectorHtml(s, chat) {
           <strong class="ni-stat-val mono">${esc(tokenText)}</strong>
           <small class="ni-stat-sub mono">${hasCost ? esc(costText) : 'token'}</small>
         </div>
+        <div class="ni-stat-tile is-wide ni-worktime-tile${liveStart ? ' is-live' : ''}">
+          <span class="ni-stat-lbl">${icon('clock')}<span>Toplam çalışma süresi</span></span>
+          <strong class="ni-stat-val mono">${workTimeHtml}</strong>
+          <small class="ni-stat-sub">${esc(workSubText)}</small>
+        </div>
       </div>
+      ${sessionQuotaHtml}
       <div class="ni-session-row">
         <span class="ni-session-lbl">${icon('hash')}<span>Oturum</span></span>
         <code class="ni-session-id mono" title="${esc(chat.nativeSessionId || 'Yeni turda oluşur')}">${esc(chat.nativeSessionId ? chat.nativeSessionId.slice(0, 14) + '…' : 'Yeni turda oluşur')}</code>
@@ -361,6 +389,10 @@ export function normalChatView(s, chat, draft, ctx, directory) {
   const liveChangeItems = liveMsg ? collectSessionChanges([liveMsg], s.project) : [];
 
   const history = msgs.map((m, msgIdx) => {
+    if (m.role === 'system') {
+      const isWarn = m.kind === 'compaction-unsupported';
+      return `<div class="chat-sys-notice${isWarn ? ' is-warn' : ''}" role="status">${icon(isWarn ? 'info' : 'layers')}<span>${esc(m.text)}</span><time class="mono">${stampClock(m.time)}</time></div>`;
+    }
     if (m.role === 'user') {
       const anchorId = 'turn-' + String(m.id || msgIdx);
       return `<article class="conversation-message is-user" data-who="user" data-turn-anchor="${esc(anchorId)}"><div class="message-avatar">${icon('user-round')}</div><div class="message-content"><div class="message-meta"><strong>Sen</strong><time>${stamp(m.time)}</time></div>${messageImages(m)}<div class="message-text">${esc(m.text)}</div><div class="reply-tools">${btn('normalChatFork', 'Buradan çatalla', 'git-branch', 'mini', 'data-id="' + esc(chat.id) + '" data-message="' + esc(m.id) + '"')}</div>${messageContext(m)}</div></article>`;
@@ -512,6 +544,7 @@ export function normalChatView(s, chat, draft, ctx, directory) {
         <div id="todoDock" class="todo-dock-host">${todoDockMarkup}</div>
         <div id="bgTasksDock" class="bg-dock-host">${ctx?.bgDockHtml || ''}</div>
       </div>
+      <div id="chatWarmthAlert" data-warmth-alert-host data-warmth-expires="${ctxSnap.warmth?.expiresAt || 0}">${warmthAlertHtml(ctxSnap.warmth)}</div>
       <div id="normalQueue" class="queue-dock-host">${queueHtml}</div>
       <form class="ctx-composer conversation-composer normal-composer" id="normalComposer" data-normal-id="${esc(chat.id)}">
         <div class="conversation-editor">

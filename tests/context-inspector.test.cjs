@@ -183,9 +183,25 @@ test('computeCacheWarmth sıcaklık eşiklerini doğru hesaplar ve tekil/ekip mo
   assert.equal(computeCacheWarmth(0, { now }).level, 'idle');
   assert.equal(computeCacheWarmth(now - 90 * 60_000, { running: true, now }).level, 'live');
   assert.equal(computeCacheWarmth(now - 2 * 60_000, { now }).level, 'hot');
-  assert.equal(computeCacheWarmth(now - 20 * 60_000, { now }).level, 'warm');
-  assert.equal(computeCacheWarmth(now - 50 * 60_000, { now }).level, 'cooling');
-  assert.equal(computeCacheWarmth(now - 65 * 60_000, { now }).level, 'cold');
+  const w20 = computeCacheWarmth(now - 20 * 60_000, { now });
+  assert.equal(w20.level, 'warm');
+  assert.match(w20.label, /Yavaş yavaş soğumaya başlıyor/);
+  assert.equal(w20.warn, false);
+  const w35 = computeCacheWarmth(now - 35 * 60_000, { now });
+  assert.equal(w35.level, 'warm');
+  assert.equal(w35.warn, true);
+  const w50 = computeCacheWarmth(now - 50 * 60_000, { now });
+  assert.equal(w50.level, 'cooling');
+  assert.match(w50.label, /Üşümeye başladı/);
+  assert.equal(w50.warn, true);
+  const w65 = computeCacheWarmth(now - 65 * 60_000, { now });
+  assert.equal(w65.level, 'cold');
+  assert.equal(w65.label, 'Soğudu');
+  assert.equal(w65.pct, 0);
+  // Görev başladığı an 60 dakikadan geri sayar
+  const liveRun = computeCacheWarmth(0, { running: true, startedAt: now - 5 * 60_000, now });
+  assert.equal(liveRun.level, 'live');
+  assert.equal(liveRun.remainText, '55:00 kaldı');
 
   // Normal CLI: tekil ısınma kartı + canlı sıkıştırılıyor rozeti
   const normalState = {

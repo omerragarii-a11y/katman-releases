@@ -31,10 +31,12 @@ for(const e of fs.readdirSync(runtime)){
   if(e==='electron.exe'){fs.copyFileSync(path.join(runtime,e),path.join(out,'Katman.exe'));continue}
   copy(path.join(runtime,e),path.join(out,e),p=>path.basename(p)!=='default_app.asar');
 }
-for(const f of ['package.json','main.cjs','preload.cjs','office.cjs','normal-chat.cjs','session-changes.cjs','worktree.cjs','engine.cjs','profiles.cjs','projects.cjs','term-dir.cjs','kanban-transfer.cjs','project-stats.cjs','memory.cjs','memory-tools.cjs','gardener.cjs','secrets.cjs','quota.cjs','notify.cjs','assistant.cjs','assistant-ext.cjs','assistant-session.cjs','todo-planner.cjs','voice-worker.py','ui','assets'])copy(path.join(base,f),path.join(dest,f));
+for(const f of ['package.json','main.cjs','preload.cjs','office.cjs','normal-chat.cjs','session-changes.cjs','worktree.cjs','engine.cjs','profiles.cjs','team-prompts.cjs','team-exec.cjs','projects.cjs','term-dir.cjs','kanban-transfer.cjs','project-stats.cjs','memory.cjs','memory-tools.cjs','gardener.cjs','secrets.cjs','quota.cjs','notify.cjs','assistant.cjs','assistant-ext.cjs','assistant-session.cjs','todo-planner.cjs','app-updater.cjs','auto-compact.cjs','voice-worker.py','ui','assets'])copy(path.join(base,f),path.join(dest,f));
+const electronVer=JSON.parse(fs.readFileSync(path.join(base,'node_modules','electron','package.json'),'utf8')).version||'0';
+fs.writeFileSync(path.join(out,'runtime-version.txt'),electronVer+'\n');
 function dep(p){copy(path.join(base,'node_modules',p),path.join(dest,'node_modules',p),f=>!/\.(map|pdb)$/i.test(f)&&!f.endsWith('.test.js'))}
 for(const p of ['three/build/three.module.js','three/build/three.core.js','three/LICENSE','lucide/icons','lucide/LICENSE','@xterm/xterm/lib/xterm.js','@xterm/xterm/css','@xterm/xterm/LICENSE','node-pty/package.json','node-pty/lib','node-pty/prebuilds/win32-x64','node-pty/LICENSE','smol-toml/package.json','smol-toml/dist','smol-toml/LICENSE'])dep(p);
 console.log('Taşınabilir uygulama:',path.join(out,'Katman.exe'));
 const iscc=[process.env.ISCC,path.join(process.env.LOCALAPPDATA,'Programs','Inno Setup 6','ISCC.exe'),path.join(process.env['ProgramFiles(x86)']||'','Inno Setup 6','ISCC.exe')].find(p=>p&&fs.existsSync(p));
-if(iscc&&!process.argv.includes('--portable')){execFileSync(iscc,['/Q','/DMyAppVersion='+appVer,path.join(base,'installer.iss')],{stdio:'inherit'});console.log('Kurulum:',path.join(base,'dist','Katman-Kurulum-v'+appVer+'.exe'))}
+if(iscc&&!process.argv.includes('--portable')){execFileSync(iscc,['/Q','/DMyAppVersion='+appVer,'/DMyElectronVersion='+electronVer,path.join(base,'installer.iss')],{stdio:'inherit'});console.log('Kurulum:',path.join(base,'dist','Katman-Kurulum-v'+appVer+'.exe'))}
 

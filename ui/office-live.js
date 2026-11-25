@@ -595,7 +595,8 @@ const FLOW_ICONS = {
   'test-pass': 'circle-check-big',
   'test-fail': 'circle-x',
   resume: 'rotate-cw',
-  quota: 'hourglass'
+  quota: 'hourglass',
+  retry: 'refresh-cw'
 };
 const FLOW_TONES = {
   done: 'mint',
@@ -607,7 +608,8 @@ const FLOW_TONES = {
   plan: 'acid',
   handoff: 'violet',
   resume: 'ice',
-  quota: 'amber'
+  quota: 'amber',
+  retry: 'amber'
 };
 
 // Ofis altındaki "Çalışma akışı" için en anlamlı son hareketleri (ajan + ekip + normal CLI) birleştirir.

@@ -16,12 +16,14 @@ function closeAssistantSession() {
 }
 
 function openAssistantSession(engine, model, scope, options = {}) {
+  const normModel = String(model || '');
+  const normScope = String(scope || '');
   const systemPrompt = typeof options?.systemPrompt === 'string' ? options.systemPrompt.trim() : '';
   const systemPromptHash = hashSystemPrompt(systemPrompt);
   if (
     active?.engine === engine
-    && active.model === model
-    && active.scope === scope
+    && active.model === normModel
+    && active.scope === normScope
     && active.systemPromptHash === systemPromptHash
   ) {
     return active;
@@ -36,7 +38,7 @@ function openAssistantSession(engine, model, scope, options = {}) {
     '--disable-slash-commands', '--setting-sources', 'user', '--tools', '',
     '--settings', '{"disableAllHooks":true}', '--effort', 'low',
     ...(systemPrompt ? ['--system-prompt', systemPrompt] : []),
-    ...(model ? ['--model', model] : [])
+    ...(normModel ? ['--model', normModel] : [])
   ];
   const proc = spawn(tool.file, [...tool.args, ...args], {
     cwd: tmpdir(), windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']
@@ -131,7 +133,7 @@ function openAssistantSession(engine, model, scope, options = {}) {
     await rpc('initialize', { clientInfo: { name: 'katman_assistant', title: 'Katman Assistant', version: '1.0.0' } });
     send({ method: 'initialized' });
     const result = await rpc('thread/start', {
-      ...(model ? { model } : {}),
+      ...(normModel ? { model: normModel } : {}),
       ...(systemPrompt ? { developerInstructions: systemPrompt } : {}),
       cwd: tmpdir(),
       sandbox: 'read-only',
@@ -186,7 +188,7 @@ function openAssistantSession(engine, model, scope, options = {}) {
   }
 
   const session = {
-    engine, model, scope, systemPromptHash, close, ready,
+    engine, model: normModel, scope: normScope, systemPromptHash, close, ready,
     async run(prompt, onDelta, signal, runOptions = {}) {
       await ready;
       signal.throwIfAborted();

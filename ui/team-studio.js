@@ -336,6 +336,10 @@ export function teamOverview(state,team,apply,initialView='overview'){
           ${label('QA düzeltme denemesi',`<input id="tisReviews" type="number" min="0" max="10" value="${esc(limits.reviews??2)}">`)}
           ${label('Bildirilen maliyet sınırı ($)',`<input id="tisCost" type="number" min="0.01" max="1000" step="0.01" value="${esc(limits.cost??'')}" placeholder="Sınırsız">`)}
         </div>
+        <div class="two-fields">
+          ${label('En fazla eş zamanlı iş',`<input id="tisMaxParallel" type="number" min="1" max="8" value="${esc(limits.maxParallel??3)}">`)}
+          ${label('İş başına süre sınırı (dk)',`<input id="tisJobMinutes" type="number" min="1" max="240" value="${esc(limits.jobMinutes??'')}" placeholder="Sınırsız">`)}
+        </div>
         <label class="checkrow"><input id="tisParallel" type="checkbox" ${limits.parallel!==false?'checked':''}>Bağımsız işleri paralel çalıştır</label>
         <div class="row" style="justify-content:flex-end">
           <button type="button" class="primary mini" id="tisSaveLimitsBtn">${icon('check')}Bütçe ayarlarını kaydet</button>
@@ -350,6 +354,8 @@ export function teamOverview(state,team,apply,initialView='overview'){
           turns:$('#tisTurns').value,
           reviews:$('#tisReviews').value,
           cost:$('#tisCost').value,
+          maxParallel:$('#tisMaxParallel').value,
+          jobMinutes:$('#tisJobMinutes').value,
           parallel:$('#tisParallel').checked
         }
       });

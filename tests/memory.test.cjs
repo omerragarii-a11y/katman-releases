@@ -111,3 +111,30 @@ test('Takımın oturum tur sınırı sonraki model çağrısını durdurur',asyn
  await office.start(task,team.id);
  assert.equal(calls,1);assert.equal(task.status,'Beklemede');assert.match(task.error,/tur sınırı/);
 });
+test('linkCli ve syncAllCli eski kavrix-second-brain bloğunu temizler ve Katman hafızasını yazar',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'katman-cli-clean-'));
+ fs.writeFileSync(path.join(root,'CLAUDE.md'),'# Proje\n\n<!-- kavrix-second-brain:start -->\n## Kavrix Second Brain\n- Konum: `Kavrix-Code/kavrix-second-brain/`\n<!-- kavrix-second-brain:end -->\n');
+ const st=mem.syncAllCli(root);
+ assert.deepEqual([st.claude,st.codex,st.gemini,st.opencode],[true,true,true,true]);
+ for(const f of ['CLAUDE.md','AGENTS.md','GEMINI.md']){
+  const content=fs.readFileSync(path.join(root,f),'utf8');
+  assert.doesNotMatch(content,/kavrix-second-brain:start/);
+  assert.match(content,/Katman Office\/hafiza\/MEMORY\.md/);
+ }
+});
+test('Normal CLI sohbeti aktif Katman proje hafızasını ve yönlendirmesini enjekte eder',async()=>{
+ const {NormalChatManager}=require('../normal-chat.cjs');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'katman-nc-mem-'));
+ mem.action(root,'init',{});
+ mem.action(root,'add',{title:'Ekip modu mimarisi',type:'Karar',body:'Ekip modu akışı office.cjs içinde yönetilir.'});
+ const state={project:root,normalChats:[]};
+ const calls=[];
+ const mgr=new NormalChatManager(()=>state,()=>{},async(spec,prompt)=>{calls.push({spec,prompt});return {text:'Tamam',sessionId:'nc-1'}});
+ const chat=mgr.create({engine:'claude'});
+ const turn=mgr.send({id:chat.id,text:'Ekip modu mimarisi nasıl çalışıyor?'});
+ await turn.done;
+ assert.equal(calls.length,1);
+ assert.match(calls[0].prompt,/office\.cjs içinde yönetilir/);
+ assert.match(calls[0].spec.systemHint,/Katman Office\/hafiza\/MEMORY\.md/);
+ assert.equal(mem.read(root).stats.turns,1);
+});

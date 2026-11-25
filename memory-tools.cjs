@@ -1399,6 +1399,7 @@ async function unifyProject(root, opts = {}) {
           try { fs.renameSync(absPath, destBak) } catch { }
         }
       }
+      try { mem.syncAllCli(root) } catch { }
     }
   }
 

@@ -9,7 +9,7 @@ import { renderTurnQuotaPill } from './quota-report.js';
 import { queueList, sendButton } from './queue.js';
 import { issueBox } from './resume.js';
 import { activityView, messageContext, messageImages, roster, trace, viewToggle } from './composer.js';
-import { computeContextSnapshot, contextInspectorHtml, inspectorTabBar } from './context-inspector.js';
+import { computeContextSnapshot, contextInspectorHtml, inspectorTabBar, warmthAlertHtml } from './context-inspector.js';
 import { countDisabledTools } from './chat-tools-modal.js';
 import { agentChatTurns, turnRailHtml } from './turn-rail.js';
 import { fileLink, projectRel } from './file-link.js';
@@ -76,14 +76,16 @@ export function collectSessionChanges(turns = [], projectDir = '') {
     for (const rawRel of turn?.edited || []) {
       const rel = String(rawRel || '').replace(/\\/g, '/');
       if (!rel || byName.has(rel)) continue;
+      const st = turn?.editedStats?.[rel];
+      const hasInline = Boolean(st && (Number(st.add) || Number(st.del)));
       byName.set(rel, {
         name: rel,
         fullPath: projRoot ? `${projRoot}\\${rel.replace(/\//g, '\\')}` : rel,
         status: 'modified',
-        add: 0,
-        del: 0,
+        add: hasInline ? (Number(st.add) || 0) : 0,
+        del: hasInline ? (Number(st.del) || 0) : 0,
         binary: false,
-        noGit: true
+        noGit: !hasInline
       });
     }
   }
@@ -163,25 +165,137 @@ const stampClock = t => new Date(t).toLocaleTimeString('tr-TR', { hour: '2-digit
 // Leading "@Member" in team messages is shown as a chip; the rest stays escaped text.
 const tagged = (text, members) => { const id = mentionTarget(text, members), a = id && members.find(m => m.id === id); if (!a) return esc(text); const lead = text.length - text.trimStart().length, end = lead + 1 + a.name.length; return esc(text.slice(0, lead)) + '<span class="mention-chip">@' + esc(a.name) + '</span>' + esc(text.slice(end)) };
 
-const inlineFmt = str => esc(str)
-  .replace(/`([^`\n]+)`/g, '<code class="msg-inline-code">$1</code>')
-  .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+const inlineFmt = str => {
+  const tokens = [];
+  const raw = String(str ?? '').replace(/`([^`\n]+)`/g, (_, code) => {
+    const idx = tokens.push(`<code class="msg-inline-code">${esc(code)}</code>`) - 1;
+    return `\u0000CODE${idx}\u0000`;
+  });
+  let out = esc(raw)
+    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => `<a class="rpt-link" href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`)
+    .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/~~([^~\n]+)~~/g, '<del class="rpt-del">$1</del>')
+    .replace(/(^|[\s(])\*([^*\n]+)\*(?=$|[\s).,!?:;])/g, '$1<em>$2</em>');
+  return out.replace(/\u0000CODE(\d+)\u0000/g, (_, i) => tokens[Number(i)] || '');
+};
+
+const TABLE_SEP_RE = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/;
+const TASK_ITEM_RE = /^(\s*)[-•*]\s+\[([ xX~✓✔-])\]\s+(.+)$/;
+
+function splitTableCells(line) {
+  let s = String(line || '').trim();
+  if (s.startsWith('|')) s = s.slice(1);
+  if (s.endsWith('|') && !s.endsWith('\\|')) s = s.slice(0, -1);
+  const cells = [];
+  let cur = '';
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === '\\' && s[i + 1] === '|') { cur += '|'; i++; continue }
+    if (s[i] === '|') { cells.push(cur.trim()); cur = ''; continue }
+    cur += s[i];
+  }
+  cells.push(cur.trim());
+  return cells;
+}
+
+function tableAlignments(sepLine) {
+  return splitTableCells(sepLine).map(c => {
+    const t = c.trim();
+    if (t.startsWith(':') && t.endsWith(':')) return 'center';
+    if (t.endsWith(':')) return 'right';
+    return 'left';
+  });
+}
+
+function renderTaskRow(indent, mark, body) {
+  const isSub = indent.length >= 2;
+  const done = /[xX✓✔]/.test(mark);
+  const active = /[~-]/.test(mark);
+  const stateCls = done ? 'is-done' : active ? 'is-active' : 'is-pending';
+  const box = done ? icon('check') : active ? '<i class="rpt-check-dot"></i>' : '';
+  return `<div class="rpt-task ${stateCls}${isSub ? ' is-sub' : ''}"><span class="rpt-check" aria-hidden="true">${box}</span><div class="rpt-task-text">${inlineFmt(body)}</div></div>`;
+}
 
 function formatRichProse(block) {
-  const lines = String(block || '').split('\n');
+  const lines = String(block || '').replace(/\r\n/g, '\n').split('\n');
   let out = '';
-  for (const line of lines) {
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
     const trimmed = line.trim();
-    if (!trimmed) { out += '<div class="rpt-gap"></div>'; continue }
+    if (!trimmed) { out += '<div class="rpt-gap"></div>'; i++; continue }
+
+    // GFM Markdown Tablo (| Başlık | ... | + |---|---|)
+    if (trimmed.includes('|') && i + 1 < lines.length && TABLE_SEP_RE.test(lines[i + 1].trim())) {
+      const headers = splitTableCells(trimmed);
+      const aligns = tableAlignments(lines[i + 1].trim());
+      i += 2;
+      const rows = [];
+      while (i < lines.length) {
+        const rl = lines[i].trim();
+        if (!rl || !rl.includes('|') || TABLE_SEP_RE.test(rl)) break;
+        rows.push(splitTableCells(rl));
+        i++;
+      }
+      const colCount = Math.max(headers.length, ...rows.map(r => r.length));
+      const thHtml = Array.from({ length: colCount }, (_, c) => {
+        const al = aligns[c] || 'left';
+        return `<th style="text-align:${al}">${inlineFmt(headers[c] || '')}</th>`;
+      }).join('');
+      const tbHtml = rows.map(r => `<tr>${Array.from({ length: colCount }, (_, c) => {
+        const al = aligns[c] || 'left';
+        return `<td style="text-align:${al}">${inlineFmt(r[c] || '')}</td>`;
+      }).join('')}</tr>`).join('');
+      out += `<div class="rpt-table-wrap"><table class="rpt-table"><thead><tr>${thHtml}</tr></thead>${tbHtml ? `<tbody>${tbHtml}</tbody>` : ''}</table></div>`;
+      continue;
+    }
+
+    // Görev listesi (- [x] / - [~] / - [ ])
+    if (TASK_ITEM_RE.test(line)) {
+      let itemsHtml = '';
+      while (i < lines.length) {
+        const m = TASK_ITEM_RE.exec(lines[i]);
+        if (!m) break;
+        itemsHtml += renderTaskRow(m[1], m[2], m[3]);
+        i++;
+      }
+      out += `<div class="rpt-checklist">${itemsHtml}</div>`;
+      continue;
+    }
+
+    // Yatay ayırıcı (--- / *** / ___)
+    if (/^(?:---+|\*\*\*+|___+)$/.test(trimmed)) {
+      out += '<hr class="rpt-hr">';
+      i++;
+      continue;
+    }
+
+    // Alıntı bloğu (> ...)
+    if (/^>\s?/.test(trimmed)) {
+      const qLines = [];
+      while (i < lines.length && /^>\s?/.test(lines[i].trim())) {
+        qLines.push(lines[i].trim().replace(/^>\s?/, ''));
+        i++;
+      }
+      out += `<blockquote class="rpt-quote">${qLines.map(ql => ql ? `<p class="rpt-p">${inlineFmt(ql)}</p>` : '<div class="rpt-gap"></div>').join('')}</blockquote>`;
+      continue;
+    }
+
     const sub = /^\s{2,}[-•*]\s+(.+)$/.exec(line);
-    if (sub) { out += `<div class="rpt-subbullet"><i class="rpt-ring"></i><div>${inlineFmt(sub[1])}</div></div>`; continue }
+    if (sub) { out += `<div class="rpt-subbullet"><i class="rpt-ring"></i><div>${inlineFmt(sub[1])}</div></div>`; i++; continue }
     const bul = /^[-•*]\s+(.+)$/.exec(trimmed);
-    if (bul) { out += `<div class="rpt-bullet"><i class="rpt-dot"></i><div>${inlineFmt(bul[1])}</div></div>`; continue }
+    if (bul) { out += `<div class="rpt-bullet"><i class="rpt-dot"></i><div>${inlineFmt(bul[1])}</div></div>`; i++; continue }
     const num = /^(\d+\.)\s+(.+)$/.exec(trimmed);
-    if (num) { out += `<div class="rpt-num"><span class="rpt-no">${esc(num[1])}</span><div>${inlineFmt(num[2])}</div></div>`; continue }
-    const h = /^#{1,3}\s+(.+)$/.exec(trimmed);
-    if (h) { out += `<h4 class="rpt-h">${inlineFmt(h[1])}</h4>`; continue }
+    if (num) { out += `<div class="rpt-num"><span class="rpt-no">${esc(num[1])}</span><div>${inlineFmt(num[2])}</div></div>`; i++; continue }
+    const h = /^(#{1,4})\s+(.+)$/.exec(trimmed);
+    if (h) {
+      const lvl = h[1].length;
+      const tag = lvl === 1 ? 'h3' : 'h4';
+      out += `<${tag} class="rpt-h rpt-h${lvl}">${inlineFmt(h[2])}</${tag}>`;
+      i++;
+      continue;
+    }
     out += `<p class="rpt-p">${inlineFmt(trimmed)}</p>`;
+    i++;
   }
   return out;
 }
@@ -226,11 +340,15 @@ export function formatRichReport(text) {
 
 export function extractSummary(raw) {
   const clean = String(raw || '').replace(/```[\s\S]*?```/g, '').trim();
-  const lines = clean.split('\n').map(l => l.trim()).filter(Boolean);
+  const lines = clean.split('\n').map(l => l.trim()).filter(l => l && !TABLE_SEP_RE.test(l));
   if (!lines.length) return { headline: '', collapsible: false };
-  const first = lines[0].replace(/^#{1,3}\s+/, '').replace(/^[-•*]\s+/, '').replace(/\*\*/g, '').replace(/`/g, '');
-  const second = lines[1] && !/^[-•*#\d]/.test(lines[1]) ? lines[1].replace(/\*\*/g, '').replace(/`/g, '') : '';
-  const isLong = lines.length >= 4 || clean.length > 220 || /```/.test(raw) || /^[-•*]\s+/m.test(raw);
+  const strip = s => s.replace(/^#{1,4}\s+/, '').replace(/^[-•*]\s+(?:\[[ xX~✓✔-]\]\s+)?/, '').replace(/\*\*/g, '').replace(/`/g, '').trim();
+  const nonTaskIdx = lines.findIndex(l => !TASK_ITEM_RE.test(l) && !l.startsWith('|'));
+  const startIdx = nonTaskIdx >= 0 ? nonTaskIdx : 0;
+  const first = strip(lines[startIdx]);
+  const nextLine = lines[startIdx + 1] || '';
+  const second = nextLine && !/^[-•*#\d|>]/.test(nextLine) ? strip(nextLine) : '';
+  const isLong = lines.length >= 4 || clean.length > 220 || /```/.test(raw) || /^[-•*]\s+/m.test(raw) || TABLE_SEP_RE.test(raw);
   let headline = first;
   if (first.length < 95 && second && !/^LEAD KARARI:/i.test(second)) headline = first + ' ' + second;
   if (headline.length > 210) headline = headline.slice(0, 207) + '…';
@@ -368,6 +486,10 @@ export function chatView(s, target, draft, messages, session = '', settings = {}
   const openDocks = settings.openChangeDocks instanceof Set ? settings.openChangeDocks : new Set();
 
   const history = messages.map((m, msgIdx) => {
+    if (m.who === 'system') {
+      const isWarn = m.kind === 'compaction-unsupported';
+      return `<div class="chat-sys-notice${isWarn ? ' is-warn' : ''}" role="status">${icon(isWarn ? 'info' : 'layers')}<span>${esc(m.text)}</span><time class="mono">${stampClock(m.time)}</time></div>`;
+    }
     const a = s.agents.find(a => a.id === m.who), own = m.who === 'user';
     const taskObj = m.task ? s.tasks.find(t => t.id === m.task) : null;
     const raw = describe(own && taskObj && m.text === taskObj.title + '\n' + taskObj.description && taskObj.description.startsWith(taskObj.title) ? taskObj.description : m.text);
@@ -486,6 +608,7 @@ export function chatView(s, target, draft, messages, session = '', settings = {}
       <header class="chat-header"><div class="chat-header-identity row">${teamLabel}</div><div class="chat-header-actions"><div class="chat-toolbar-capsule">${btn('sessions', esc(curEntry?.name || 'Genel sohbet'), 'messages-square', 'mini')}${btn('sessionWorktree', curEntry?.worktree ? 'Yalıtılmış ⑂' : 'Yalıt', 'git-branch', 'mini' + (curEntry?.worktree ? ' is-active-wt' : ''), 'title="Oturumu ayrı git çalışma ağacında çalıştır"')}${btn('sessionInstruction', curEntry?.instruction ? 'Talimat ✓' : 'Talimat', 'scroll-text', 'mini' + (curEntry?.instruction ? ' is-active-inst' : ''), 'title="Bu oturumdaki her göreve eklenecek talimat"')}${toolsBtn}${messages.length ? btn('sessionCompact', 'Özetle', 'fold-vertical', 'mini', 'title="Geçmişi kısa özetle yeni oturumda sürdür"') : ''}${btn('sessionUsage', (usageWarn ? '⚠ ' : '') + totals(s).tokens + ' token · ' + (totals(s).price === 'Bildirilmiyor' ? '$ —' : totals(s).price), 'gauge', 'mini' + (usageWarn ? ' is-warn' : ''), 'title="Maliyet ve kullanım"')}</div>${running ? btn('stop', 'Durdur', 'square', 'mini danger', idAttr(running.id)) : ''}<div class="chat-toolbar-icons">${btn('deleteCurrentSession', '', 'trash-2', 'icon-btn', 'title="' + (running ? 'Ajanı durdur ve oturumu sil' : 'Bu oturumu sil') + '" aria-label="' + (running ? 'Ajanı durdur ve oturumu sil' : 'Bu oturumu sil') + '"')}${btn('chatRecords', '', 'notebook-text', 'icon-btn', 'title="Konuşma kayıtları: revizyonlar, raporlar, kararlar, yapılacaklar" aria-label="Konuşma kayıtları"')}${btn('chatPanel', '', 'panel-right', 'icon-btn chat-panel-toggle', 'title="Çalışma ayrıntıları" aria-label="Çalışma ayrıntıları" aria-controls="chatInspector" aria-expanded="false"')}</div></div></header>${team ? filterBar(members, settings.memberFilter) : ''}
       <div class="chat-log-wrap">${turnRailHtml(agentChatTurns(messages, s.tasks))}<div class="chat-log conversation-log" id="chatLog" aria-label="Mesaj geçmişi"><div class="conversation-thread ${isDetailed ? 'is-detailed-mode' : 'is-summary-mode'}">${viewBar}${history || modeCards + welcome}${s.reports.some(r => r.memoryPending) ? btn('memoryInbox', 'Hafızaya eklensin mi? Önerileri incele', 'brain', 'chat-question') : ''}<div id="chatSummaryLive">${summaryLiveHtml(s, target, session)}</div><div id="chatSteps">${stepCards(s, target, session)}</div><div id="chatChangesDock">${changesDockHtml(s, { running: Boolean(running || active), items: activeTaskItems, open: settings.changesOpen !== false, scopeLabel: 'Aktif görev', id: 'live', compact: true })}</div>${pendingPlan ? planCard(pendingPlan) : ''}${question ? btn('answer', esc(question.title), 'reply', 'chat-question', idAttr(question.id)) : ''}${(issue || lastTask?.quotaWait) ? issueBox(lastTask, issue || '') : ''}</div></div><button type="button" id="btnScrollBottom" class="chat-scroll-btn" title="En alta in" aria-label="En alta in" hidden>${icon('arrow-down')}</button></div>
       <div class="chat-fixed-docks"><div id="todoDock" class="todo-dock-host">${todoDockMarkup}</div><div id="bgTasksDock" class="bg-dock-host">${settings.bgDockHtml || ''}</div></div>
+      <div id="chatWarmthAlert" data-warmth-alert-host data-warmth-expires="${ctxSnap.warmth?.expiresAt || 0}">${warmthAlertHtml(ctxSnap.warmth)}</div>
       <div id="chatQueue" class="queue-dock-host">${queueList(s, target, session, { open: settings.queueOpen !== false })}</div>
       <form class="ctx-composer conversation-composer" id="composer"><div class="conversation-editor"><div class="composer-scope">${team ? teamTargetPicker : (agentPick ? '' : picker)}<span title="${esc(s.project)}">${icon('folder-open')} ${esc(s.projects?.find(p => p.folder === s.project)?.name || s.project.split(/[\\/]/).at(-1))}</span></div>
         ${team ? '<div class="mention-pop" id="mentionPop" role="listbox" aria-label="Üye etiketle" hidden><div class="pop-head"><span>@ Tek Üye Seç</span><em>↑↓ · Enter</em></div>' + activeMembers.map(a => { const md = memberDisplay(s, a, team); return '<button type="button" role="option" class="mention-option" data-mention="' + esc(a.id) + '" data-name="' + esc(a.name) + '">' + avatar(a) + '<span class="member-stack"><small class="member-role-top">' + esc(md.roleTop) + '</small><b>' + esc(md.nameBottom) + '</b></span></button>' }).join('') + '</div>' : ''}${commandPopHtml()}<textarea id="chatInput" data-target="${esc(target)}" placeholder="${placeholderText}" aria-label="Mesaj" required rows="2">${esc(draft || '')}</textarea>

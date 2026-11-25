@@ -103,7 +103,7 @@ function formatStepTargetHtml(step, project) {
   let rawWhat = step.type === 'tool' ? step.target : step.type === 'handoff' ? step.title : (step.title || step.rest || '');
   const stText = statusFor(step).text;
   if (step.type === 'cli' && step.title === 'Araç başarısız' && step.rest) {
-    const cleanErr = String(step.rest).replace(/^Araç başarısız:\s*/i, '').replace(/^Exit code\s+(-?\d+)/i, 'Çıkış kodu $1');
+    const cleanErr = String(step.rest).replace(/<\/?tool_use_error>/gi, '').replace(/^Araç başarısız:\s*/i, '').replace(/^Exit code\s+(-?\d+)/i, 'Çıkış kodu $1').trim();
     return `<code class="step-target" title="${esc(cleanErr)}">${esc(cleanErr.slice(0, 160))}</code>`;
   }
   // "Araç işlemi başarısız · Araç başarısız" gibi aynı anlamlı tekrarları gizle.

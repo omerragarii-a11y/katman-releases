@@ -8,12 +8,12 @@ const { nextWait, mergeQuotaWindows, createQuotaTracker, TRACKED_QUOTA_ENGINES }
 const notify = require('./notify.cjs');
 if (process.env.KATMAN_PROFILE) app.setPath('userData', path.resolve(process.env.KATMAN_PROFILE));
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
-let win, tray, quitting = false, updateTimer, office, normalChat, engineData = {}, scan, saveTimer, sendTimer, documentFile, preferences, lastScan = 0;
+let win, tray, quitting = false, updateTimer, office, normalChat, autoCompactor, engineData = {}, scan, saveTimer, sendTimer, documentFile, preferences, lastScan = 0;
 const terminals = new Map();
 function showWindow() { if (!win || win.isDestroyed()) return; if (win.isMinimized()) win.restore(); win.show(); win.focus() }
 if (!app.requestSingleInstanceLock()) { app.exit(0); return }
 app.on('second-instance', () => { showWindow() });
-const memory = require('./memory.cjs'), memoryTools = require('./memory-tools.cjs'), gardener = require('./gardener.cjs'), termDir = require('./term-dir.cjs'), kanbanTransfer = require('./kanban-transfer.cjs'), projectStats = require('./project-stats.cjs'), assistantMod = require('./assistant.cjs'), todoMod = require('./todo-planner.cjs'), { computeScopedTurnChanges } = require('./session-changes.cjs');
+const memory = require('./memory.cjs'), memoryTools = require('./memory-tools.cjs'), gardener = require('./gardener.cjs'), termDir = require('./term-dir.cjs'), kanbanTransfer = require('./kanban-transfer.cjs'), projectStats = require('./project-stats.cjs'), assistantMod = require('./assistant.cjs'), todoMod = require('./todo-planner.cjs'), { computeScopedTurnChanges } = require('./session-changes.cjs'), appUpdater = require('./app-updater.cjs'), { AutoCompactManager } = require('./auto-compact.cjs');
 const { openAssistantSession, closeAssistantSession } = require('./assistant-session.cjs');
 const speechRequests = new Map();
 let liveAssistantTurn;
@@ -65,11 +65,27 @@ function refreshFootprints(dir = root()) {
   }
 }
 const root = () => office.s.project;
+let appUpdateCache = { at: 0, value: { available: false, currentVersion: '' } };
+function getAppUpdate(force = false) {
+  const now = Date.now();
+  if (!force && now - appUpdateCache.at < 15000) return appUpdateCache.value;
+  let buildTime = 0;
+  try { buildTime = fs.statSync(path.join(__dirname, 'main.cjs')).mtimeMs || 0; } catch { }
+  const dirs = [
+    path.join(__dirname, 'dist'),
+    office?.s?.project ? path.join(office.s.project, 'dist') : '',
+    ...(preferences?.projects || []).map(pr => pr?.folder ? path.join(pr.folder, 'dist') : '')
+  ];
+  try { dirs.push(path.dirname(app.getPath('exe')), path.resolve(path.dirname(app.getPath('exe')), '..')); } catch { }
+  const val = appUpdater.detectAppUpdate({ currentVersion: app.getVersion(), currentBuildTime: buildTime, searchDirs: dirs });
+  appUpdateCache = { at: now, value: val };
+  return val;
+}
 const assistantApiHints = () => {
   const keys = preferences?.assistantApiKeys || {};
   return Object.fromEntries(Object.entries(keys).map(([k, v]) => [k, assistantMod.maskKey(v)]));
 };
-const snapshot = () => ({ ...office.s, todoPlanner: todoMod.ensureTodoState(office.s), appVersion: app.getVersion(), assistantApiHints: assistantApiHints(), assistantApiModels: preferences?.assistantApiModels || {}, gardenRunning: gardenJob.running && gardenJob.project === root(), gardenReady: Boolean(gardenJob.result && gardenJob.project === root()), normalChats: office.s.normalChats || [], normalChatRunning: normalChat ? [...normalChat.runs.keys()] : [], normalChatDefaults: preferences.normalChatDefaults || null, fallbackModels: FALLBACK_MODELS, projects: preferences.projects, busy: Object.fromEntries(office.busy), running: [...office.runs.keys()], engines: Object.fromEntries(Object.entries(engineData).map(([id, e]) => [id, { ...e, quota: { ...e.quota, ...observedQuota(id) } }])), scanning: !!scan, terminals: [...terminals.values()].map(({ id, label, cwd, closed, startedAt, exitCode, engine, model, effort, profile, working, workSince, activity }) => ({ id, label, cwd, closed, startedAt, exitCode, engine, model, effort, profile, working: !!working, workSince: workSince || 0, activity: activity || '' })) });
+const snapshot = () => ({ ...office.s, todoPlanner: todoMod.ensureTodoState(office.s), appVersion: app.getVersion(), appUpdate: getAppUpdate(false), assistantApiHints: assistantApiHints(), assistantApiModels: preferences?.assistantApiModels || {}, gardenRunning: gardenJob.running && gardenJob.project === root(), gardenReady: Boolean(gardenJob.result && gardenJob.project === root()), normalChats: office.s.normalChats || [], normalChatRunning: normalChat ? [...normalChat.runs.keys()] : [], normalChatDefaults: preferences.normalChatDefaults || null, fallbackModels: FALLBACK_MODELS, projects: preferences.projects, busy: Object.fromEntries(office.busy), running: [...office.runs.keys()], engines: Object.fromEntries(Object.entries(engineData).map(([id, e]) => [id, { ...e, quota: { ...e.quota, ...observedQuota(id) } }])), scanning: !!scan, terminals: [...terminals.values()].map(({ id, label, cwd, closed, startedAt, exitCode, engine, model, effort, profile, working, workSince, activity }) => ({ id, label, cwd, closed, startedAt, exitCode, engine, model, effort, profile, working: !!working, workSince: workSince || 0, activity: activity || '' })) });
 const emit = (channel, data) => { if (win && !win.isDestroyed()) win.webContents.send(channel, data) };
 function savePreferences() {
   const file = path.join(app.getPath('userData'), 'preferences.json'), tmp = file + '.' + randomUUID();
@@ -166,7 +182,8 @@ function teamLimits(value = {}) {
   const integer = (n, min, max, fallback) => Number.isInteger(Number(n)) && Number(n) >= min && Number(n) <= max ? Number(n) : fallback;
   return {
     steps: integer(value.steps, 1, 30, 12), turns: integer(value.turns, 1, 300, null),
-    reviews: integer(value.reviews, 0, 10, 2), parallel: value.parallel !== false, cost: Number(value.cost) > 0 && Number(value.cost) <= 1000 ? Number(value.cost) : null
+    reviews: integer(value.reviews, 0, 10, 2), parallel: value.parallel !== false,
+    maxParallel: integer(value.maxParallel, 1, 8, 3), jobMinutes: integer(value.jobMinutes, 1, 240, null), cost: Number(value.cost) > 0 && Number(value.cost) <= 1000 ? Number(value.cost) : null
   };
 }
 function sendState() { if (!sendTimer) sendTimer = setTimeout(() => { sendTimer = null; emit('state', snapshot()); notifyNew() }, 100) }
@@ -196,7 +213,9 @@ function setProject(folder) {
   if (fs.existsSync(f)) { s = JSON.parse(fs.readFileSync(f, 'utf8')); for (const task of s.tasks) if (['Yapılıyor', 'Kontrol'].includes(task.status) && task.active) { task.status = 'Beklemede'; task.active = false; task.interrupted = true; task.error = 'Yarım kaldı: uygulama kapandı.' } for (const task of s.tasks) if (task.queued) { delete task.queued; task.status = 'Beklemede'; task.error = 'Sıradayken uygulama kapandı.' } for (const task of s.tasks) if (task.quotaWait) { delete task.quotaWait; delete task.quotaTries } for (const d of s.decisions) if (['Yanıt bekleniyor', 'Onay bekliyor'].includes(d.status)) d.status = 'Oturum kapandı' } else {
     s = fresh(folder, { empty: true }); s.setup = !!preferences.setup;
   }
-  if (office) save(); normalChat?.abortAll(); s.normalChats = normalizeNormalChats(s.normalChats); mergeShared(s); documentFile = f; office = new Office(s, changed); const diffHooks = watchLiveDiff(office);
+  if (office) save(); normalChat?.abortAll(); autoCompactor?.stop(); s.normalChats = normalizeNormalChats(s.normalChats); mergeShared(s); documentFile = f; office = new Office(s, changed); const diffHooks = watchLiveDiff(office);
+  const origOfficeTurnEnd = office.onTurnEnd;
+  office.onTurnEnd = async (...args) => { await origOfficeTurnEnd?.(...args); autoCompactor?.notifyTurnEnded(); };
   office.onTurnStart = (task, workdir) => {
     diffHooks.onTurnStart?.(task, workdir);
     if (!task || !office) return;
@@ -286,9 +305,17 @@ function setProject(folder) {
           snippet,
           { normalChat: chat.id, engine, sessionTitle: chat.title || 'Yeni sohbet' }
         );
+        autoCompactor?.notifyTurnEnded();
       }
     }
   });
+  autoCompactor = new AutoCompactManager({
+    getOffice: () => office,
+    getNormalChat: () => normalChat,
+    changed,
+    save
+  });
+  autoCompactor.start();
   preferences.folder = folder;
   preferences.projects ||= [{ id: randomUUID(), name: path.basename(folder), description: '', folder, operations: [] }];
   savePreferences(); changed();
@@ -835,6 +862,12 @@ async function action(op, p = {}) {
     case 'gardenApply': { if (!p.plan || typeof p.plan !== 'object') throw Error('Plan gerekli.'); const r = gardener.apply(root(), p.plan); gardenJob.result = null; gardenJob.error = ''; refreshFootprints(root()); changed(); return r }
     case 'gardenUndo': { const r = gardener.undo(root()); refreshFootprints(root()); changed(); return r }
     case 'refreshContext': { refreshFootprints(root()); return snapshot() }
+    case 'checkAppUpdate': { const u = getAppUpdate(true); changed(); return u }
+    case 'installAppUpdate': {
+      const u = getAppUpdate(true);
+      if (!u.available || !u.installerPath) throw Error('Kurulacak yeni Katman sürümü bulunamadı.');
+      return appUpdater.launchAppUpdate(u.installerPath);
+    }
     case 'memoryGlobal': { const g = memory.globalRoot(app.getPath('userData')); return p.op ? memory.action(g, p.op, p) : memory.open(g) }
     case 'memoryShare': { const n = memory.read(root()).notes.find(n => n.id === p.id); if (!n) throw Error('Geçersiz not.'); const g = memory.globalRoot(app.getPath('userData')); if (!memory.read(g).active) memory.action(g, 'init', {}); return memory.action(g, 'add', { title: n.title, body: n.body, type: n.type, tags: n.tags, source: path.basename(root()) }) }
     case 'memoryCli': return p.engine ? memory.linkCli(root(), String(p.engine)) : memory.cliStatus(root());
@@ -2520,7 +2553,11 @@ async function action(op, p = {}) {
       void assistantMod.warmupWhisper(a.whisperModel);
       const { engine, model } = assistantMod.resolveEngineAndModel(a.engine, a.model, engineData);
       if (a.authMode !== 'api' && ['claude', 'codex'].includes(engine) && engineData?.[engine]?.installed) {
-        try { void openAssistantSession(engine, model, root()).ready.catch(() => { }); } catch { }
+        try {
+          void openAssistantSession(engine, model, root(), {
+            systemPrompt: assistantMod.buildLiveSystemPrompt()
+          }).ready.catch(() => { });
+        } catch { }
       }
       return null;
     }
@@ -2686,7 +2723,7 @@ async function action(op, p = {}) {
           executeFn: execute,
           signal,
           runLiveModel: (turn && !pureGeminiMode) ? (engine, model, prompt, onDelta, liveOpts = {}) =>
-            openAssistantSession(engine, model, s.project, { systemPrompt: liveOpts?.systemPrompt || '' })
+            openAssistantSession(engine, model, root(), { systemPrompt: liveOpts?.systemPrompt || assistantMod.buildLiveSystemPrompt() })
               .run(prompt, onDelta, signal, { outputSchema: liveOpts?.outputSchema || null }) : null
         });
         signal.throwIfAborted();
@@ -3862,7 +3899,7 @@ app.whenReady().then(() => {
 });
 app.on('before-quit', e => {
   if (!quitting && (office?.runs.size || normalChat?.isBusy()) && dialog.showMessageBoxSync(win, { type: 'question', buttons: ['Çıkışı iptal et', 'Görevleri durdur ve çık'], defaultId: 0, cancelId: 0, message: 'Katman’dan çıkmak çalışan ajan görevlerini ve aktif CLI sohbetlerini durdurur.' }) === 0) { e.preventDefault(); return }
-  quitting = true; clearInterval(updateTimer); tray?.destroy(); for (const r of office?.runs.values() || []) r.ctl.abort(); normalChat?.abortAll(); stopHandshakes(); closeAssistantSession(); assistantMod.stopVoiceWorker(); endTerminal(); save()
+  quitting = true; clearInterval(updateTimer); autoCompactor?.stop(); tray?.destroy(); for (const r of office?.runs.values() || []) r.ctl.abort(); normalChat?.abortAll(); stopHandshakes(); closeAssistantSession(); assistantMod.stopVoiceWorker(); endTerminal(); save()
 });
 app.on('window-all-closed', () => app.quit());
 

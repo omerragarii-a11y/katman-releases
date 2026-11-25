@@ -4,8 +4,8 @@ import {esc,icon,avatar,mark,registry,memberDisplay} from './shared.js';
 const CHARS_PER_TOKEN=3.8;
 const BUFFER_RATIO=0.033;
 const WARM_WINDOW_MS=60*60*1000;
-const HOT_WINDOW_MS=5*60*1000;
-const COOLING_WINDOW_MS=45*60*1000;
+const HOT_WINDOW_MS=20*60*1000;
+const COOLING_WINDOW_MS=40*60*1000;
 
 export function fmtWarmthAge(ms){
   const m=Math.max(0,Math.floor((Number(ms)||0)/60000));
@@ -16,27 +16,20 @@ export function fmtWarmthAge(ms){
 }
 
 export function fmtWarmthRemain(ms){
-  const m=Math.max(0,Math.ceil((Number(ms)||0)/60000));
-  if(m<=0)return 'Süre doldu';
-  if(m<60)return `~${m} dk kaldı`;
-  return '~1 sa kaldı';
+  const totalSec=Math.max(0,Math.ceil((Number(ms)||0)/1000));
+  if(totalSec<=0)return '00:00 · Süre doldu';
+  const m=Math.floor(totalSec/60);
+  const s=String(totalSec%60).padStart(2,'0');
+  return `${m}:${s} kaldı`;
 }
 
-// Prompt önbelleği ~5 dk tam sıcak, ~1 saat içinde giderek soğur ve 1 saat sonunda yeniden yazım gerekir.
-export function computeCacheWarmth(lastActiveAt,{running=false,now=Date.now(),warmWindowMs=WARM_WINDOW_MS,hotWindowMs=HOT_WINDOW_MS}={}){
-  if(running){
-    return {
-      level:'live',
-      label:'Çalışıyor · Sıcak',
-      shortLabel:'Çalışıyor',
-      pct:100,
-      elapsedMs:0,
-      remainMs:warmWindowMs,
-      elapsedText:'Şimdi aktif',
-      remainText:'Önbellek canlı'
-    };
-  }
-  const ts=Number(lastActiveAt)||0;
+// 60 dakikalık geri sayım (20 / 20 / 20):
+// 60–40 dk kaldı: Sıcak (Çalışıyor · Sıcak)
+// 40–20 dk kaldı: Yavaş yavaş soğumaya başlıyor
+// 20–0 dk kaldı:  Üşümeye başladı
+// 0 dk kaldı:     Soğudu
+export function computeCacheWarmth(lastActiveAt,{running=false,startedAt=0,now=Date.now(),warmWindowMs=WARM_WINDOW_MS,hotWindowMs=HOT_WINDOW_MS,coolingWindowMs=COOLING_WINDOW_MS}={}){
+  const ts=running?(Number(startedAt)||now):(Number(lastActiveAt)||0);
   if(!ts){
     return {
       level:'idle',
@@ -45,38 +38,60 @@ export function computeCacheWarmth(lastActiveAt,{running=false,now=Date.now(),wa
       pct:0,
       elapsedMs:0,
       remainMs:0,
+      expiresAt:0,
+      warn:false,
       elapsedText:'Henüz tur yok',
-      remainText:'İlk turda ısınır'
+      remainText:'İlk turda 60:00 başlar'
     };
   }
   const elapsedMs=Math.max(0,now-ts);
   const remainMs=Math.max(0,warmWindowMs-elapsedMs);
+  const expiresAt=ts+warmWindowMs;
+  const pct=Math.max(0,Math.min(100,Math.round((remainMs/Math.max(1,warmWindowMs))*100)));
+  const warn=pct<50;
+  const elapsedText=running&&elapsedMs<60000?'Şimdi aktif':fmtWarmthAge(elapsedMs);
+  const remainText=fmtWarmthRemain(remainMs);
+
   if(elapsedMs<hotWindowMs){
-    const pct=Math.max(90,Math.round(100-(elapsedMs/Math.max(1,hotWindowMs))*10));
     return {
-      level:'hot',
-      label:'Sıcak',
-      shortLabel:'Sıcak',
+      level:running?'live':'hot',
+      label:running?'Çalışıyor · Sıcak':'Sıcak',
+      shortLabel:running?'Çalışıyor':'Sıcak',
       pct,
       elapsedMs,
       remainMs,
-      elapsedText:fmtWarmthAge(elapsedMs),
-      remainText:fmtWarmthRemain(remainMs)
+      expiresAt,
+      warn,
+      elapsedText,
+      remainText
+    };
+  }
+  if(elapsedMs<coolingWindowMs){
+    return {
+      level:'warm',
+      label:'Yavaş yavaş soğumaya başlıyor',
+      shortLabel:'Soğumaya başlıyor',
+      pct,
+      elapsedMs,
+      remainMs,
+      expiresAt,
+      warn,
+      elapsedText,
+      remainText
     };
   }
   if(elapsedMs<warmWindowMs){
-    const ratio=1-((elapsedMs-hotWindowMs)/Math.max(1,warmWindowMs-hotWindowMs));
-    const pct=Math.max(8,Math.min(89,Math.round(8+ratio*81)));
-    const cooling=elapsedMs>=Math.min(COOLING_WINDOW_MS,warmWindowMs*0.75);
     return {
-      level:cooling?'cooling':'warm',
-      label:cooling?'Soğumak üzere':'Ilık · Soğuyor',
-      shortLabel:cooling?'Soğuyor':'Ilık',
+      level:'cooling',
+      label:'Üşümeye başladı',
+      shortLabel:'Üşümeye başladı',
       pct,
       elapsedMs,
       remainMs,
-      elapsedText:fmtWarmthAge(elapsedMs),
-      remainText:fmtWarmthRemain(remainMs)
+      expiresAt,
+      warn:true,
+      elapsedText,
+      remainText
     };
   }
   return {
@@ -86,9 +101,32 @@ export function computeCacheWarmth(lastActiveAt,{running=false,now=Date.now(),wa
     pct:0,
     elapsedMs,
     remainMs:0,
+    expiresAt,
+    warn:true,
     elapsedText:fmtWarmthAge(elapsedMs),
-    remainText:'Önbellek süresi doldu'
+    remainText:'00:00 · Önbellek süresi doldu'
   };
+}
+
+export function warmthAlertHtml(warmth){
+  if(!warmth||warmth.level==='idle'||!warmth.warn)return '';
+  const isCold=warmth.level==='cold';
+  const isFreezing=warmth.level==='cooling';
+  const ico=isCold?'snowflake':'flame';
+  const tone=isCold?'is-cold':isFreezing?'is-cooling':'is-warm';
+  const title=isCold
+    ?'Önbellek soğudu (%0)'
+    :isFreezing
+      ?`Önbellek üşümeye başladı (%${warmth.pct} · ${warmth.remainText})`
+      :`Önbellek yavaş yavaş soğumaya başlıyor (%${warmth.pct} · ${warmth.remainText})`;
+  const hint=isCold
+    ?'Yeni turda bağlam yeniden ısıtılacak.'
+    :'Sıcak tutmak için yeni bir mesaj veya görev gönderebilirsin.';
+  return `<div class="chat-warmth-alert ${tone}" data-warmth-expires="${warmth.expiresAt||0}" role="status">
+    <span class="cwa-ico">${icon(ico)}</span>
+    <span class="cwa-copy"><strong data-cwa-title>${esc(title)}</strong><small>${esc(hint)}</small></span>
+    <span class="cwa-pct mono" data-cwa-pct>%${warmth.pct}</span>
+  </div>`;
 }
 
 export function contextWindowFor(engine='',model=''){
@@ -254,13 +292,14 @@ export function computeContextSnapshot(s,opts={}){
     }
     lastUpdatedAt=telemetry?.updatedAt||msgs.at(-1)?.time||chat.updatedAt||0;
     const isRunning=(s.normalChatRunning||[]).includes(chat.id);
+    const liveStartAt=isRunning?(Number(liveReply?.liveStatus?.since)||Number(liveReply?.time)||now):0;
     const lastDoneAt=Math.max(
       Number(telemetry?.updatedAt)||0,
       Number(doneReplies.at(-1)?.time)||0,
       Number(doneReplies.at(-1)?.steps?.at(-1)?.time)||0,
       completedTurns>0?(Number(chat.updatedAt)||0):0
     );
-    warmth=computeCacheWarmth(lastDoneAt,{running:isRunning,now});
+    warmth=computeCacheWarmth(lastDoneAt,{running:isRunning,startedAt:liveStartAt,now});
     if(chat.compaction){
       compaction={
         state:chat.compaction.state||'idle',
@@ -369,6 +408,7 @@ export function computeContextSnapshot(s,opts={}){
     memberWarmth=members.map(m=>{
       const md=memberDisplay(s,m,team);
       const isBusy=Boolean(s?.busy?.[m.id]);
+      const busySince=isBusy?(Number(s?.busy?.[m.id]?.since)||now):0;
       const lastAt=lastActiveFor(m.id);
       return {
         agent:m,
@@ -376,7 +416,7 @@ export function computeContextSnapshot(s,opts={}){
         name:m.name,
         engineName:registry[m.engine]?.name||m.engine,
         lastActiveAt:lastAt,
-        warmth:computeCacheWarmth(lastAt,{running:isBusy,now})
+        warmth:computeCacheWarmth(lastAt,{running:isBusy,startedAt:busySince,now})
       };
     });
     const focusEntry=focusAgent?memberWarmth.find(x=>x.agent.id===focusAgent.id):memberWarmth[0];
@@ -575,17 +615,17 @@ export function contextInspectorHtml(s,opts={}){
   const renderSingleWarmth=()=>{
     const w=warmth;
     const cls=`is-${w.level}`;
-    return `<div class="ctx-warmth-box">
+    return `<div class="ctx-warmth-box" data-warmth-card data-warmth-expires="${w.expiresAt||0}" data-warmth-running="${w.level==='live'?'1':'0'}">
       <div class="ctx-warmth-head">
         <span class="ctx-warmth-title">${icon('flame')}<span>Isınma durumu</span></span>
-        <span class="ctx-warmth-pill ${cls} mono">${esc(w.label)}</span>
+        <span class="ctx-warmth-pill ${cls} mono" data-warmth-pill>${esc(w.label)}</span>
       </div>
-      <div class="ctx-warmth-bar ${cls}" role="progressbar" aria-valuenow="${w.pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Önbellek ısısı">
+      <div class="ctx-warmth-bar ${cls}" data-warmth-bar role="progressbar" aria-valuenow="${w.pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Önbellek ısısı">
         <i style="width:${w.pct}%"></i>
       </div>
       <div class="ctx-warmth-meta">
-        <span>Son tur: ${esc(w.elapsedText)}</span>
-        <span class="mono">${esc(w.remainText)}</span>
+        <span>Son tur: <em data-warmth-age>${esc(w.elapsedText)}</em></span>
+        <span class="mono" data-warmth-remain>${esc(w.remainText)}</span>
       </div>
     </div>`;
   };
@@ -626,11 +666,12 @@ export function contextInspectorHtml(s,opts={}){
   const warmthHtml=isTeamWarmth?renderTeamWarmth():renderSingleWarmth();
 
   const comp=ctx.compaction||{state:'idle',count:0};
-  const compSourceLabel={cli:'CLI otomatik',ledger:'Oturum defteri',recover:'Oturum yenileme'}[comp.source]||'Otomatik';
+  const compSourceLabel={cli:'CLI otomatik',ledger:'Oturum defteri',recover:'Oturum yenileme','cache-expiry':'60 dk önbellek sayacı'}[comp.source]||'Otomatik';
   const compAgentName=comp.agent?(s?.agents?.find(a=>a.id===comp.agent)?.name||''):'';
   const compTimeLabel=comp.lastDoneAt?new Date(comp.lastDoneAt).toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit'}):'';
   const compRunning=comp.state==='running';
-  const compDone=!compRunning&&comp.count>0;
+  const compUnsupported=comp.state==='unsupported';
+  const compDone=!compRunning&&!compUnsupported&&comp.count>0;
   const coldMembers=isTeamWarmth?ctx.memberWarmth.filter(x=>x.warmth.level==='cold'):[];
   const coldHint=isTeamWarmth&&coldMembers.length
     ?`${coldMembers.map(x=>x.roleTop).slice(0,2).join(', ')} soğudu; yeni turda önbellek yeniden ısıtılır.`
@@ -639,21 +680,25 @@ export function contextInspectorHtml(s,opts={}){
       :'');
   const canManualCompact=ctx.mode!=='normal'&&!ctx.activeRuns.length&&ctx.completedTurns>0;
 
-  const compactionHtml=`<div class="ctx-compact-box${compRunning?' is-running':compDone?' is-done':''}">
+  const compactionHtml=`<div class="ctx-compact-box${compRunning?' is-running':compDone?' is-done':compUnsupported?' is-warn':''}">
     <div class="ctx-compact-head">
       <span class="ctx-compact-title">${icon('layers')}<span>Otomatik sıkıştırma</span></span>
       ${compRunning
         ?`<span class="ctx-compact-badge is-running"><i class="ctx-pulse-dot"></i>Sıkıştırılıyor…</span>`
-        :compDone
-          ?`<span class="ctx-compact-badge is-done mono">Sıkıştırıldı · ${esc(compTimeLabel)} (${comp.count}×)</span>`
-          :`<span class="ctx-compact-badge is-ready">Otomatik hazır</span>`}
+        :compUnsupported
+          ?`<span class="ctx-compact-badge is-ready">Programatik destek yok</span>`
+          :compDone
+            ?`<span class="ctx-compact-badge is-done mono">Sıkıştırıldı · ${esc(compTimeLabel)} (${comp.count}×)</span>`
+            :`<span class="ctx-compact-badge is-ready">Otomatik hazır</span>`}
     </div>
     <div class="ctx-compact-desc">
       ${compRunning
         ?`${esc(compAgentName?compAgentName+' bağlamı sıkıştırıyor…':'Bağlam otomatik olarak sıkıştırılıyor…')} (${esc(compSourceLabel)})`
-        :compDone
-          ?`Kaynak: ${esc(compSourceLabel)}${compAgentName?' · '+esc(compAgentName):''}. Pencere dolduğunda tekrar otomatik çalışır.`
-          :`Bağlam penceresi doluluk sınırına yaklaştığında CLI otomatik sıkıştırma yapar (tampon %${Math.round(BUFFER_RATIO*1000)/10}).`}
+        :compUnsupported
+          ?esc(comp.reason||'Bu CLI aynı oturumda programatik sıkıştırmayı desteklemiyor; mevcut oturum korundu.')
+          :compDone
+            ?`Kaynak: ${esc(compSourceLabel)}${compAgentName?' · '+esc(compAgentName):''}. 60 dk önbellek sayacı veya pencere doluluğunda otomatik çalışır.`
+            :`Bağlam penceresi dolduğunda veya 60 dk önbellek sayacı bittiğinde otomatik sıkıştırma yapılır (tampon %${Math.round(BUFFER_RATIO*1000)/10}).`}
     </div>
     ${coldHint?`<div class="ctx-compact-cold-note">${esc(coldHint)}</div>`:''}
     ${canManualCompact?`<div class="ctx-compact-actions"><button type="button" class="ctx-compact-btn" data-action="sessionCompact" title="Mevcut geçmişi özetleyip temiz bir devam oturumu açar">${icon('sparkles')}<span>Şimdi özetle</span></button></div>`:''}
@@ -786,4 +831,44 @@ export function contextInspectorHtml(s,opts={}){
       <div class="ctx-bg-list">${bgHtml}</div>
     </section>
   </div>`;
+}
+
+// 1 saniyelik canlı geri sayım: Isınma kartı ve %50 altı sohbet uyarı şeridini anlık günceller.
+if(typeof document!=='undefined'&&typeof document.querySelectorAll==='function'){
+  const tickWarmth=()=>{
+    const now=Date.now();
+    document.querySelectorAll('[data-warmth-card][data-warmth-expires]').forEach(card=>{
+      const exp=Number(card.dataset.warmthExpires)||0;
+      if(!exp)return;
+      const running=card.dataset.warmthRunning==='1';
+      const w=computeCacheWarmth(exp-WARM_WINDOW_MS,{running,startedAt:running?exp-WARM_WINDOW_MS:0,now});
+      const cls=`is-${w.level}`;
+      const pill=card.querySelector('[data-warmth-pill]');
+      if(pill){pill.textContent=w.label;pill.className=`ctx-warmth-pill ${cls} mono`}
+      const bar=card.querySelector('[data-warmth-bar]');
+      if(bar){bar.className=`ctx-warmth-bar ${cls}`;bar.setAttribute('aria-valuenow',String(w.pct));const fill=bar.querySelector('i');if(fill)fill.style.width=w.pct+'%'}
+      const age=card.querySelector('[data-warmth-age]');
+      if(age)age.textContent=w.elapsedText;
+      const rem=card.querySelector('[data-warmth-remain]');
+      if(rem)rem.textContent=w.remainText;
+    });
+    document.querySelectorAll('[data-warmth-alert-host][data-warmth-expires]').forEach(host=>{
+      const exp=Number(host.dataset.warmthExpires)||0;
+      if(!exp){if(host.innerHTML)host.innerHTML='';return}
+      const w=computeCacheWarmth(exp-WARM_WINDOW_MS,{now});
+      const nextHtml=warmthAlertHtml(w);
+      if(!nextHtml){if(host.innerHTML)host.innerHTML='';return}
+      const curTitle=host.querySelector('[data-cwa-title]');
+      const curPct=host.querySelector('[data-cwa-pct]');
+      if(!curTitle||!curPct||host.dataset.warmthLevel!==w.level){
+        host.dataset.warmthLevel=w.level;
+        host.innerHTML=nextHtml;
+      }else{
+        curTitle.textContent=w.level==='cold'?'Önbellek soğudu (%0)':w.level==='cooling'?`Önbellek üşümeye başladı (%${w.pct} · ${w.remainText})`:`Önbellek yavaş yavaş soğumaya başlıyor (%${w.pct} · ${w.remainText})`;
+        curPct.textContent=`%${w.pct}`;
+      }
+    });
+  };
+  const wt=setInterval(tickWarmth,1000);
+  wt.unref?.();
 }

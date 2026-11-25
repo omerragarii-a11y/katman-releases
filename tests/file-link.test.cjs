@@ -47,3 +47,28 @@ test('findRepoFile ayıraç ve harf farkını tolere eder',async()=>{
   assert.equal(findRepoFile(files,'yok.js'),null);
   assert.equal(findRepoFile(null,'a.js'),null);
 });
+
+test('renderDiffPreviewHtml eklenen/silinen satırları, başlığı ve Git’te aç düğmesini modern biçimde üretir',async()=>{
+  const {renderDiffPreviewHtml,fileLink}=await load();
+  assert.match(fileLink('office.cjs'),/data-diff-hover="office\.cjs"/);
+  const diff=[
+    'diff --git a/office.cjs b/office.cjs',
+    'index 1111111..2222222 100644',
+    '--- a/office.cjs',
+    '+++ b/office.cjs',
+    '@@ -10,2 +10,3 @@',
+    ' const a = 1;',
+    '-const oldLine = true;',
+    '+const newLine = true;',
+    '+const extra = 2;'
+  ].join('\n');
+  const html=renderDiffPreviewHtml({name:'office.cjs',diffText:diff,isNew:false},'office.cjs');
+  assert.match(html,/<strong>office\.cjs<\/strong>/);
+  assert.match(html,/class="is-add">\+2<\/i>/);
+  assert.match(html,/class="is-del">-1<\/i>/);
+  assert.match(html,/class="hdp-line is-hunk"/);
+  assert.match(html,/class="hdp-line is-add">\+const newLine = true;<\/span>/);
+  assert.match(html,/class="hdp-line is-del">-const oldLine = true;<\/span>/);
+  assert.match(html,/data-action="gitFile"/);
+  assert.doesNotMatch(html,/diff --git/);
+});

@@ -8,5 +8,17 @@ function detect(folder){
  for(const [f,n,c] of [['compose.yaml','Servisleri başlat','docker compose up'],['docker-compose.yml','Servisleri başlat','docker compose up'],['Cargo.toml','Rust çalıştır','cargo run'],['go.mod','Go çalıştır','go run .'],['manage.py','Django başlat','python manage.py runserver']])if(fs.existsSync(path.join(folder,f)))add(n,c,f);
  return out;
 }
-module.exports={detect};
+// Katman'ın takım işinden sonra kendisi çalıştıracağı test komutu; bulunamazsa ''.
+const NPM_PLACEHOLDER=/no test specified/i;
+function testCommand(folder){
+ const has=f=>fs.existsSync(path.join(folder,f));
+ let pkg={};try{if(fs.statSync(path.join(folder,'package.json')).size<2097152)pkg=JSON.parse(fs.readFileSync(path.join(folder,'package.json'),'utf8'))}catch{}
+ const script=pkg?.scripts?.test;
+ if(typeof script==='string'&&script.trim()&&!NPM_PLACEHOLDER.test(script))return has('pnpm-lock.yaml')?'pnpm test':has('yarn.lock')?'yarn test':has('bun.lock')?'bun run test':'npm test';
+ if(has('Cargo.toml'))return 'cargo test';
+ if(has('go.mod'))return 'go test ./...';
+ if(has('pytest.ini')||has('conftest.py')||(has('pyproject.toml')&&/\[tool\.pytest/.test(fs.readFileSync(path.join(folder,'pyproject.toml'),'utf8'))))return 'python -m pytest';
+ return '';
+}
+module.exports={detect,testCommand};
 

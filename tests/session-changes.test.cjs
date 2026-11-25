@@ -73,12 +73,31 @@ test('izole git worktree oturumunda worktree içindeki tüm yeni değişiklikler
   assert.equal(changes[0].name, 'dist/gen.js');
 });
 
-test('editedPath / editedPaths satır farkı etiketlerini (+N -M) ve çoklu Codex yollarını doğru ayıklar', () => {
+test('editedPath / editedPaths satır farkı etiketlerini (+N -M), çift boşluklu proje klasörlerini ve çoklu Codex yollarını doğru ayıklar', async () => {
   assert.equal(editedPath('Edit · C:\\proje\\src\\a.js (+14 -3)', 'C:\\proje'), 'src/a.js');
   assert.equal(editedPath('Write · src/new.cjs (+80)', 'C:\\proje'), 'src/new.cjs');
+  assert.equal(
+    editedPath('Edit · C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\chat-view.js (+124 -12)', 'C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel'),
+    'ui/chat-view.js'
+  );
   assert.deepEqual(extractInlineDiff('Edit · src/a.js (+14 -3)'), { add: 14, del: 3 });
   assert.deepEqual(extractInlineDiff('Write · src/new.cjs (+80)'), { add: 80, del: 0 });
   assert.deepEqual(editedPaths('Edit · src/a.js, src/b.js', 'C:\\proje'), ['src/a.js', 'src/b.js']);
+
+  // Canlı tur sırasında git diff henüz gelmeden editedStats +N -M anında gösterilmeli
+  const { collectSessionChanges, changesDockHtml } = await loadChatView();
+  const liveItems = collectSessionChanges([{
+    edited: ['ui/chat-view.js'],
+    editedStats: { 'ui/chat-view.js': { add: 25, del: 4 } }
+  }], 'C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel');
+  assert.equal(liveItems.length, 1);
+  assert.equal(liveItems[0].add, 25);
+  assert.equal(liveItems[0].del, 4);
+  assert.equal(liveItems[0].noGit, false);
+  const dock = changesDockHtml({ project: 'C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel' }, { running: true, items: liveItems });
+  assert.match(dock, /1 dosya değişti/);
+  assert.match(dock, /\+25/);
+  assert.match(dock, /-4/);
 });
 
 test('liveDiff sağ paneli kapsamlı boş liste verildiğinde global repo diffini sızdırmaz', async () => {
@@ -110,9 +129,10 @@ test('buildChildCliEnv Electron ve iç içe CLI değişkenlerini temizler, UTF-8
 });
 
 test('tüm 4 motorda (Claude, Codex, Antigravity, OpenCode) başarısız araç çağrıları tutarlı raporlanır', () => {
-  const c1 = cliInfo({ engine: 'claude' }, { type: 'user', message: { content: [{ type: 'tool_result', is_error: true, content: 'Exit code 255 stopped 14704' }] } }, {});
+  const c1 = cliInfo({ engine: 'claude' }, { type: 'user', message: { content: [{ type: 'tool_result', is_error: true, content: '<tool_use_error>Exit code 255 stopped 14704</tool_use_error>' }] } }, {});
   assert.equal(c1[0].info.title, 'Araç başarısız');
   assert.match(c1[0].info.text, /Exit code 255/);
+  assert.doesNotMatch(c1[0].info.text, /tool_use_error/);
 
   const c2 = cliInfo({ engine: 'codex' }, { type: 'item.completed', item: { type: 'command_execution', command: 'dir missing', exit_code: 2, aggregated_output: 'not found' } }, {});
   assert.equal(c2[0].info.title, 'Araç başarısız');

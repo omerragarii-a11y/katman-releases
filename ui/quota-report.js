@@ -139,3 +139,94 @@ export function renderTurnQuotaPill(report, { id = '', open = false, now = Date.
     + `</div>`
   + `</details>`;
 }
+
+// Oturum boyunca tamamlanan tüm görevlerin / turların kota tüketimlerini (5 saatlik, Haftalık vb.) motor bazında toplar.
+export function aggregateSessionQuota(reports = []) {
+  const valid = (Array.isArray(reports) ? reports : []).filter(r => Array.isArray(r?.engines) && r.engines.length);
+  const byEng = new Map();
+  for (const rep of valid) {
+    for (const eng of rep.engines) {
+      if (!eng?.engine || !Array.isArray(eng.windows) || !eng.windows.length) continue;
+      let rec = byEng.get(eng.engine);
+      if (!rec) {
+        rec = {
+          engine: eng.engine,
+          name: eng.name || registry[eng.engine]?.name || eng.engine,
+          shortName: eng.shortName || registry[eng.engine]?.name || eng.engine,
+          windows: new Map()
+        };
+        byEng.set(eng.engine, rec);
+      }
+      for (const w of eng.windows) {
+        const key = String(w.key || w.id || w.label || '').trim();
+        if (!key) continue;
+        let wRec = rec.windows.get(key);
+        if (!wRec) {
+          wRec = {
+            key,
+            label: w.label || key,
+            shortLabel: w.shortLabel || w.label || key,
+            totalDelta: 0,
+            latestAfter: null,
+            resetsAt: null,
+            resetCount: 0
+          };
+          rec.windows.set(key, wRec);
+        }
+        if (w.reset) {
+          wRec.resetCount++;
+          if (Number.isFinite(w.after) && w.after > 0) wRec.totalDelta += Math.round(w.after);
+        } else if (Number.isFinite(w.delta) && w.delta > 0) {
+          wRec.totalDelta += Math.round(w.delta);
+        }
+        if (Number.isFinite(w.after)) wRec.latestAfter = Math.min(100, Math.max(0, Math.round(w.after)));
+        if (Number.isFinite(w.resetsAt)) wRec.resetsAt = w.resetsAt;
+      }
+    }
+  }
+  return {
+    turnsWithQuota: valid.length,
+    engines: [...byEng.values()].map(e => ({
+      engine: e.engine,
+      name: e.name,
+      shortName: e.shortName,
+      windows: [...e.windows.values()]
+    }))
+  };
+}
+
+export function renderSessionQuotaCard(reports = [], { title = 'Oturum kota tüketimi', now = Date.now() } = {}) {
+  const agg = aggregateSessionQuota(reports);
+  if (!agg.engines.length) return '';
+  const multi = agg.engines.length > 1;
+  const engHtml = agg.engines.map(eng => {
+    const rows = eng.windows.map(w => {
+      const tone = w.totalDelta >= 20 ? 'high' : w.totalDelta >= 8 ? 'med' : w.totalDelta > 0 ? 'low' : 'flat';
+      const pctBar = Math.min(100, Math.max(0, w.latestAfter ?? w.totalDelta));
+      const resetLeft = w.resetsAt ? shortResetLeft(w.resetsAt, now) : '';
+      return `<div class="sqc-win is-${tone}">`
+        + `<div class="sqc-win-top">`
+          + `<span class="sqc-win-lbl">${esc(w.label)}</span>`
+          + `<span class="sqc-win-vals mono">`
+            + `<strong class="sqc-delta is-${tone}">+%${w.totalDelta}</strong>`
+            + (w.latestAfter !== null ? `<small class="sqc-now">(%${w.latestAfter})</small>` : '')
+          + `</span>`
+        + `</div>`
+        + `<div class="sqc-bar"><i style="width:${pctBar}%"></i></div>`
+        + (resetLeft ? `<div class="sqc-win-sub mono">Sıfırlama: ${esc(resetLeft)}</div>` : '')
+      + `</div>`;
+    }).join('');
+    return `<div class="sqc-eng" data-sqc-engine="${esc(eng.engine)}">`
+      + (multi ? `<div class="sqc-eng-head">${mark(eng.engine)}<strong>${esc(eng.name)}</strong></div>` : '')
+      + `<div class="sqc-wins">${rows}</div>`
+    + `</div>`;
+  }).join('');
+
+  return `<div class="session-quota-card">`
+    + `<div class="sqc-head">`
+      + `<span class="sqc-title">${icon('gauge')}<span>${esc(title)}</span></span>`
+      + `<span class="sqc-meta mono">${agg.turnsWithQuota} tur</span>`
+    + `</div>`
+    + `<div class="sqc-body">${engHtml}</div>`
+  + `</div>`;
+}

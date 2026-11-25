@@ -1,4 +1,5 @@
 import {esc,icon,stamp,memberDisplay} from './shared.js';
+import {renderSessionQuotaCard} from './quota-report.js';
 const api=(op,p)=>window.katman.do(op,p);
 export function contextFor(t={}){
   return {files:[...(t.files||[])],folders:[...(t.folders||[])],plan:!!t.plan,goal:t.goal||''};
@@ -290,7 +291,7 @@ export function bindContext(host,ctx,fail,dropHost=host,opts={}){
     opts.pasteTarget.addEventListener('paste',e=>void pasteIntoContext(e,ctx,()=>draw(),fail));
   }
 }
-const duration=ms=>{const sec=Math.max(0,Math.floor(ms/1000));return Math.floor(sec/60)+' dk '+String(sec%60).padStart(2,'0')+' sn'};
+const duration=ms=>{const sec=Math.max(0,Math.floor((ms||0)/1000));const mins=Math.floor(sec/60);const remSec=String(sec%60).padStart(2,'0');if(mins<60)return mins+' dk '+remSec+' sn';const hrs=Math.floor(mins/60);return hrs+' sa '+String(mins%60).padStart(2,'0')+' dk '+remSec+' sn'};
 export function trace(s,target){
   const task=s.tasks.filter(t=>t.target===target&&s.feed.some(e=>e.task===t.id&&e.type==='turn-start')).at(-1);
   if(!task)return '';
@@ -315,9 +316,24 @@ function progress(s,id){
   const n=st=>tasks.filter(t=>st.includes(t.status)).length;
   return '<div class="activity-progress"><small>Bitti '+n(['Bitti'])+' · Çalışıyor '+n(['Yapılıyor','Kontrol'])+' · Bekliyor '+n(['Yapılacak','Beklemede'])+'</small></div>';
 }
+function sessionWorkBanner(s,id){
+  const tasks=(s.tasks||[]).filter(t=>t.target===id);
+  const completedMs=(s.feed||[]).filter(e=>e.type==='turn-end').reduce((sum,e)=>sum+Math.max(0,Number(e.durationMs)||0),0);
+  const team=(s.teams||[]).find(t=>t.id===id);
+  const memberIds=team?.members||[id];
+  const activeSinces=memberIds.map(k=>Number(s.busy?.[k]?.since)||0).filter(Boolean);
+  const liveStart=activeSinces.length?Math.min(...activeSinces):0;
+  const totalMs=completedMs+(liveStart?Math.max(0,Date.now()-liveStart):0);
+  if(!tasks.length&&!completedMs&&!liveStart)return '';
+  const timeHtml=liveStart
+    ?'<time data-since="'+liveStart+'" data-total="'+completedMs+'" data-compact-time="1">'+esc(compactDuration(totalMs))+'</time>'
+    :(completedMs>0?esc(compactDuration(completedMs)):'—');
+  return '<div class="session-worktime-card'+(liveStart?' is-live':'')+'"><span class="swt-lbl">'+icon('clock')+'<span>Toplam çalışma</span></span><strong class="swt-val mono">'+timeHtml+'</strong><small class="swt-sub">'+tasks.length+' görev'+(liveStart?' · akıyor':'')+'</small></div>';
+}
 export function roster(s,id,expanded=new Set(),mode=activityView()){
   const team=s.teams.find(t=>t.id===id),rows=mode==='detayli'?DETAIL_ROWS:SUMMARY_ROWS;
-  return (mode==='ozet'?progress(s,id):'')+(team?.members||[id]).map(key=>{
+  const quotaHtml=renderSessionQuotaCard((s.tasks||[]).filter(t=>t.target===id&&t.quotaReport).map(t=>t.quotaReport));
+  return sessionWorkBanner(s,id)+quotaHtml+(mode==='ozet'?progress(s,id):'')+(team?.members||[id]).map(key=>{
     const agent=s.agents.find(a=>a.id===key);
     if(!agent)return '';
     const md=memberDisplay(s,agent,team);
@@ -333,7 +349,7 @@ export function roster(s,id,expanded=new Set(),mode=activityView()){
       (recent.map(e=>'<div><small>'+new Date(e.time).toLocaleTimeString('tr')+' · '+esc(e.title)+'</small>'+(e.detail&&mode==='detayli'?'<p>'+esc(e.detail)+'</p>':e.detail?'<p>'+esc(String(e.detail).slice(0,140))+'</p>':'')+'</div>').join('')||'<small>Henüz işlem kaydı yok.</small>')+'</div></details>';
   }).join('');
 }
-const compactDuration=ms=>{const sec=Math.max(0,Math.floor((ms||0)/1000));return sec<60?sec+' sn':Math.floor(sec/60)+' dk '+String(sec%60).padStart(2,'0')+' sn'};
+const compactDuration=ms=>{const sec=Math.max(0,Math.floor((ms||0)/1000));if(sec<60)return sec+' sn';const mins=Math.floor(sec/60);const remSec=String(sec%60).padStart(2,'0');if(mins<60)return mins+' dk '+remSec+' sn';const hrs=Math.floor(mins/60);return hrs+' sa '+String(mins%60).padStart(2,'0')+' dk '+remSec+' sn'};
 if(typeof document!=='undefined'&&typeof document.querySelectorAll==='function'){const t=setInterval(()=>document.querySelectorAll('time[data-since]').forEach(el=>{const ms=Date.now()-Number(el.dataset.since)+Number(el.dataset.total||0);el.textContent=el.dataset.compactTime?compactDuration(ms):duration(ms)}),1000);t.unref?.()}
 const IMAGE_FILE_RE=/\.(png|jpe?g|webp|gif|bmp|ico|tiff?|avif)$/i;
 const thumbs=new Map();

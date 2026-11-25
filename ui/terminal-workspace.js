@@ -84,6 +84,7 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
   let shellMounted = false;
   let userClosedAll = false;
   let resizeObserver = null;
+  let fitFrame = 0;
   let gitPollTimer = null;
   let speechRec = null;
   let ctrlXPending = false;
@@ -246,7 +247,6 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
         brightWhite: '#ffffff'
       }
     });
-    terminal.open(host);
     // Fare ile tek tıkta aktif istem satırında imleci tıklanan konuma (kelime sağı dahil) taşı
     let clickStart = null;
     host.addEventListener('mousedown', ev => {
@@ -263,11 +263,11 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
       if (ev.ctrlKey || ev.shiftKey || ev.altKey || ev.metaKey) return;
       if (Math.hypot(ev.clientX - down.x, ev.clientY - down.y) > 4) return;
       if (Date.now() - down.t > 450) return;
-      if (terminal.modes?.mouseTrackingMode && terminal.modes.mouseTrackingMode !== 'none') return;
+      if (usesNativeTerminalInput(terminal)) return;
       const clientX = ev.clientX;
       const clientY = ev.clientY;
       setTimeout(() => {
-        if (terminal.hasSelection()) return;
+        if (!host.isConnected || usesNativeTerminalInput(terminal) || terminal.hasSelection()) return;
         const buf = terminal.buffer?.active;
         if (!buf || buf.viewportY !== buf.baseY) return;
         const cell = mouseEventToTerminalCell(terminal, host, { clientX, clientY });
@@ -280,6 +280,7 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
       }, 0);
     });
     terminal.attachCustomKeyEventHandler(ev => {
+      if (usesNativeTerminalInput(terminal)) return true;
       if (ev.key === 'Enter' && ev.shiftKey && !ev.ctrlKey && !ev.altKey && !ev.metaKey) {
         if (ev.type === 'keydown' && !ev.isComposing) {
           ev.preventDefault();
@@ -311,30 +312,51 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
       return true;
     });
     terminal.onData(data => {
-      const cleaned = String(data).replace(/\x1b\[[IO]/g, '');
-      if (!cleaned) return;
-      void api('termwrite', { id: sessionId, data: cleaned }).catch(e => toast(errorMsg(e)));
+      if (data) void api('termwrite', { id: sessionId, data }).catch(e => toast(errorMsg(e)));
     });
-    if (buffers.has(sessionId)) {
-      terminal.write(buffers.get(sessionId));
-      buffers.delete(sessionId);
-    }
-    const entry = { host, terminal };
+    const entry = { host, terminal, opened: false, ptyGrid: grid || null };
     views.set(sessionId, entry);
     return entry;
   }
 
+  function usesNativeTerminalInput(terminal) {
+    const mouse = terminal?.modes?.mouseTrackingMode;
+    return terminal?.buffer?.active?.type === 'alternate' || Boolean(mouse && mouse !== 'none');
+  }
+
+  function scheduleFit() {
+    if (fitFrame) return;
+    fitFrame = requestAnimationFrame(() => {
+      fitFrame = 0;
+      fitAll();
+    });
+  }
+
   function fitAll() {
     if (!isVisible()) return;
-    for (const [id, { host, terminal }] of views) {
-      if (!host.isConnected || host.offsetParent === null) continue;
+    for (const [id, entry] of views) {
+      const { host, terminal } = entry;
+      if (!host.isConnected || !host.clientWidth || !host.clientHeight) continue;
+      if (!entry.opened) {
+        terminal.open(host);
+        entry.opened = true;
+        resizeObserver?.observe(host);
+      }
       const dim = terminal._core?._renderService?.dimensions?.css?.cell;
       if (!dim?.width || !dim?.height) continue;
-      const cols = Math.max(16, Math.floor((host.clientWidth - 10) / dim.width));
-      const rows = Math.max(4, Math.floor((host.clientHeight - 2) / dim.height));
-      if (terminal.cols !== cols || terminal.rows !== rows) {
-        terminal.resize(cols, rows);
-        void api('termsize', { id, cols, rows }).catch(() => { });
+      const cols = Math.max(16, Math.min(500, Math.floor((host.clientWidth - 10) / dim.width)));
+      const rows = Math.max(4, Math.min(200, Math.floor((host.clientHeight - 2) / dim.height)));
+      if (terminal.cols !== cols || terminal.rows !== rows) terminal.resize(cols, rows);
+      if (entry.ptyGrid?.cols !== cols || entry.ptyGrid?.rows !== rows) {
+        const grid = { cols, rows };
+        entry.ptyGrid = grid;
+        void api('termsize', { id, ...grid }).catch(() => {
+          if (entry.ptyGrid === grid) entry.ptyGrid = null;
+        });
+      }
+      if (buffers.has(id)) {
+        terminal.write(buffers.get(id));
+        buffers.delete(id);
       }
     }
   }
@@ -447,6 +469,7 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
   function disposeSessionView(sessionId) {
     const v = views.get(sessionId);
     if (v) {
+      resizeObserver?.unobserve(v.host);
       v.terminal.dispose();
       v.host.remove();
       views.delete(sessionId);
@@ -868,10 +891,9 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
     populateLaunchOptions();
     bindShellEvents();
 
-    resizeObserver = new ResizeObserver(() => {
-      requestAnimationFrame(fitAll);
-    });
+    resizeObserver = new ResizeObserver(scheduleFit);
     resizeObserver.observe(container.querySelector('#terminal'));
+    void document.fonts?.ready.then(scheduleFit);
   }
 
   function populateModelAndEffortOptions() {
@@ -1172,6 +1194,7 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
     const stage = container.querySelector('#terminal');
     if (!stage) return;
     const ws = activeWorkspace();
+    const focusedTerminal = [...views.values()].find(({ host }) => host.contains(document.activeElement));
 
     const scrollState = new Map();
     for (const [id, { host, terminal }] of views) {
@@ -1214,6 +1237,7 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
         else if (st && Number.isFinite(st.line)) terminal.scrollToLine(st.line);
         terminal.refresh(0, terminal.rows - 1);
       }
+      if (focusedTerminal?.host.isConnected && document.activeElement === document.body) focusedTerminal.terminal.focus();
     };
 
     if (ui.maximizedPaneId) {
@@ -1265,7 +1289,7 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
         const ratio = Math.min(82, Math.max(18, (pos / total) * 100));
         node.ratio = ratio;
         firstSlot.style.flex = `0 0 calc(${ratio}% - 3px)`;
-        requestAnimationFrame(fitAll);
+        scheduleFit();
       };
 
       const onUp = () => {
@@ -1274,7 +1298,7 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
         gutter.removeEventListener('pointerup', onUp);
         gutter.removeEventListener('pointercancel', onUp);
         renderSidebarTree();
-        requestAnimationFrame(fitAll);
+        scheduleFit();
       };
 
       gutter.addEventListener('pointermove', onMove);
@@ -1300,6 +1324,16 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
       chips.push(`<span class="tw-plugin-chip is-sky">⎇ git:${esc(ui.git.branch || 'HEAD')}</span>`);
     }
     return chips.join('');
+  }
+
+  function renderPluginBar(bar, pane) {
+    bar.innerHTML = `
+      <button type="button" class="tw-plugin-toggle" aria-expanded="${pane.pluginOpen}">
+        <span>${pane.pluginOpen ? '▾' : '▸'}</span>
+        <span>plugin panel ${pane.pluginOpen ? 'visible' : 'hidden'} · ctrl+x ctrl+a or click to ${pane.pluginOpen ? 'hide' : 'show'}</span>
+      </button>
+      ${pane.pluginOpen ? `<div class="tw-plugin-chips">${installedPluginChips()}</div>` : ''}
+    `;
   }
 
   function renderPaneCard(pane, ws) {
@@ -1379,16 +1413,12 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
     // 3. Plugin / Araç Şeridi
     const pluginBar = document.createElement('div');
     pluginBar.className = 'tw-plugin-bar';
-    pluginBar.innerHTML = `
-      <button type="button" class="tw-plugin-toggle">
-        <span>${pane.pluginOpen ? '▾' : '▸'}</span>
-        <span>plugin panel ${pane.pluginOpen ? 'visible' : 'hidden'} · ctrl+x ctrl+a or click to ${pane.pluginOpen ? 'hide' : 'show'}</span>
-      </button>
-      ${pane.pluginOpen ? `<div class="tw-plugin-chips">${installedPluginChips()}</div>` : ''}
-    `;
-    pluginBar.querySelector('.tw-plugin-toggle').addEventListener('click', () => {
+    renderPluginBar(pluginBar, pane);
+    pluginBar.addEventListener('click', e => {
+      if (!e.target.closest('.tw-plugin-toggle')) return;
       pane.pluginOpen = !pane.pluginOpen;
-      renderStage();
+      renderPluginBar(pluginBar, pane);
+      pluginBar.querySelector('.tw-plugin-toggle')?.focus();
     });
 
     // 4. Rich Multiline Input (Ctrl+G ile açılır/kapanır)
@@ -1981,7 +2011,7 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
     el.classList.toggle('is-hidden', !ui.sidebarOpen);
     if (forceTab && ui.sidebarOpen) switchSidebarTab(forceTab);
     updateFooterUI();
-    requestAnimationFrame(fitAll);
+    scheduleFit();
   }
 
   function switchSidebarTab(tab) {
@@ -2001,7 +2031,7 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
     const drawer = container.querySelector('#twGitDrawer');
     if (drawer) drawer.hidden = !ui.gitDrawerOpen;
     if (ui.gitDrawerOpen) void refreshGitSummary();
-    requestAnimationFrame(fitAll);
+    scheduleFit();
   }
 
   function toggleRichInput() {
@@ -2338,6 +2368,8 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
     // Global kısayollar (yalnızca terminal sayfası açıkken; capture fazında xterm'den önce yakalar)
     window.addEventListener('keydown', e => {
       if (!isVisible()) return;
+      const terminal = views.get(activePane()?.sessionId)?.terminal;
+      if (e.target.closest?.('.tw-xterm-host') && usesNativeTerminalInput(terminal)) return;
       const key = e.key.toLowerCase();
 
       if ((e.ctrlKey || e.metaKey) && key === 'x') {
@@ -2352,7 +2384,8 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
         const p = activePane();
         if (p) {
           p.pluginOpen = !p.pluginOpen;
-          renderStage();
+          const bar = views.get(p.sessionId)?.host.closest('.tw-pane-card')?.querySelector('.tw-plugin-bar');
+          if (bar) renderPluginBar(bar, p);
         }
         return;
       }
@@ -2382,7 +2415,7 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
     }, true);
 
     window.addEventListener('resize', () => {
-      if (isVisible()) requestAnimationFrame(fitAll);
+      if (isVisible()) scheduleFit();
     });
   }
 
@@ -2433,8 +2466,10 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
       } else {
         const p = activePane();
         if (p && p.sessionId === 'shell' && !(appState?.terminals || []).some(t => t.id === 'shell' && !t.closed)) {
-          const grid = measurePaneGrid(p.id);
-          pendingGrids.set('shell', grid);
+          renderStage();
+          fitAll();
+          const entry = views.get('shell');
+          const grid = entry?.opened ? { cols: entry.terminal.cols, rows: entry.terminal.rows } : measurePaneGrid(p.id);
           await api('terminal', { id: 'shell', cwd: currentTermCwd(), ...grid }).catch(e => toast(errorMsg(e)));
           appState = await api('state').catch(() => appState);
         }
@@ -2492,12 +2527,12 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
 
     onData({ id, data }) {
       const v = views.get(id);
-      if (v) v.terminal.write(data);
+      if (v?.opened) v.terminal.write(data);
       else buffers.set(id, ((buffers.get(id) || '') + data).slice(-120000));
     },
 
     fit() {
-      requestAnimationFrame(fitAll);
+      scheduleFit();
     },
 
     reset() {
@@ -2506,6 +2541,7 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
       clearInterval(gitPollTimer);
       gitPollTimer = null;
       for (const v of views.values()) {
+        resizeObserver?.unobserve(v.host);
         v.terminal.dispose();
         v.host.remove();
       }

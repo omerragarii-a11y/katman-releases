@@ -20,8 +20,6 @@ const PROMPT_PATTERNS = [
 
 // Yalnızca TUI istem satırları (sahte ters-video imleç araması için sıkı eşleşme).
 const TUI_PROMPT_RE = /^[\s\u00a0]*[│┃|]?[\s\u00a0]*[❯›>][\s\u00a0]/;
-// TUI durum çubuğu / ayırıcı çizgi satırları (park edilmiş VT imleci buralarda düzenleme yapmamalı).
-const TUI_CHROME_RE = /^[\s\u00a0]*[─━═╭╮╰╯├┤┬┴┼▸▾●◆◇]/;
 
 export function arrowSeq(dir, count, appCursorKeys = false) {
   const n = Math.max(0, Math.floor(Number(count) || 0));
@@ -123,7 +121,7 @@ function countStepsAcrossRows(buf, cols, r1, c1, r2, c2) {
 
 function resolveActivePromptContext(terminal, targetAbsRow) {
   const buf = terminal?.buffer?.active;
-  if (!buf) return null;
+  if (!buf || buf.type === 'alternate') return null;
   const cols = terminal.cols || 80;
   const absCursorY = buf.baseY + buf.cursorY;
   const cursorX = buf.cursorX;
@@ -135,8 +133,8 @@ function resolveActivePromptContext(terminal, targetAbsRow) {
     const rawTop = topLine ? topLine.translateToString(false) : '';
     const promptStart = promptStartColOf(rawTop);
     if (absCursorY === bounds.top && cursorX < promptStart) return null;
-    // Prompt öneki yoksa ve satır TUI çerçeve/durum çizgisiyle başlıyorsa park edilmiş VT imlecidir
-    if (promptStart === 0 && TUI_CHROME_RE.test(rawTop)) return null;
+    // Kabuk istemi tanınmadığında tıklama veya seçimden tuş dizisi üretme.
+    if (promptStart === 0) return null;
     const bottomLine = buf.getLine(bounds.bottom);
     const rawBottom = bottomLine ? bottomLine.translateToString(false) : '';
     const bottomEnd = editableEndColOf(rawBottom, absCursorY === bounds.bottom ? cursorX : 0);
@@ -277,11 +275,10 @@ export function mouseEventToTerminalCell(terminal, host, ev) {
   if (!rect.width || !rect.height) return null;
   const relX = ev.clientX - rect.left;
   const relY = ev.clientY - rect.top;
-  if (relX < -4 || relY < 0 || relX > rect.width + 24 || relY > rect.height) return null;
+  if (relX < 0 || relY < 0 || relX > rect.width || relY >= rect.height) return null;
 
-  const dim = terminal._core?._renderService?.dimensions?.css?.cell;
-  const cellW = dim?.width > 1 ? dim.width : (rect.width / Math.max(1, terminal.cols));
-  const cellH = dim?.height > 1 ? dim.height : (rect.height / Math.max(1, terminal.rows));
+  const cellW = rect.width / Math.max(1, terminal.cols);
+  const cellH = rect.height / Math.max(1, terminal.rows);
   if (!cellW || !cellH) return null;
 
   // Yatayda en yakın karakter sınırına yuvarla (harfin sağ yarısına tıklayınca sonrasına konumlan)

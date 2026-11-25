@@ -24,7 +24,7 @@ import { renderLiveSessionsPanel, renderOfficeFlowHtml, resetLiveCarouselState }
 import { initGlobalImageCopy } from './image-copy.js';
 import { detectLanguage, fileBadgeHtml, smartTemplateFor, highlightCode, lineNumbersHtml, cursorLineCol, renderFileHeader, renderCodeView } from './code-editor.js';
 import { verifyBadge } from './verify.js';
-import { reportFiles, findRepoFile } from './file-link.js';
+import { reportFiles, findRepoFile, initGlobalDiffHover } from './file-link.js';
 import { todoPanel, todoProgress, todoDockHtml, resolveNormalTodoDock, resolveAgentTodoDock } from './todos.js';
 import { busyRun, queueList, sendButton } from './queue.js';
 import { tickQuota } from './resume.js';
@@ -223,7 +223,17 @@ function nav() {
   for (const b of document.querySelectorAll('.nav-bottom [data-page]')) b.classList.toggle('active', b.dataset.page === page);
   $('#workspaceName').textContent = s.projects?.find(p => p.folder === s.project)?.name || s.project.split(/[\\/]/).pop(); $('#crumb').textContent = names[page];
   if (s.appVersion) { const vb = $('#appVersionBadge'); if (vb) vb.textContent = 'v' + s.appVersion; document.title = 'Katman v' + s.appVersion + ' · Ajan Ofisi'; }
-  $('#bellCount').classList.toggle('on', s.feed.some(f => f.time > Number(localStorage.getItem('notices:' + s.project) || 0) && ['done', 'question', 'error'].includes(f.type)) || engineUpdates().some(([k, e]) => localStorage.getItem('update:' + k) !== e.availableUpdate)); $('#motorDot').className = 'dot ' + (Object.values(s.engines).some(e => e.installed) ? '' : 'off');
+  const appUp = s.appUpdate?.available ? s.appUpdate : null;
+  const upBtn = $('#appUpdateBtn');
+  if (upBtn) {
+    upBtn.hidden = !appUp;
+    if (appUp) {
+      upBtn.innerHTML = icon('arrow-up-circle') + '<span>Katman ' + esc(appUp.label || ('v' + appUp.version)) + ' · Güncelle</span>';
+      upBtn.title = 'Yeni Katman sürümünü akıllı güncelleme ile kur (' + (appUp.installerPath || '') + ')';
+    }
+  }
+  const hasUnseenAppUpdate = Boolean(appUp && localStorage.getItem('katmanUpdateSeen') !== appUp.key);
+  $('#bellCount').classList.toggle('on', hasUnseenAppUpdate || s.feed.some(f => f.time > Number(localStorage.getItem('notices:' + s.project) || 0) && ['done', 'question', 'error'].includes(f.type)) || engineUpdates().some(([k, e]) => localStorage.getItem('update:' + k) !== e.availableUpdate)); $('#motorDot').className = 'dot ' + (Object.values(s.engines).some(e => e.installed) ? '' : 'off');
 }
 let splashHold = Boolean(document.getElementById('katmanSplash'));
 function render(force) {
@@ -1118,7 +1128,7 @@ function renderNormalChat(force) {
   const running = !!nc && (s.normalChatRunning || []).includes(nc.id);
   const doneMsgs = nc ? (nc.messages || []).filter(m => !m.running) : [];
   const liveMsg = nc ? (nc.messages || []).findLast(m => m.role === 'assistant' && m.running) : null;
-  const structKey = JSON.stringify([nc?.id || '', nc?.title, nc?.engine, nc?.model, nc?.effort, nc?.fast, nc?.webMode, nc?.cliMode, nc?.instruction, nc?.disabled || [], nc?.worktree, running, nc?.quotaWait?.until || 0, !!nc?.quotaWait?.checking, nc?.quotaWait?.tries || 0, nc?.bgWait?.since || 0, nc?.bgWait?.tries || 0, doneMsgs.length, doneMsgs.at(-1)?.id, doneMsgs.at(-1)?.text?.length, doneMsgs.at(-1)?.error, (nc?.queue || []).map(q => q.id), list.length, Object.entries(s.engines || {}).map(([k, v]) => [k, v?.installed, v?.models?.length, v?.mcp?.length, v?.skills?.length, v?.plugins?.length])]);
+  const structKey = JSON.stringify([nc?.id || '', nc?.title, nc?.engine, nc?.model, nc?.effort, nc?.fast, nc?.webMode, nc?.cliMode, nc?.instruction, nc?.disabled || [], nc?.worktree, running, nc?.quotaWait?.until || 0, !!nc?.quotaWait?.checking, nc?.quotaWait?.tries || 0, nc?.bgWait?.since || 0, nc?.bgWait?.tries || 0, doneMsgs.length, doneMsgs.at(-1)?.id, doneMsgs.at(-1)?.text?.length, doneMsgs.at(-1)?.error, doneMsgs.at(-1)?.edited?.length || 0, (doneMsgs.at(-1)?.sessionChanges || []).map(c => `${c.name}:${c.add}:${c.del}`), (nc?.queue || []).map(q => q.id), list.length, Object.entries(s.engines || {}).map(([k, v]) => [k, v?.installed, v?.models?.length, v?.mcp?.length, v?.skills?.length, v?.plugins?.length])]);
   const memFootprintKey = Object.entries(s.engines || {}).map(([k, v]) => [k, (v?.footprint?.memoryFiles || []).reduce((a, f) => a + (f.bytes || 0), 0), v?.footprint?.skillsHeaderTokens || 0]);
   const liveKey = JSON.stringify([structKey, memFootprintKey, liveMsg?.steps?.length, liveMsg?.liveStatus?.text, liveMsg?.liveFocus?.text, liveMsg?.context?.updatedAt, nc?.lastContext?.updatedAt, nc?.compaction?.state, nc?.compaction?.count, nc?.compaction?.time, nc?.activeBg?.id, nc?.activeBg?.status, nc?.activeBg?.output?.length, (liveMsg?.todos?.items || []).map(t => [t.text, t.status]), (nc?.messages || []).map(m => [m.edited?.length, m.sessionChanges]), s.liveDiff?.time]);
   if (!force && lastNormalStruct === structKey && $('#normalComposer') && $('#normalComposer').dataset.normalId === (nc?.id || '')) {
@@ -1230,7 +1240,7 @@ function chat(force) {
   const lockedSolo = team ? soloMembers.get(key) || '' : '';
   const consultOn = team ? Boolean(soloConsultMap.get(key)) : false;
   const memFootprintKey = Object.entries(s.engines || {}).map(([ek, v]) => [ek, (v?.footprint?.memoryFiles || []).reduce((a, f) => a + (f.bytes || 0), 0), v?.footprint?.skillsHeaderTokens || 0]);
-  const k = JSON.stringify([chatId, session, lockedSolo, consultOn, memFootprintKey, s.sessions, view.feed.at(-1)?.id, view.reports.some(r => r.memoryPending), msgs.length, s.running, s.busy, s.decisions.map(d => d.status), s.reports.length, s.tasks.filter(t => t.quotaWait || t.queued).map(t => [t.id, t.quotaWait?.until, !!t.quotaWait?.checking, t.quotaWait?.tries, t.queued, t.status]), s.agents.map(a => [a.name, a.model, a.engine, a.effort, a.enabled, a.disabled || [], a.look, a.color, a.gender, a.details]), s.teams]);
+  const k = JSON.stringify([chatId, session, lockedSolo, consultOn, memFootprintKey, s.sessions, view.feed.at(-1)?.id, view.reports.some(r => r.memoryPending), msgs.length, s.running, s.busy, s.decisions.map(d => d.status), s.reports.length, view.tasks.filter(t => t.target === chatId && (t.session || '') === (session || '') && !(view.running || []).includes(t.id)).slice(-3).map(t => [t.id, t.edited?.length || 0, (t.sessionChanges || []).map(c => `${c.name}:${c.add}:${c.del}`)]), s.tasks.filter(t => t.quotaWait || t.queued).map(t => [t.id, t.quotaWait?.until, !!t.quotaWait?.checking, t.quotaWait?.tries, t.queued, t.status]), s.agents.map(a => [a.name, a.model, a.engine, a.effort, a.enabled, a.disabled || [], a.look, a.color, a.gender, a.details]), s.teams]);
   const activeTask = view.tasks.find(t => (view.running || []).includes(t.id) && t.target === chatId && (t.session || '') === (session || '')) || null;
   const activeTaskItems = activeTask ? collectSessionChanges([activeTask], view.project) : [];
   const isChatRunning = Boolean(busyRun(view, chatId) || Object.keys(view.busy || {}).length);
@@ -2445,6 +2455,8 @@ const selectedNotifs = new Set();
 const selectedInbox = new Set();
 function notifications() {
   const updates = engineUpdates();
+  const appUp = s.appUpdate?.available ? s.appUpdate : null;
+  if (appUp?.key) localStorage.setItem('katmanUpdateSeen', appUp.key);
   for (const [key, engine] of updates) localStorage.setItem('update:' + key, engine.availableUpdate);
   localStorage.setItem('notices:' + s.project, Date.now()); nav();
   const notifTypes = ['done', 'question', 'error'];
@@ -2479,7 +2491,11 @@ function notifications() {
       ${open ? '<div class="notif-card-foot">' + open + '</div>' : ''}
     </div>`;
   }).join('');
+  const appUpdateCard = appUp
+    ? `<div class="notif-card"><div class="feedrow"><div class="event-icon">${icon('arrow-up-circle')}</div><div class="grow"><b>Katman yeni sürümü hazır</b><small class="mono">v${esc(appUp.currentVersion || s.appVersion || '')} → ${esc(appUp.label || ('v' + appUp.version))}</small></div>${btn('installAppUpdate', 'Şimdi güncelle', 'download', 'primary mini')}</div></div>`
+    : '<small class="muted">Katman güncel (v' + esc(s.appVersion || '') + ').</small>';
   modal('Bildirimler', `<div class="fields">
+    <section class="notif-section"><div class="notif-section-head"><span>Katman uygulaması</span><span>${appUp ? 1 : 0}</span></div>${appUpdateCard}</section>
     <section class="notif-section"><div class="notif-section-head"><span>Motor güncellemeleri</span><span>${updates.length}</span></div>${cards || '<small class="muted">Yeni sürüm bildirimi yok.</small>'}</section>
     <section class="notif-section"><div class="notif-section-head"><span>Proje bildirimleri</span><span>${allNotifs.length}</span></div>${bulkBar}${activity || '<small class="muted">Bu projede henüz bildirim yok.</small>'}</section>
   </div>`, btn('close', 'Kapat'), null, { kind: 'notifications', glyph: 'bell' });
@@ -2579,9 +2595,9 @@ async function dispatch(action, d) {
     }).join('');
     const scopeChoices = canProjectOnly
       ? '<div class="fields" style="gap:8px;margin-top:4px">'
-        + '<label class="checkrow"><input type="radio" name="deleteScope" value="project" checked><span><b>Yalnız bu projeden kaldır</b><small style="display:block">Diğer projelerdeki profil ve takımlar korunur.</small></span></label>'
-        + '<label class="checkrow"><input type="radio" name="deleteScope" value="global"><span><b>Tüm projelerden kalıcı sil</b><small style="display:block">Başka projelerde lider olduğu takımlarda lider otomatik devredilir veya tek üyeli takım kaldırılır.</small></span></label>'
-        + '</div>'
+      + '<label class="checkrow"><input type="radio" name="deleteScope" value="project" checked><span><b>Yalnız bu projeden kaldır</b><small style="display:block">Diğer projelerdeki profil ve takımlar korunur.</small></span></label>'
+      + '<label class="checkrow"><input type="radio" name="deleteScope" value="global"><span><b>Tüm projelerden kalıcı sil</b><small style="display:block">Başka projelerde lider olduğu takımlarda lider otomatik devredilir veya tek üyeli takım kaldırılır.</small></span></label>'
+      + '</div>'
       : '';
     const scope = !canProjectOnly && entry.scope === 'global' ? ' Tüm projeler etkilenir.' : '';
     const message = isAgent
@@ -2612,6 +2628,14 @@ async function dispatch(action, d) {
   if (action === 'assignedTask') { if (s.teams.find(t => t.id === id)?.workspace) apply(await api('openTeamProject', { id })); return forms('task', s, null, floor, { target: id }) }
   if (action === 'inspect') return inspectAgent(id);
   if (action === 'notifications') return notifications();
+  if (action === 'installAppUpdate') {
+    if ($('#modal').open) $('#modal').close();
+    try {
+      await api('installAppUpdate');
+      toast('Katman güncelleyici başlatıldı.');
+    } catch (err) { toast(errorMsg(err)) }
+    return;
+  }
   if (action === 'inbox') return displayInbox();
   if (action === 'scan') { await api('scan'); toast('Yerel motorlar ve model listeleri taranıyor.'); return }
   if (action === 'decisionFilter') { decisionFilter = id || 'all'; return records() }
@@ -3133,6 +3157,7 @@ document.body.classList.remove('dir-closed');
 for (const node of document.querySelectorAll('[data-ico]')) node.style.setProperty('--icon', `url('../node_modules/lucide/icons/${node.dataset.ico}.svg')`);
 initTools({ api, toast, rerender: () => { if (page === 'motors') render(true) } });
 initGlobalImageCopy({ api, toast });
+initGlobalDiffHover({ api });
 window.katman.onState(apply); apply(await api('state'));
 void loadRepo();
 splash.ready();

@@ -3,6 +3,7 @@ const fs=require('node:fs');
 const {engines,execute,activityKind,FALLBACK_MODELS}=require('./engine.cjs');
 const {editedPath,editedPaths,extractInlineDiff}=require('./office.cjs');
 const {quotaHit,nextWait,QUOTA_POLL_MS}=require('./quota.cjs');
+const memory=require('./memory.cjs');
 
 const LIVE_THROTTLE_MS=250;
 const MAX_QUEUED=20;
@@ -576,12 +577,18 @@ class NormalChatManager{
     this.changed();
 
     const workdir=this.workdir(chat);
+    const projectRoot=this.getState().project||workdir;
+    const memState=projectRoot?memory.read(projectRoot):{active:false};
+    const injected=!resuming&&memState.active?memory.inject(projectRoot,text):{text:'',ids:[],tokens:0};
+    if(injected.ids.length){try{memory.record(projectRoot,injected.ids)}catch{}}
+    const memGuide=memState.active?memory.guidance(projectRoot):'';
     const buildPrompt=(useHistory)=> {
       const history=useHistory?compactHistory(chat.messages,Math.max(0,chat.messages.length-2)):'';
       const todoHint=!resuming&&String(text||'').trim().length>20?'For any multi-step coding, debugging, or analysis task, ALWAYS start by creating a concise 3-6 step Turkish checklist using your native todo tool (TodoWrite, TaskCreate/TaskUpdate, update_steps, todo_list, todowrite) and update each step (in_progress -> completed) as you work. If no native todo tool exists, include a compact markdown checklist (- [ ] / - [~] / - [x]) in your progress updates. Skip only for trivial one-line questions.':'';
       const narrateHint=!resuming&&String(text||'').trim().length>20?'During multi-step work, briefly write 1-2 short Turkish sentences between tool calls whenever you finish a phase or switch focus (e.g. what you found, what you finished, what you are doing next) so the user can follow progress live.':'';
       const syncBgHint='You are running in non-interactive headless mode: NEVER end your turn while a build, test, or command is still running in the background (the chat cannot wake up on its own after you finish your turn). Always wait synchronously or poll until commands finish, and report the actual final result in the same turn.';
       return [
+        injected.text,
         chat.instruction?'Session instruction from the user (always apply): '+chat.instruction:'',
         syncBgHint,
         todoHint,
@@ -706,9 +713,10 @@ class NormalChatManager{
       let recovered=false;
       try{
         for(;;){
-          const sysHint=!resuming&&String(text||'').trim().length>15
+          const workflowHint=!resuming&&String(text||'').trim().length>15
             ?'KATMAN WORKFLOW RULES: (1) For any multi-step coding, debugging, or analysis task, ALWAYS create a concise 3-6 step Turkish checklist right away using your native todo tool (TodoWrite or TaskCreate/TaskUpdate) and update each step (in_progress -> completed) as you go. (2) Between major tool phases, write 1-2 short Turkish sentences updating the user on what you found/finished and what is next. (3) Headless mode: NEVER end your turn leaving a build/test/command running in the background; wait synchronously until it finishes and report the actual result.'
             :'';
+          const sysHint=[workflowHint,memGuide].filter(Boolean).join(' ');
           const spec={
             engine:chat.engine,
             model:chat.model,

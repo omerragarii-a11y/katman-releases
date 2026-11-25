@@ -17,8 +17,151 @@ export function projectRel(path,root){
 }
 
 export function fileLink(rel,label=rel){
-  return '<button type="button" class="file-link" data-action="gitFile" data-name="'+esc(rel)+'" title="Git sayfasında farkı aç">'+
+  return '<button type="button" class="file-link" data-action="gitFile" data-name="'+esc(rel)+'" data-diff-hover="'+esc(rel)+'" aria-label="Git sayfasında farkı aç">'+
     icon('git-compare')+'<code>'+esc(label)+'</code></button>';
+}
+
+const MAX_PREVIEW_LINES=120;
+const GIT_META_RE=/^(diff --git |index [0-9a-f]+\.\.[0-9a-f]+|old mode |new mode |new file mode |deleted file mode |similarity index |rename from |rename to |--- |\+\+\+ )/;
+
+export function renderDiffPreviewHtml(res,rel){
+  const norm=slash(rel||res?.name||'');
+  const base=norm.split('/').at(-1)||norm;
+  const dir=norm.includes('/')?norm.slice(0,norm.lastIndexOf('/')):'';
+  const rawLines=String(res?.diffText||'').replace(/\r\n/g,'\n').split('\n');
+  const codeLines=rawLines.filter(l=>!GIT_META_RE.test(l));
+  while(codeLines.length&&!codeLines[codeLines.length-1].trim())codeLines.pop();
+
+  let add=0,del=0;
+  for(const l of codeLines){
+    if(l.startsWith('+'))add++;
+    else if(l.startsWith('-'))del++;
+  }
+  const hasRealDiff=codeLines.some(l=>l.startsWith('+')||l.startsWith('-')||l.startsWith('@@'));
+  const shown=codeLines.slice(0,MAX_PREVIEW_LINES);
+  const more=Math.max(0,codeLines.length-shown.length);
+
+  const statHtml=res?.isNew
+    ?'<span class="hdp-pill is-new">Yeni dosya</span>'+(add?'<span class="hdp-stat"><i class="is-add">+'+add+'</i></span>':'')
+    :(add||del
+      ?'<span class="hdp-stat">'+(add?'<i class="is-add">+'+add+'</i>':'')+(del?'<i class="is-del">-'+del+'</i>':'')+'</span>'
+      :'');
+
+  const bodyHtml=hasRealDiff
+    ?'<pre class="hdp-code">'+shown.map(line=>{
+      const cls=line.startsWith('@@')?'is-hunk':line.startsWith('+')?'is-add':line.startsWith('-')?'is-del':'is-ctx';
+      return '<span class="hdp-line '+cls+'">'+esc(line||' ')+'</span>';
+    }).join('')+'</pre>'
+    :'<div class="hdp-empty">'+esc(String(res?.diffText||'Bu dosya için bekleyen fark bulunamadı.'))+'</div>';
+
+  const footHtml=more
+    ?'<div class="hdp-foot"><span>+'+more+' satır daha · tamamı için tıkla</span></div>'
+    :'';
+
+  return '<div class="hdp-head">'
+    +'<div class="hdp-title">'+icon('file-diff')+'<strong>'+esc(base)+'</strong>'+(dir?'<small class="mono">'+esc(dir)+'</small>':'')+'</div>'
+    +'<div class="hdp-acts">'+statHtml
+    +'<button type="button" class="hdp-open-btn" data-action="gitFile" data-name="'+esc(norm)+'">'+icon('git-compare')+'<span>Git’te aç</span></button>'
+    +'</div></div>'
+    +'<div class="hdp-body">'+bodyHtml+'</div>'+footHtml;
+}
+
+export function initGlobalDiffHover({api}){
+  if(typeof document==='undefined'||document.body?.dataset?.diffHoverBound)return;
+  document.body.dataset.diffHoverBound='1';
+  const pop=document.createElement('div');
+  pop.id='diffHoverPop';
+  pop.className='diff-hover-pop';
+  pop.setAttribute('role','tooltip');
+  pop.hidden=true;
+  document.body.appendChild(pop);
+
+  const cache=new Map();
+  const CACHE_TTL=4000;
+  let openTimer=null,closeTimer=null,activeEl=null,activeRel='',reqSeq=0;
+
+  const clearTimers=()=>{clearTimeout(openTimer);clearTimeout(closeTimer);openTimer=null;closeTimer=null};
+  const hide=()=>{clearTimers();pop.hidden=true;pop.classList.remove('is-visible');activeEl=null;activeRel=''};
+  const scheduleHide=()=>{clearTimeout(closeTimer);closeTimer=setTimeout(hide,180)};
+
+  const position=anchor=>{
+    if(!anchor?.isConnected)return;
+    const r=anchor.getBoundingClientRect();
+    const vw=window.innerWidth,vh=window.innerHeight,pad=12;
+    const pw=Math.min(560,vw-pad*2);
+    pop.style.width=pw+'px';
+    const ph=Math.min(pop.offsetHeight||280,Math.min(400,vh-pad*2));
+    let left=r.left;
+    if(left+pw>vw-pad)left=vw-pad-pw;
+    if(left<pad)left=pad;
+    const spaceBelow=vh-r.bottom-pad;
+    const spaceAbove=r.top-pad;
+    let top=spaceBelow>=ph||spaceBelow>=spaceAbove?r.bottom+8:r.top-ph-8;
+    if(top<pad)top=pad;
+    if(top+ph>vh-pad)top=Math.max(pad,vh-pad-ph);
+    pop.style.left=Math.round(left)+'px';
+    pop.style.top=Math.round(top)+'px';
+  };
+
+  const show=async(anchor,rel)=>{
+    activeEl=anchor;
+    activeRel=rel;
+    const mySeq=++reqSeq;
+    const norm=slash(rel);
+    const cached=cache.get(norm);
+    pop.hidden=false;
+    if(cached&&Date.now()-cached.at<CACHE_TTL){
+      pop.innerHTML=renderDiffPreviewHtml(cached.res,norm);
+      position(anchor);
+      pop.classList.add('is-visible');
+      return;
+    }
+    const base=norm.split('/').at(-1)||norm;
+    pop.innerHTML='<div class="hdp-head"><div class="hdp-title">'+icon('file-diff')+'<strong>'+esc(base)+'</strong></div></div><div class="hdp-loading">Fark yükleniyor…</div>';
+    position(anchor);
+    pop.classList.add('is-visible');
+    try{
+      const res=await api('chatChangesReview',{file:norm});
+      cache.set(norm,{at:Date.now(),res});
+      if(mySeq!==reqSeq||pop.hidden||activeRel!==rel)return;
+      pop.innerHTML=renderDiffPreviewHtml(res,norm);
+      position(anchor);
+    }catch{
+      if(mySeq!==reqSeq||pop.hidden)return;
+      pop.innerHTML='<div class="hdp-empty">Fark önizlemesi alınamadı.</div>';
+      position(anchor);
+    }
+  };
+
+  document.addEventListener('mouseover',e=>{
+    if(pop.contains(e.target)){clearTimeout(closeTimer);return}
+    const trigger=e.target.closest?.('[data-diff-hover], [data-cd-open]');
+    if(!trigger)return;
+    const rel=trigger.dataset.diffHover||trigger.dataset.cdOpen||'';
+    if(!rel)return;
+    clearTimeout(closeTimer);
+    if(activeEl===trigger&&!pop.hidden)return;
+    clearTimeout(openTimer);
+    openTimer=setTimeout(()=>void show(trigger,rel),220);
+  });
+
+  document.addEventListener('mouseout',e=>{
+    const fromTrigger=e.target.closest?.('[data-diff-hover], [data-cd-open]');
+    const fromPop=pop.contains(e.target);
+    if(!fromTrigger&&!fromPop)return;
+    const to=e.relatedTarget;
+    if(to&&(pop.contains(to)||(activeEl&&activeEl.contains(to))||to.closest?.('[data-diff-hover], [data-cd-open]')===activeEl))return;
+    clearTimeout(openTimer);
+    scheduleHide();
+  });
+
+  document.addEventListener('click',e=>{
+    if(e.target.closest?.('[data-diff-hover], [data-cd-open], .hdp-open-btn'))hide();
+    else if(!pop.hidden&&!pop.contains(e.target))hide();
+  },true);
+
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!pop.hidden)hide()});
+  window.addEventListener('scroll',()=>{if(!pop.hidden)hide()},true);
 }
 
 const REPORT_FILES_SHOWN=8;

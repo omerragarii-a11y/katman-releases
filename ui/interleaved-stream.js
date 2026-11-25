@@ -115,7 +115,7 @@ export function renderRichStepRows(steps, project = '', liveDiff = null) {
     const hideDup = st.type === 'cli' && (rawWhat === stText || rawWhat === 'Araç başarısız' || rawWhat === 'CLI başlatıldı' || rawWhat === 'CLI yükledi' || rawWhat === 'Gerçek model');
     let targetHtml = '';
     if (st.type === 'cli' && st.title === 'Araç başarısız' && st.rest) {
-      const cleanErr = String(st.rest).replace(/^Araç başarısız:\s*/i, '').replace(/^Exit code\s+(-?\d+)/i, 'Çıkış kodu $1');
+      const cleanErr = String(st.rest).replace(/<\/?tool_use_error>/gi, '').replace(/^Araç başarısız:\s*/i, '').replace(/^Exit code\s+(-?\d+)/i, 'Çıkış kodu $1').trim();
       targetHtml = `<span class="trace-step-text" title="${esc(cleanErr)}">${esc(cleanErr.slice(0, 180))}</span>`;
     } else if (!hideDup && rawWhat) {
       if (isFileStep) {

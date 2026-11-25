@@ -372,6 +372,131 @@ test('Codex canlı oturumu iki tur için aynı süreç ve thread kullanır', asy
   assert.deepEqual(events.filter(msg => msg.method === 'turn/start').map(msg => msg.params.threadId), ['thread-1', 'thread-1']);
 });
 
+test('Codex ve Claude ön hazırlık (assistantLiveStart) ile ilk/ikinci istek aynı oturumu kullanır, model değişince yeni oturum açılır', async t => {
+  const childProcess = require('node:child_process');
+  const engineMod = require('../engine.cjs');
+  const { EventEmitter } = require('node:events');
+  const { PassThrough, Writable } = require('node:stream');
+
+  t.mock.method(engineMod, 'resolveTool', eng => ({ file: eng, args: [] }));
+  let spawnCount = 0;
+  const spawnedArgs = [];
+  const codexEvents = [];
+  const claudePrompts = [];
+
+  t.mock.method(childProcess, 'spawn', (file, args) => {
+    spawnCount++;
+    spawnedArgs.push({ file, args: [...args] });
+    const child = new EventEmitter();
+    child.pid = 5000 + spawnCount;
+    child.exitCode = null;
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.kill = () => { child.exitCode = 0; child.emit('exit', 0); };
+    const write = obj => child.stdout.write(JSON.stringify(obj) + '\n');
+    const isCodex = file === 'codex';
+    child.stdin = new Writable({
+      write(chunk, _enc, done) {
+        const msg = JSON.parse(chunk.toString());
+        if (isCodex) {
+          codexEvents.push(msg);
+          queueMicrotask(() => {
+            if (msg.method === 'initialize') write({ id: msg.id, result: {} });
+            if (msg.method === 'thread/start') write({ id: msg.id, result: { thread: { id: 'codex-t-' + spawnCount } } });
+            if (msg.method === 'turn/start') {
+              const turn = { id: 'turn-' + msg.id, status: 'completed' };
+              const reply = JSON.stringify({ reply: 'Codex tamam', intent: 'chat', items: [] });
+              write({ id: msg.id, result: { turn } });
+              write({ method: 'item/agentMessage/delta', params: { turnId: turn.id, delta: reply } });
+              write({ method: 'turn/completed', params: { turn } });
+            }
+          });
+        } else {
+          claudePrompts.push(msg);
+          queueMicrotask(() => {
+            const reply = JSON.stringify({ reply: 'Claude tamam', intent: 'chat', items: [] });
+            write({ type: 'system', subtype: 'init' });
+            write({ type: 'stream_event', event: { delta: { type: 'text_delta', text: reply } } });
+            write({ type: 'result', is_error: false, result: reply });
+          });
+        }
+        done();
+      }
+    });
+    return child;
+  });
+
+  const modPath = require.resolve('../assistant-session.cjs');
+  delete require.cache[modPath];
+  const { openAssistantSession, closeAssistantSession } = require(modPath);
+  t.after(() => { closeAssistantSession(); delete require.cache[modPath]; });
+
+  const sysPrompt = assistant.buildLiveSystemPrompt();
+  const snap1 = assistant.buildAppContextSnapshot({ currentPage: 'office', project: 'C:\\proj', agents: [], teams: [], tasks: [] });
+  const snap2 = assistant.buildAppContextSnapshot({ currentPage: 'tasks', project: 'C:\\proj', agents: [], teams: [], tasks: [{ id: '1', title: 'Yeni iş', status: 'Yapılacak' }] });
+  const engineData = {
+    codex: { installed: true, models: [{ id: 'gpt-5.4' }, { id: 'gpt-6.2' }] },
+    claude: { installed: true, models: [{ id: 'claude-sonnet-4-6' }, { id: 'claude-opus-5-5' }] }
+  };
+  const signal = new AbortController().signal;
+  const runLiveModel = (eng, mod, prompt, onDelta, liveOpts = {}) =>
+    openAssistantSession(eng, mod, 'C:\\proj', { systemPrompt: liveOpts?.systemPrompt || assistant.buildLiveSystemPrompt() })
+      .run(prompt, onDelta, signal, { outputSchema: liveOpts?.outputSchema || null });
+
+  // 1) CODEX: Ön hazırlık -> İlk istek (aynı oturum!) -> İkinci istek (aynı oturum, güncel ekran!) -> Model değişimi (yeni oturum!)
+  const preCodex = openAssistantSession('codex', 'gpt-5.4', 'C:\\proj', { systemPrompt: sysPrompt });
+  await preCodex.ready;
+  assert.equal(spawnCount, 1);
+
+  const rC1 = await assistant.analyzeRequest({
+    text: 'Ofiste neler oluyor?', appSnap: snap1, liveMode: true, autoExecute: true,
+    authMode: 'subscription', engine: 'codex', model: 'gpt-5.4', engineData, runLiveModel, signal
+  });
+  assert.equal(rC1.reply, 'Codex tamam');
+  assert.equal(spawnCount, 1, 'Codex ilk istekte ikinci oturum açmamalı');
+
+  const rC2 = await assistant.analyzeRequest({
+    text: 'Görev panosunda kaç iş var?', appSnap: snap2, liveMode: true, autoExecute: false,
+    authMode: 'subscription', engine: 'codex', model: 'gpt-5.4', engineData, runLiveModel, signal
+  });
+  assert.equal(rC2.reply, 'Codex tamam');
+  assert.equal(spawnCount, 1, 'Codex ikinci istekte ve mod değişiminde oturumu yeniden açmamalı');
+  assert.match(codexEvents.filter(e => e.method === 'turn/start')[1].params.input[0].text, /Yeni iş/);
+
+  await assistant.analyzeRequest({
+    text: 'Yeni modelle sor', appSnap: snap2, liveMode: true, autoExecute: true,
+    authMode: 'subscription', engine: 'codex', model: 'gpt-6.2', engineData, runLiveModel, signal
+  });
+  assert.equal(spawnCount, 2, 'Codex model değişince yeni oturum açmalı');
+
+  // 2) CLAUDE: Ön hazırlık -> İlk istek (aynı oturum!) -> İkinci istek (aynı oturum!) -> Model değişimi (yeni oturum!)
+  const preClaude = openAssistantSession('claude', 'claude-sonnet-4-6', 'C:\\proj', { systemPrompt: sysPrompt });
+  await preClaude.ready;
+  assert.equal(spawnCount, 3);
+
+  const rCl1 = await assistant.analyzeRequest({
+    text: 'Ekranda ne var?', appSnap: snap1, liveMode: true, autoExecute: true,
+    authMode: 'subscription', engine: 'claude', model: 'claude-sonnet-4-6', engineData, runLiveModel, signal
+  });
+  assert.equal(rCl1.reply, 'Claude tamam');
+  assert.equal(spawnCount, 3, 'Claude ilk istekte ikinci oturum açmamalı');
+
+  const rCl2 = await assistant.analyzeRequest({
+    text: 'Şimdi görev panosuna bak', appSnap: snap2, liveMode: true, autoExecute: true,
+    authMode: 'subscription', engine: 'claude', model: 'claude-sonnet-4-6', engineData, runLiveModel, signal
+  });
+  assert.equal(rCl2.reply, 'Claude tamam');
+  assert.equal(spawnCount, 3, 'Claude ikinci istekte oturumu yeniden açmamalı');
+  assert.match(claudePrompts[1].message.content, /Yeni iş/);
+
+  await assistant.analyzeRequest({
+    text: 'Opus ile yanıtla', appSnap: snap2, liveMode: true, autoExecute: true,
+    authMode: 'subscription', engine: 'claude', model: 'claude-opus-5-5', engineData, runLiveModel, signal
+  });
+  assert.equal(spawnCount, 4, 'Claude model değişince yeni oturum açmalı');
+  assert.ok(spawnedArgs[3].args.includes('claude-opus-5-5'));
+});
+
 test('15 sayfalık tam Katman farkındalığı, canlı motor kota özeti, watchSpeed ve Gemini TTS 400/429 koruması çalışır', async t => {
   // Yeni aksiyon tipleri ve 3 kademeli izleme hızı
   assert.deepEqual(assistant.WATCH_SPEEDS, ['very_slow', 'medium', 'fast']);

@@ -209,7 +209,6 @@ function config(id,project) {
     ['CLAUDE.md',path.join(project,'CLAUDE.md')],
     ['AGENTS.md',path.join(project,'AGENTS.md')],
     ['GEMINI.md',path.join(project,'GEMINI.md')],
-    ['MEMORY.md',path.join(project,'Kavrix-Code','kavrix-second-brain','MEMORY.md')],
     ['Proje Hafızası',path.join(project,'Katman Office','hafiza','MEMORY.md')],
     ['~/.claude/CLAUDE.md',path.join(home,'.claude','CLAUDE.md')],
     ['~/.gemini/GEMINI.md',path.join(home,'.gemini','GEMINI.md')],
@@ -931,7 +930,7 @@ function cliInfo(agent,e,state){
     if(e.type==='assistant'&&content.some(x=>x?.type==='thinking'||x?.type==='redacted_thinking'))out.push('Yanıt hazırlanıyor');
     else if(e.type==='assistant'&&content.some(x=>x?.type==='text'&&String(x.text||'').trim())&&!content.some(x=>x?.type==='tool_use'))info('Yanıt yazıyor','Yanıt oluşturuluyor',true);
     if(e.type==='user')for(const x of content)if(x?.type==='tool_result'&&x.is_error){
-      const body=Array.isArray(x.content)?x.content.map(c=>c?.text||'').join(' '):String(x.content||'');
+      const body=(Array.isArray(x.content)?x.content.map(c=>c?.text||'').join(' '):String(x.content||'')).replace(/<\/?tool_use_error>/gi,'');
       info('Araç başarısız','Araç başarısız: '+body.replace(/\s+/g,' ').trim().slice(0,300));
     }
   }else if(agent.engine==='codex'&&e.type==='item.completed'){
@@ -1427,5 +1426,109 @@ async function scanCapabilities(id,project){
   }
   return disk;
 }
-module.exports={engines,FALLBACK_MODELS,agyModels,inspect,scanCapabilities,claudeQuota,codexQuota,geminiQuota,parseAgyUsage,call,resolveTool,execute,stopHandshakes,killTree,buildChildCliEnv,decode,testResult,activityKind,invocation,config,openModels,parseClaudeLimits,observedQuota,cliInfo,normalizeContextTelemetry,extractMarkdownTodos,applyClaudeTaskTools};
+const COMPACTION_SUPPORT={
+  claude:{supported:true,method:'cli-slash-compact'},
+  codex:{supported:true,method:'app-server-thread-compact'},
+  gemini:{supported:false,reason:'Antigravity CLI aynı oturumda programatik sıkıştırmayı desteklemiyor; mevcut oturum korundu.'},
+  opencode:{supported:false,reason:'OpenCode CLI aynı oturumda programatik sıkıştırmayı desteklemiyor; mevcut oturum korundu.'}
+};
+
+async function compactSession(engineId,{sessionId='',cwd=neutral,model='',signal,timeoutMs=120000}={}){
+  const cap=COMPACTION_SUPPORT[engineId];
+  if(!cap)return {ok:false,unsupported:true,confirmed:false,reason:'Bilinmeyen CLI motoru.'};
+  if(!cap.supported)return {ok:false,unsupported:true,confirmed:false,reason:cap.reason};
+  const sid=String(sessionId||'').trim();
+  if(!sid)return {ok:false,unsupported:false,confirmed:false,reason:'Sıkıştırılacak aktif CLI oturum kimliği yok.'};
+  const t=resolveTool(engineId);
+  if(!t)return {ok:false,unsupported:false,confirmed:false,reason:(engines[engineId]?.name||engineId)+' kurulu değil.'};
+
+  if(engineId==='claude'){
+    const flags=['-p','/compact','--resume',sid,'--verbose','--output-format','stream-json'];
+    if(model&&model!=='default')flags.push('--model',model);
+    return await new Promise(resolve=>{
+      const p=spawn(t.cmd,[...t.args,...flags],{cwd,windowsHide:true,env:buildChildCliEnv()});
+      let buf='',errOut='',confirmed=false,returnedSid=sid,failure='',settled=false;
+      const done=res=>{if(settled)return;settled=true;clearTimeout(timer);if(p.exitCode===null)killTree(p);resolve(res)};
+      const timer=setTimeout(()=>done({ok:false,unsupported:false,confirmed:false,sessionId:returnedSid,reason:'Sıkıştırma zaman aşımına uğradı.'}),timeoutMs);
+      if(signal)signal.addEventListener('abort',()=>done({ok:false,unsupported:false,confirmed:false,sessionId:returnedSid,reason:'İptal edildi.'}),{once:true});
+      const parseLine=line=>{
+        if(!line.trim())return;
+        try{
+          const e=JSON.parse(line);
+          if(e.session_id)returnedSid=String(e.session_id);
+          if(e.type==='system'&&e.subtype==='compact_boundary')confirmed=true;
+          if(e.type==='result'&&e.is_error)failure=String(e.result||e.subtype||'Claude sıkıştırma hatası');
+        }catch{}
+      };
+      p.stdout.on('data',d=>{buf+=d;const lines=buf.split(/\r?\n/);buf=lines.pop();lines.forEach(parseLine)});
+      p.stderr.on('data',d=>{errOut+=d});
+      p.on('error',e=>done({ok:false,unsupported:false,confirmed:false,sessionId:returnedSid,reason:e.message}));
+      p.on('close',code=>{
+        if(buf)parseLine(buf);
+        const ok=confirmed&&!failure&&code===0;
+        done({ok,unsupported:false,confirmed,sessionId:returnedSid,reason:ok?'':(failure||errOut.trim().slice(0,240)||'CLI sıkıştırma onayı dönmedi.')});
+      });
+      p.stdin.end();
+    });
+  }
+
+  if(engineId==='codex'){
+    return await new Promise(resolve=>{
+      const p=spawn(t.cmd,[...t.args,'app-server'],{cwd,windowsHide:true,env:buildChildCliEnv()});
+      let buf='',confirmed=false,failure='',compactStarted=false,settled=false;
+      const done=res=>{if(settled)return;settled=true;clearTimeout(timer);if(p.exitCode===null)killTree(p);resolve(res)};
+      const timer=setTimeout(()=>done({ok:false,unsupported:false,confirmed:false,sessionId:sid,reason:'Codex sıkıştırma zaman aşımına uğradı.'}),timeoutMs);
+      if(signal)signal.addEventListener('abort',()=>done({ok:false,unsupported:false,confirmed:false,sessionId:sid,reason:'İptal edildi.'}),{once:true});
+      const send=obj=>{try{p.stdin.write(JSON.stringify(obj)+'\n')}catch{}};
+      const parseLine=line=>{
+        if(!line.trim())return;
+        try{
+          const m=JSON.parse(line);
+          if(m.id===1&&m.result){
+            send({jsonrpc:'2.0',method:'initialized'});
+            send({jsonrpc:'2.0',id:2,method:'thread/resume',params:{threadId:sid}});
+            return;
+          }
+          if(m.id===2){
+            send({jsonrpc:'2.0',id:3,method:'thread/compact/start',params:{threadId:sid}});
+            return;
+          }
+          if(m.id===3){
+            if(m.error){failure=String(m.error.message||'Codex sıkıştırma hatası');done({ok:false,unsupported:false,confirmed:false,sessionId:sid,reason:failure});return}
+            compactStarted=true;
+            return;
+          }
+          if(compactStarted){
+            const method=String(m.method||'');
+            const itemType=String(m.params?.item?.type||'');
+            if((method==='item/completed'&&(itemType==='contextCompaction'||itemType==='context_compaction'))||method==='thread/compacted'){
+              confirmed=true;
+              done({ok:true,unsupported:false,confirmed:true,sessionId:sid,reason:''});
+              return;
+            }
+            if(method==='turn/completed'){
+              if(m.params?.turn?.status==='failed'){
+                failure=String(m.params?.turn?.error?.message||'Codex sıkıştırma başarısız.');
+                done({ok:false,unsupported:false,confirmed:false,sessionId:sid,reason:failure});
+              }else{
+                confirmed=true;
+                done({ok:true,unsupported:false,confirmed:true,sessionId:sid,reason:''});
+              }
+            }
+          }
+        }catch{}
+      };
+      p.stdout.on('data',d=>{buf+=d;const lines=buf.split(/\r?\n/);buf=lines.pop();lines.forEach(parseLine)});
+      p.on('error',e=>done({ok:false,unsupported:false,confirmed:false,sessionId:sid,reason:e.message}));
+      p.on('close',()=>{
+        if(buf)parseLine(buf);
+        done({ok:confirmed&&!failure,unsupported:false,confirmed,sessionId:sid,reason:confirmed&&!failure?'':(failure||'Codex sıkıştırma onayı dönmedi.')});
+      });
+      send({jsonrpc:'2.0',id:1,method:'initialize',params:{clientInfo:{name:'katman',title:'Katman',version:'1.0.0'},capabilities:{experimentalApi:true}}});
+    });
+  }
+  return {ok:false,unsupported:true,confirmed:false,reason:'Desteklenmeyen motor.'};
+}
+
+module.exports={engines,FALLBACK_MODELS,agyModels,inspect,scanCapabilities,claudeQuota,codexQuota,geminiQuota,parseAgyUsage,call,resolveTool,execute,stopHandshakes,killTree,buildChildCliEnv,decode,testResult,activityKind,invocation,config,openModels,parseClaudeLimits,observedQuota,cliInfo,normalizeContextTelemetry,extractMarkdownTodos,applyClaudeTaskTools,COMPACTION_SUPPORT,compactSession};
 

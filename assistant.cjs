@@ -2209,63 +2209,8 @@ function normalizeAiPlan(raw, transcript, appSnap, { liveMode = false } = {}) {
   return { intent: shouldSleep ? 'sleep' : intent, shouldSleep, transcript: finalTranscript, reply, summary, filteredOutCount, warnings, items };
 }
 
-async function analyzeRequest({
-  text = '',
-  audioInline = null,
-  onStream = null,
-  appSnap,
-  pendingPlan = null,
-  interruptedContext = null,
-  sessionTurns = [],
-  revising = false,
-  liveMode = false,
-  autoExecute = false,
-  authMode = 'subscription',
-  engine = '',
-  model = '',
-  apiProvider = 'gemini',
-  apiModel = '',
-  apiBaseUrl = '',
-  apiKeys = {},
-  engineData = {},
-  workdir = '',
-  executeFn = null,
-  runLiveModel = null,
-  signal
-}) {
-  const cleaned = String(text || '').trim();
-  const hasDirectAudio = Boolean(audioInline?.base64);
-  if (!cleaned && !hasDirectAudio) throw Error('Analiz edilecek konuşma veya metin bulunamadı.');
-  const sleepPlan = liveMode && mascotSleepPlan(cleaned, appSnap?.mascotId);
-  if (sleepPlan) return sleepPlan;
-
-  const hasInterrupted = Boolean(
-    interruptedContext
-    && typeof interruptedContext === 'object'
-    && (
-      String(interruptedContext.prevUserText || '').trim()
-      || (Array.isArray(interruptedContext.remainingSteps) && interruptedContext.remainingSteps.length)
-      || (Array.isArray(interruptedContext.completedSteps) && interruptedContext.completedSteps.length)
-    )
-  );
-
-  // Bekleyen plan varken tek kelimelik onay/red komutlarını sıfır gecikmeyle yakala
-  if (cleaned && pendingPlan && !revising && !hasInterrupted) {
-    if (detectVoiceConfirmation(cleaned)) return localHeuristicAnalyze(cleaned, appSnap, { pendingPlan });
-    if (detectVoiceRejection(cleaned)) return localHeuristicAnalyze(cleaned, appSnap, { pendingPlan });
-  }
-  if (liveMode && cleaned && ext.detectVoiceSleep(cleaned)) {
-    return { intent: 'sleep', shouldSleep: true, transcript: cleaned, reply: 'Tamam, uykuya geçiyorum. İhtiyacın olduğunda seslenmen yeterli.', summary: 'Asistan uykuya geçti.', items: [], warnings: [], aiSource: 'local' };
-  }
-  if (liveMode && !hasInterrupted && isSimpleGreeting(cleaned)) {
-    return { intent: 'chat', transcript: cleaned, reply: greetingReply(cleaned), summary: '', items: [], warnings: [], aiSource: 'local' };
-  }
-  if (cleaned && !hasDirectAudio && !pendingPlan && !revising && !hasInterrupted) {
-    const fastNav = tryFastLocalNavigation(cleaned);
-    if (fastNav) return fastNav;
-  }
-
-  const systemPrompt = [
+function buildLiveSystemPrompt({ hasDirectAudio = false } = {}) {
+  return [
     'Sen Katman masaüstü uygulamasının canlı, zeki, özgür ve samimi Türkçe yapay zekâ asistanısın.',
     'ÖZGÜR SOHBET VE TAM YETKİ: Sadece program komutlarına bağlı kalma! Kullanıcı seninle günlük hayattan, arkadaş/aile tavsiyesinden, yazılım fikirlerinden, projeden veya aklına gelen herhangi bir konudan doğal bir insan arkadaş / ChatGPT gibi sohbet edebilir. Her soruya gerçekten düşünerek, içten, akıllı ve faydalı yanıt ver. Asla "sadece komut anlarım" veya kalıp cevap verme.',
     'SESLİ YANIT ÜSLUBU: "reply" alanın doğrudan sesli okunacak. Yanıtların doğal Türkçe, akıcı, sıcak ("sen" dili) ve kısa olsun. İlk cümleyi kısa ve net kur. Markdown veya URL yazma.',
@@ -2327,17 +2272,75 @@ async function analyzeRequest({
     'TO-DO LIST AYRIMI: To-Do List ayrı bir sayfadır (page="todo"). Yalnızca kullanıcı açıkça To-Do List’e ekle/düzenle/tamamla/sil dediğinde checklist_only / complete_todo / delete_todo / clear_completed_todos kullan. Normal sohbeti veya pano/ajan/terminal görevlerini asla otomatik To-Do List’e ekleme.',
     'KONUŞMA BAĞLAMI: Önceki mesajlarda ne yaptığını hatırla ("neler yaptın?", "yok vazgeçtim o kartı sil", "az öncekini değiştir" gibi devam cümlelerini doğru anla).',
     'ARAYA GİRME VE BAĞLAM BİRLEŞTİRME KURALI: Kullanıcı sen önceki isteği işlerken, konuşurken veya adım uygularken araya girmişse ("ARAYA GİRİLEN ÖNCEKİ İSTEK" bloğu gelir), önceki isteği ASLA unutma! Kullanıcı ekleme/devam etme istiyorsa (ör. önceki: "görevler sayfasını aç", araya girerek: "açtıktan sonra yeni kart oluştur"), henüz tamamlanmamış önceki adımlarla yeni isteği mantıklı sırada TEK bir birleşik "items" planında birleştir (zaten tamamlanmış adımları tekrar etme). Kullanıcı iptal/yön değiştirme istiyorsa (ör. "yok dur, dosyaları aç", "vazgeçtim"), yarım kalan adımları bırakıp sadece yeni isteği uygula.',
+    'YÜRÜTME MODU KURALI: Her kullanıcı mesajında gelen "Çalışma modu" satırına göre davran: "Bekleyen plan" varsa kullanıcı onaylıyorsa intent="confirm", reddediyorsa intent="reject", düzeltme istiyorsa intent="revise" dönüp güncel items listesini ver; "ANINDA UYGULAMA AÇIK" ise güvenli işlemler hemen uygulanacağı için "Onaylıyor musun?" deme, "reply" alanına kısa bir başlangıç cümlesi yaz (yalnızca silme, git, tehlikeli terminal komutu, proje değiştirme veya warnings varsa onay iste); "ONAY MODU" ise aksiyon planı çıkarırken intent="plan" dönüp maddeleri kısaca özetleyerek onay iste.',
     hasDirectAudio ? 'DOĞRUDAN SES MODU: Ekli Türkçe ses kaydını dikkatle dinle, kullanıcının söylediğini birebir "transcript" alanına yaz ve doğrudan yanıtla. Eğer kayıtta hiç insan konuşması yoksa (yalnızca sessizlik/gürültü) transcript="" ve reply="" dön.' : '',
     'ÖNEMLİ HIZ KURALI: Dosya sistemi aracı, kabuk komutu veya MCP aracı ÇAĞIRMA! Doğrudan tek seferde saf JSON yanıtı üret ve JSON içinde İLK ALAN olarak mutlaka "reply" yaz.',
-    pendingPlan
-      ? 'Şu an onay bekleyen bir plan var. Kullanıcı onaylıyorsa intent="confirm", reddediyorsa intent="reject", düzeltme istiyorsa intent="revise" dönüp güncel items listesini ver.'
-      : (autoExecute
-        ? 'ANINDA UYGULAMA AÇIK: Güvenli işlemler (pano kartı, todos_to_board, ajan/takım kur/düzenle, normal sohbet/sohbet adlandır, not, hafıza, sayfa, ofis, dosya aç, işlemler çalıştırma/çıktı okuma, güvenli terminal komutu, açılış animasyonu, karar onayla, buton tıklama, form/modal doldurma, proje ekle/kaldır, To-Do ve izinli program dışı işlemler) hemen uygulanacak! Bu yüzden "Onaylıyor musun?" deme; "reply" alanına sadece kısa bir başlangıç cümlesi yaz ("Tamam, hemen yapıyorum."). Yalnızca ajan/takım/not silme, git, tehlikeli terminal komutu, proje değiştirme veya çakışma uyarısı (warnings) varsa onay iste.'
-        : 'Aksiyon planı çıkarıyorsan intent="plan" dön ve "reply" içinde maddeleri kısaca özetleyip onay iste.'),
     'action.type listesi: board_task{title,description?,targetName?,status?}, move_task{titleQuery,status}, update_task{titleQuery,newTitle?,description?,targetName?,status?}, delete_task{titleQuery}, send_task_to_chat{titleQuery,targetName?}, todos_to_board{mode?:"single"|"per_task",title?,includeCompleted?}, create_agent{name?,role?,engine?,model?,effort?,description?,floor?,openOnly?}, update_agent{name,newName?,engine?,model?,effort?,role?,enabled?}, delete_agent{name}, create_team{name,description?,leadName?,memberNames?,openOnly?}, update_team{name,newName?,addMembers?,removeMembers?,leadName?}, delete_team{name}, create_normal_chat{engine?,model?,effort?,title?,text?}, rename_session{titleQuery?,newName}, send_chat{targetName?,text,engine?,model?,effort?}, run_terminal{command,label?,waitForResult?,readOutput?}, read_terminal_output{labelQuery?}, git_action{op,message?,branchName?}, add_note{title,body}, delete_note{titleQuery}, open_notebook{}, add_memory{title,body,type?}, open_memory{}, office_control{viewMode?:"iso"|"top"|"fps",floor?,addFloorName?,weather?:"clear"|"rain"}, open_file{pathQuery}, run_operation{nameQuery,op?:"start"|"stop"|"restart",waitForResult?,readOutput?}, read_operation_output{nameQuery?}, approve_decision{titleQuery?}, answer_decision{titleQuery?,answer}, refresh_quotas{}, replay_splash{}, click_ui{page?,tab?,cardQuery?,label?,action?,id?}, fill_ui{page?,tab?,openAction?,openTrigger?,openCardQuery?,fields:[{field,value,kind?}],submit?,submitLabel?}, close_modal{}, switch_project{projectName}, add_project{name?,folder?,description?,openOnly?}, remove_project{projectName}, navigate{page}, checklist_only{}, complete_todo{titleQuery,completed?}, delete_todo{titleQuery}, clear_completed_todos{}, sleep_assistant{}, ext_open_website{siteQuery,url?}, ext_web_search{query}, ext_youtube{query}, ext_open_app{appQuery}, ext_desktop_folder{name}, ext_create_doc{topic,content?}, ext_lock_screen{}, ext_clock{}.',
     'YALNIZCA geçerli tek bir JSON nesnesi döndür ("reply" İLK alan olsun):',
     '{"reply":"...","transcript":"...","intent":"chat|plan|confirm|reject|revise|sleep","summary":"...","filteredOutCount":0,"warnings":[],"items":[{"title":"...","detail":"...","narration":"...","doneNarration":"...","category":"Görev Panosu|Ajan & Ekip|Sohbet|Terminal & Git|Hafıza & Not|İş & Proje|Yazılım|Kişisel|Diğer","priority":"high|medium|low","timeframe":"","action":{"type":"...","params":{}}}]}'
   ].filter(Boolean).join('\n');
+}
+
+async function analyzeRequest({
+  text = '',
+  audioInline = null,
+  onStream = null,
+  appSnap,
+  pendingPlan = null,
+  interruptedContext = null,
+  sessionTurns = [],
+  revising = false,
+  liveMode = false,
+  autoExecute = false,
+  authMode = 'subscription',
+  engine = '',
+  model = '',
+  apiProvider = 'gemini',
+  apiModel = '',
+  apiBaseUrl = '',
+  apiKeys = {},
+  engineData = {},
+  workdir = '',
+  executeFn = null,
+  runLiveModel = null,
+  signal
+}) {
+  const cleaned = String(text || '').trim();
+  const hasDirectAudio = Boolean(audioInline?.base64);
+  if (!cleaned && !hasDirectAudio) throw Error('Analiz edilecek konuşma veya metin bulunamadı.');
+  const sleepPlan = liveMode && mascotSleepPlan(cleaned, appSnap?.mascotId);
+  if (sleepPlan) return sleepPlan;
+
+  const hasInterrupted = Boolean(
+    interruptedContext
+    && typeof interruptedContext === 'object'
+    && (
+      String(interruptedContext.prevUserText || '').trim()
+      || (Array.isArray(interruptedContext.remainingSteps) && interruptedContext.remainingSteps.length)
+      || (Array.isArray(interruptedContext.completedSteps) && interruptedContext.completedSteps.length)
+    )
+  );
+
+  // Bekleyen plan varken tek kelimelik onay/red komutlarını sıfır gecikmeyle yakala
+  if (cleaned && pendingPlan && !revising && !hasInterrupted) {
+    if (detectVoiceConfirmation(cleaned)) return localHeuristicAnalyze(cleaned, appSnap, { pendingPlan });
+    if (detectVoiceRejection(cleaned)) return localHeuristicAnalyze(cleaned, appSnap, { pendingPlan });
+  }
+  if (liveMode && cleaned && ext.detectVoiceSleep(cleaned)) {
+    return { intent: 'sleep', shouldSleep: true, transcript: cleaned, reply: 'Tamam, uykuya geçiyorum. İhtiyacın olduğunda seslenmen yeterli.', summary: 'Asistan uykuya geçti.', items: [], warnings: [], aiSource: 'local' };
+  }
+  if (liveMode && !hasInterrupted && isSimpleGreeting(cleaned)) {
+    return { intent: 'chat', transcript: cleaned, reply: greetingReply(cleaned), summary: '', items: [], warnings: [], aiSource: 'local' };
+  }
+  if (cleaned && !hasDirectAudio && !pendingPlan && !revising && !hasInterrupted) {
+    const fastNav = tryFastLocalNavigation(cleaned);
+    if (fastNav) return fastNav;
+  }
+
+  const systemPrompt = buildLiveSystemPrompt({ hasDirectAudio });
+  const modeHint = pendingPlan
+    ? 'Çalışma modu: BEKLEYEN PLAN VAR (onay/red/revize).'
+    : (autoExecute ? 'Çalışma modu: ANINDA UYGULAMA AÇIK.' : 'Çalışma modu: ONAY MODU.');
 
   const recentConv = (sessionTurns || []).slice(-6).map(t => {
     const acts = Array.isArray(t.actions) && t.actions.length ? ' [' + t.actions.map(a => `${a.type}:${a.title}`).join(', ') + ']' : '';
@@ -2358,6 +2361,7 @@ async function analyzeRequest({
     }
   }
   const userPrompt = [
+    modeHint,
     'Katman özeti:\n' + buildCompactContext(appSnap),
     recentConv ? 'Son konuşma:\n' + recentConv : '',
     interruptedBlock,
@@ -2544,6 +2548,7 @@ module.exports = {
   stopVoiceWorker,
   transcribeAudio,
   analyzeRequest,
+  buildLiveSystemPrompt,
   inferEngineFromModel,
   resolveEngineAndModel,
   buildCompactContext,

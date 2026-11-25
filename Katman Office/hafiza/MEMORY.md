@@ -12,9 +12,9 @@ Sonuç: ok
 
 #oturum
 
-Plan: Onaylı plan
-Tamamlanan işler: a, b, q
-Sonuç: Teslim edildi
+Plan: Tek iş
+Tamamlanan işler: a
+Sonuç: Tamam
 
 ## Oturum: Test teslimi · Bağlam
 
