@@ -340,6 +340,9 @@ export function teamOverview(state,team,apply,initialView='overview'){
           ${label('En fazla eş zamanlı iş',`<input id="tisMaxParallel" type="number" min="1" max="8" value="${esc(limits.maxParallel??3)}">`)}
           ${label('İş başına süre sınırı (dk)',`<input id="tisJobMinutes" type="number" min="1" max="240" value="${esc(limits.jobMinutes??'')}" placeholder="Sınırsız">`)}
         </div>
+        <div class="two-fields">
+          ${label('Yanıtsız soru lidere (dk, 0 = kapalı)',`<input id="tisQuestionMinutes" type="number" min="0" max="240" value="${esc(limits.questionMinutes??10)}">`)}
+        </div>
         <label class="checkrow"><input id="tisParallel" type="checkbox" ${limits.parallel!==false?'checked':''}>Bağımsız işleri paralel çalıştır</label>
         <div class="row" style="justify-content:flex-end">
           <button type="button" class="primary mini" id="tisSaveLimitsBtn">${icon('check')}Bütçe ayarlarını kaydet</button>
@@ -350,6 +353,8 @@ export function teamOverview(state,team,apply,initialView='overview'){
       const nextState=await api('team',{
         ...curTeam,
         limits:{
+          ...limits,
+          questionMinutes:$('#tisQuestionMinutes').value,
           steps:$('#tisSteps').value,
           turns:$('#tisTurns').value,
           reviews:$('#tisReviews').value,

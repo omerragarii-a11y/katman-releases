@@ -1,4 +1,5 @@
 const test=require('node:test');
+const {TMP_PROJECT}=require('./tmp-project.cjs');
 const assert=require('node:assert/strict');
 const {quotaHit,resetAt,nextWait,MAX_QUOTA_RETRIES,QUOTA_POLL_MS,QUOTA_MARGIN_MS,QUOTA_FALLBACK_MS,QUOTA_MAX_WAIT_MS}=require('../quota.cjs');
 const {NormalChatManager}=require('../normal-chat.cjs');
@@ -81,7 +82,7 @@ test('nextWait deneme sınırı dolunca ya da sıradan hatada durur',()=>{
 });
 
 test('NormalChatManager limit dolduğunda otomatik kontrol döngüsü başlatır, yenilenmezse tekrar sayar, açılınca tamamlar',async()=>{
-  const state={project:process.cwd(),normalChats:[]};
+  const state={project: TMP_PROJECT, normalChats:[]};
   let calls=0;
   const seenStates=[];
   const runner=async(spec)=>{
@@ -116,7 +117,7 @@ test('NormalChatManager limit dolduğunda otomatik kontrol döngüsü başlatır
 });
 
 test('NormalChatManager cancelQuota otomatik limit kontrolünü durdurur',async()=>{
-  const state={project:process.cwd(),normalChats:[]};
+  const state={project: TMP_PROJECT, normalChats:[]};
   const runner=async()=>{throw Error('429 Too Many Requests')};
   const mgr=new NormalChatManager(()=>state,()=>{},runner,{quotaPollMs:5000});
   const chat=mgr.create({engine:'claude',title:'İptal testi'});
@@ -126,4 +127,20 @@ test('NormalChatManager cancelQuota otomatik limit kontrolünü durdurur',async(
   mgr.cancelQuota(chat.id);
   assert.equal(chat.quotaWait,undefined);
   assert.equal(mgr.quotaTimers.size,0);
+});
+
+test('Ekip ve normal sohbet ortak limit planını kullanır: yeni gözlem eski pencereyi ezmez',()=>{
+  const {planQuotaWait}=require('../quota.cjs');
+  const now=Date.UTC(2026,0,1,12),sec=Math.floor(now/1000);
+  const fresh={primary:{usedPercent:100,resetsAt:sec+30,observedAt:sec}};
+  const stale={primary:{usedPercent:100,resetsAt:sec+3*3600,observedAt:sec-600}};
+  const plan=planQuotaWait('usage limit reached',{engine:'claude',stored:fresh,observed:stale,now});
+  assert.equal(plan.state.resetAt,(sec+30)*1000,'daha yeni gözlem kazanır');
+  assert.equal(plan.state.engine,'claude');assert.equal(plan.state.known,true);assert.equal(plan.state.checking,false);
+  assert.equal(plan.tries,1);assert.equal(plan.state.tries,1);
+  assert.match(plan.title,/kısa süre sonra kontrol edilecek \(Kontrol #1\)/);
+  const later=planQuotaWait('usage limit reached',{tries:4,engine:'codex',now});
+  assert.match(later.title,/1 dakika sonra kontrol edilecek \(Kontrol #5\)/);assert.equal(later.state.known,false);
+  assert.equal(planQuotaWait('ağ hatası',{engine:'codex',now}),null);
+  assert.equal(planQuotaWait('usage limit',{tries:MAX_QUOTA_RETRIES,now}),null);
 });

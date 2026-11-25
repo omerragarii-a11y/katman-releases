@@ -54,7 +54,7 @@ test('Claude passes isolated native settings and denies additional workers',t=>{
   const {flags}=invocation({engine:'claude',fast:'fast',disabled:['skills:studio-test','plugins:art@studio','mcp:testlocal']},'hi',root);
   const s=JSON.parse(flags[flags.indexOf('--settings')+1]);
   assert.equal(s.skillOverrides['studio-test'],'off');assert.equal(s.enabledPlugins['art@studio'],false);
-  assert.equal(s.fastMode,true);assert.equal(s.ultracode,false);
+  assert.equal(s.fastMode,true);assert.equal(s.ultracode,false);assert.equal(s.disableAllHooks,true);
   assert(flags.includes('mcp__testlocal__*'));assert(flags.includes('Agent'));assert(flags.includes('Task'));
 });
 
@@ -159,4 +159,15 @@ test('execute final yanıt sonrası kapanmayan alt süreci temizler ve takılan 
     ),
     /Zaman aşımı.*verify-ops-ui\.cjs/
   );
+});
+
+test('Bağlam taşması tek yerde tanınır ve yalnız devam oturumunda bir kez kurtarılır',()=>{
+  const {canRecoverContext}=require('../engine.cjs');
+  const live=new AbortController().signal,stopped=AbortSignal.abort();
+  for(const m of ['prompt is too long','context_length_exceeded','maximum context length','Token limit hit'])assert.equal(canRecoverContext(Error(m),{resumeId:'s1',signal:live}),true,m);
+  assert.equal(canRecoverContext('context window full',{resumeId:'s1'}),true,'düz metin hata da tanınır');
+  assert.equal(canRecoverContext(Error('usage limit reached'),{resumeId:'s1',signal:live}),false);
+  assert.equal(canRecoverContext(Error('prompt is too long'),{resumeId:'',signal:live}),false,'taze oturumda kurtarılacak şey yok');
+  assert.equal(canRecoverContext(Error('prompt is too long'),{resumeId:'s1',recovered:true,signal:live}),false,'ikinci kez denenmez');
+  assert.equal(canRecoverContext(Error('prompt is too long'),{resumeId:'s1',signal:stopped}),false,'iptal edilen tur kurtarılmaz');
 });

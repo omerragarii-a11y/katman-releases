@@ -1,322 +1,4454 @@
 {
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\app.js": {
-    "mtime": 1795021165.8437157,
-    "hash": "52d6a296e2d764b8aa5c5a505780e3bd"
+  "ui/app.js": {
+    "mtime": 1795636827.0457237,
+    "seen": 1795636966.339554,
+    "ast_hash": "191995cae10489b71c08689432238ed5",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\appearance.js": {
-    "mtime": 1795009593.9578748,
-    "hash": "bbfd1aba2cb346f44eb48bdb3a381a81"
+  "ui/appearance.js": {
+    "mtime": 1795443904.9020646,
+    "seen": 1795636966.3395607,
+    "ast_hash": "8c54d134b228f66aadcc63c8c989c3be",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\campus-exterior.js": {
-    "mtime": 1795010213.171499,
-    "hash": "f88c6d61f63aad3f68fc974566458035"
+  "ui/campus-exterior.js": {
+    "mtime": 1795293768.2981777,
+    "seen": 1795636966.339584,
+    "ast_hash": "a4f3d38e768eecd1ca132a1381dc7c80",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\campus-sports.js": {
+  "ui/campus-sports.js": {
     "mtime": 1795010136.9928875,
-    "hash": "f4c5f12b13d555053ba6ea32da4ff4a4"
+    "seen": 1795636966.3395903,
+    "ast_hash": "f4c5f12b13d555053ba6ea32da4ff4a4",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\chat-settings.js": {
-    "mtime": 1794999135.081484,
-    "hash": "4bd65ac33538fe9cbae3f2554f55de1d"
+  "ui/chat-settings.js": {
+    "mtime": 1795287008.4711914,
+    "seen": 1795636966.339595,
+    "ast_hash": "f35f4b26df6df644e6b9c47d936adbb7",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\chat-view.js": {
-    "mtime": 1795015498.8757493,
-    "hash": "51ed6361ff14decfb75c8bfe2328ba52"
+  "ui/chat-view.js": {
+    "mtime": 1795636815.610333,
+    "seen": 1795636966.3396037,
+    "ast_hash": "29049108f59b2e651d306cf45e2a896b",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\composer.js": {
-    "mtime": 1794997948.4157288,
-    "hash": "92618c2286a87a3c377d43b452c685b8"
+  "ui/composer.js": {
+    "mtime": 1795636623.3312676,
+    "seen": 1795636966.3396165,
+    "ast_hash": "738ab850d32646caac40be34315b952f",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\forms.js": {
-    "mtime": 1795021165.8424864,
-    "hash": "c21556e6a6bd5f1b514d3b9cb546765d"
+  "ui/forms.js": {
+    "mtime": 1795613315.91139,
+    "seen": 1795636966.3396294,
+    "ast_hash": "6804f85e38a0574bd26fb95bcb0395d8",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\memory.js": {
-    "mtime": 1795013447.304217,
-    "hash": "bca7c4d9ca6a4faabb46cbaf29841575"
+  "ui/memory.js": {
+    "mtime": 1795629932.9609604,
+    "seen": 1795636966.3396618,
+    "ast_hash": "8c2cc45ded66ef26a86da66ac47d7d87",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\note-graph.js": {
-    "mtime": 1795013240.9627616,
-    "hash": "ebf0209455e308eb5b6cf0318b19457a"
+  "ui/note-graph.js": {
+    "mtime": 1795090093.3024921,
+    "seen": 1795636966.339674,
+    "ast_hash": "9b6ad1ad30ca6b3289de6d9c8170e13c",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\notebook.js": {
-    "mtime": 1794998885.2868376,
-    "hash": "a7543b684973ba7224fcdbc21ee1a875"
+  "ui/notebook.js": {
+    "mtime": 1795288299.6775048,
+    "seen": 1795636966.3396833,
+    "ast_hash": "58692a7fb3e43ab4205e8d040f588be2",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\projects.js": {
-    "mtime": 1795006965.423241,
-    "hash": "e76a2565aad44b5700f1a8950f0cb95b"
+  "ui/projects.js": {
+    "mtime": 1795516000.2402277,
+    "seen": 1795636966.3396966,
+    "ast_hash": "059ac7c4d0c3bd8a092d8c0c2407bd30",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\scene.js": {
-    "mtime": 1795015009.1387722,
-    "hash": "8f1640fe65df20f5571d79074c60af04"
+  "ui/scene.js": {
+    "mtime": 1795293771.252415,
+    "seen": 1795636966.3397198,
+    "ast_hash": "6818ce55e8b41fc81d2ca5608d5510eb",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\sessions.js": {
-    "mtime": 1795015499.0029006,
-    "hash": "d41faf6f1587fa92bd8d09de1f31e88a"
+  "ui/sessions.js": {
+    "mtime": 1795615449.9975884,
+    "seen": 1795636966.339733,
+    "ast_hash": "317b4e82e32c4bb1c10c41de4187d7fb",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\shared.js": {
-    "mtime": 1794967993.5889347,
-    "hash": "2c652385098cd2029a34e02f0fbe911c"
+  "ui/shared.js": {
+    "mtime": 1795287009.4229653,
+    "seen": 1795636966.3397377,
+    "ast_hash": "1c3aa05bac4f9faa5ff86a6da3c1cecf",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\sketch-entry.js": {
+  "ui/sketch-entry.js": {
     "mtime": 1794998807.252269,
-    "hash": "64eb591041ff3624448f8f907b897186"
+    "seen": 1795636966.3397434,
+    "ast_hash": "64eb591041ff3624448f8f907b897186",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\team-studio.js": {
-    "mtime": 1795020440.5001938,
-    "hash": "1d38226e79fce1f31ca42b4012a1b646"
+  "ui/team-studio.js": {
+    "mtime": 1795613149.2395003,
+    "seen": 1795636966.3397653,
+    "ast_hash": "a444d67a62d8964a08940fda72132d83",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\walking-map.js": {
+  "ui/walking-map.js": {
     "mtime": 1795015009.137516,
-    "hash": "ff44750ddfb621a4786d525938e8195d"
+    "seen": 1795636966.339804,
+    "ast_hash": "ff44750ddfb621a4786d525938e8195d",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\sketch\\editor.js": {
-    "mtime": 1795021169.7947998,
-    "hash": "18489d111b3e8f351ff4d61273ef7768"
+  "AGENTS.md": {
+    "mtime": 1795548428.2959118,
+    "seen": 1795636966.3398275,
+    "ast_hash": "b056f4cd2eca049b04cc3c21d1e81917",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\AGENTS.md": {
-    "mtime": 1795028135.7119381,
-    "hash": "51fe65cf6c6f5bb782785193c63ad17b"
+  "CLAUDE.md": {
+    "mtime": 1795548428.587071,
+    "seen": 1795636966.3398318,
+    "ast_hash": "4467edc4277931a090a73fe6b7a09f45",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\CLAUDE.md": {
-    "mtime": 1795028877.524488,
-    "hash": "500e50534043b56d6dc5b4a24f02bd78"
+  "devam.md": {
+    "mtime": 1795635233.512432,
+    "seen": 1795636966.340484,
+    "ast_hash": "7e4fa1c0fcc1be22c8aa3f3580976e0a",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\devam.md": {
-    "mtime": 1795028924.3247964,
-    "hash": "b5db6abeda80b1fc5c0c73df706e6b89"
+  "Katman Office/hafiza/MEMORY.md": {
+    "mtime": 1795636644.1127448,
+    "seen": 1795636966.3404603,
+    "ast_hash": "b288375d256609b3271f381afb3f357f",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\engine.md": {
-    "mtime": 1795032429.430673,
-    "hash": "2b310495610574d8287555a8346ff851"
+  "ui/index.html": {
+    "mtime": 1795551111.3568418,
+    "seen": 1795636966.340498,
+    "ast_hash": "9e2a2ebe42d9d93b89fd1db6479411df",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\INDEX.md": {
-    "mtime": 1795032429.5333982,
-    "hash": "dafa03852e9a970b5cf263842d01f85f"
+  "assets/katman.png": {
+    "mtime": 1795635871.6767032,
+    "seen": 1795636966.340535,
+    "ast_hash": "392cccd6f91321efe52a44f400f16da0",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\main.md": {
-    "mtime": 1795032429.4331658,
-    "hash": "fe8f3ef0373d4fb36d43da33b871941c"
+  "Katman Office/arsiv-hafiza/kavrix-brain-1795636644115/index.json": {
+    "mtime": 1795028148.2490041,
+    "seen": 1795636966.3374097,
+    "ast_hash": "fab9b7cf11eeb98d5de7f9d9ca57e9fd",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\memory-tools.md": {
-    "mtime": 1795032429.4351375,
-    "hash": "1edce28a9c0ad163ca3bd936b25ff4d9"
+  "Katman Office/eklentiler/codebase-memory-mcp/index-summary.json": {
+    "mtime": 1795636759.5423064,
+    "seen": 1795636966.3374305,
+    "ast_hash": "d27fbb68e92b59a20faf6353ba2edeca",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\memory.md": {
-    "mtime": 1795032429.4370918,
-    "hash": "8f107f55757b69742c12245572e3f41e"
+  "Katman Office/eklentiler/codegraph/files.json": {
+    "mtime": 1795289811.7410896,
+    "seen": 1795636966.3374383,
+    "ast_hash": "adbe45e8f8441630d8bc753025a25105",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\office.md": {
-    "mtime": 1795032429.439607,
-    "hash": "e8e9b00762898d875d5c1e37e90df611"
+  "Katman Office/eklentiler/codegraph/kaynak/engine.cjs": {
+    "mtime": 1795288294.7335951,
+    "seen": 1795636966.3374436,
+    "ast_hash": "db4325470c166c88297247a061babeea",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\package.md": {
-    "mtime": 1795032429.4415593,
-    "hash": "23e7f237173a67b83af6f8d4a7b53f30"
+  "Katman Office/eklentiler/codegraph/kaynak/gardener.cjs": {
+    "mtime": 1795090975.144436,
+    "seen": 1795636966.3374481,
+    "ast_hash": "d6d9a38ba09a27b48ad21bc99331f6b3",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\preload.md": {
-    "mtime": 1795032429.4435713,
-    "hash": "1135c7065c86b49397ca0ba2381b206d"
+  "Katman Office/eklentiler/codegraph/kaynak/kanban-transfer.cjs": {
+    "mtime": 1795289453.655327,
+    "seen": 1795636966.337452,
+    "ast_hash": "6f6daec23994f4052e14c52a836334bb",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\profiles.md": {
-    "mtime": 1795032429.4460676,
-    "hash": "0b746138683e2d780c3d2ddecc473418"
+  "Katman Office/eklentiler/codegraph/kaynak/main.cjs": {
+    "mtime": 1795289789.875337,
+    "seen": 1795636966.3374565,
+    "ast_hash": "df261b528ec28c568ed465b1227b0869",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\projects.md": {
-    "mtime": 1795032429.4485736,
-    "hash": "1217caf02b726d555bb0d2012b4f79ce"
+  "Katman Office/eklentiler/codegraph/kaynak/memory-tools.cjs": {
+    "mtime": 1795202538.6719606,
+    "seen": 1795636966.3374603,
+    "ast_hash": "d30e548b5fe4e2ff37c45dbf4bb46ae5",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\sketch-build.md": {
-    "mtime": 1795032429.449568,
-    "hash": "33f7af2cbfab009a582b60e01e0a6e33"
+  "Katman Office/eklentiler/codegraph/kaynak/memory.cjs": {
+    "mtime": 1795090913.6814358,
+    "seen": 1795636966.3374643,
+    "ast_hash": "c3672fabb75577fbf063160e63c92389",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\appearance-smoke.md": {
-    "mtime": 1795032429.4505465,
-    "hash": "74c412a0f718a000637453e09a578833"
+  "Katman Office/eklentiler/codegraph/kaynak/normal-chat.cjs": {
+    "mtime": 1795211535.4818916,
+    "seen": 1795636966.3374684,
+    "ast_hash": "0e2a574f8cac925913fdb3c6da28cf7c",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\appearance.test.md": {
-    "mtime": 1795032429.4524982,
-    "hash": "5216107bddf388afa2f9fc613bc8fb0d"
+  "Katman Office/eklentiler/codegraph/kaynak/notify.cjs": {
+    "mtime": 1795132952.6071632,
+    "seen": 1795636966.3374724,
+    "ast_hash": "4531a4a7fdac05c65eacdff8ef53d190",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\campus-smoke.md": {
-    "mtime": 1795032429.4534705,
-    "hash": "1d0d813d6a6f788dd724a60649966248"
+  "Katman Office/eklentiler/codegraph/kaynak/office.cjs": {
+    "mtime": 1795217810.7703807,
+    "seen": 1795636966.337476,
+    "ast_hash": "b4872a4c8a4268614fa80efd3670b22d",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\campus-sports.test.md": {
-    "mtime": 1795032429.4544506,
-    "hash": "c77a60c14898e462683599819a5e1dcf"
+  "Katman Office/eklentiler/codegraph/kaynak/package.cjs": {
+    "mtime": 1795286568.0646229,
+    "seen": 1795636966.3374805,
+    "ast_hash": "61c37cc4738c06eaec042fded9ec11b1",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\chat-settings-smoke.md": {
-    "mtime": 1795032429.4554255,
-    "hash": "c6b7e24ccac2da386621833290944490"
+  "Katman Office/eklentiler/codegraph/kaynak/preload.cjs": {
+    "mtime": 1795133052.8086915,
+    "seen": 1795636966.3374844,
+    "ast_hash": "bff61798995890b5ff0ea09fcc4edc59",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\composer-smoke.md": {
-    "mtime": 1795032429.4573781,
-    "hash": "05e00b530a6878c060d60c108bde1023"
+  "Katman Office/eklentiler/codegraph/kaynak/profiles.cjs": {
+    "mtime": 1795273706.4037185,
+    "seen": 1795636966.3374884,
+    "ast_hash": "191395f8096a9b5a65074c4d14d9b111",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\desktop-smoke.md": {
-    "mtime": 1795032429.4584012,
-    "hash": "03fffc92adfed4ceba0a075c0a5312cb"
+  "Katman Office/eklentiler/codegraph/kaynak/projects.cjs": {
+    "mtime": 1794967906.3370004,
+    "seen": 1795636966.3374925,
+    "ast_hash": "038dbde8e871b2a9d600d1b7f90556ac",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\engine.test.md": {
-    "mtime": 1795032429.460373,
-    "hash": "d2b5ef16636fa84b3fb14544fe3b2487"
+  "Katman Office/eklentiler/codegraph/kaynak/quota.cjs": {
+    "mtime": 1795130403.717211,
+    "seen": 1795636966.3374963,
+    "ast_hash": "039d6c10f18f8da4d37f51d3c712aa98",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\knowledge-smoke.md": {
-    "mtime": 1795032429.4623475,
-    "hash": "842d7c39e4bed1d764908edc0a716a0e"
+  "Katman Office/eklentiler/codegraph/kaynak/secrets.cjs": {
+    "mtime": 1795091072.7668056,
+    "seen": 1795636966.3375,
+    "ast_hash": "748b1e663b4e171a619fc4a8acc5d61d",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\memory-smoke.md": {
-    "mtime": 1795032429.4643016,
-    "hash": "a975e71b66d1f75f14b7e507f2c3faa5"
+  "Katman Office/eklentiler/codegraph/kaynak/sketch-build.cjs": {
+    "mtime": 1794998836.0623243,
+    "seen": 1795636966.3375046,
+    "ast_hash": "ca55a3c3fc30ce098abe1941deb70a35",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\memory.test.md": {
-    "mtime": 1795032429.465281,
-    "hash": "af7123df76ef902db51ba66543e559fb"
+  "Katman Office/eklentiler/codegraph/kaynak/term-dir.cjs": {
+    "mtime": 1795272518.3615482,
+    "seen": 1795636966.3375123,
+    "ast_hash": "dc7403b729a00db8384c5295ce49f06c",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\notebook-smoke.md": {
-    "mtime": 1795032429.4672277,
-    "hash": "af9507a9e29b326c97813e2960ac2eef"
+  "Katman Office/eklentiler/codegraph/kaynak/tests/agent-studio-smoke.cjs": {
+    "mtime": 1795279106.9415352,
+    "seen": 1795636966.3375163,
+    "ast_hash": "82c85c7413f6c3afdd7db054ffda9c30",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\office-desktop-smoke.md": {
-    "mtime": 1795032429.4672277,
-    "hash": "f9df12ef5db429284f5623dee742cd00"
+  "Katman Office/eklentiler/codegraph/kaynak/tests/appearance-smoke.cjs": {
+    "mtime": 1795185826.3686714,
+    "seen": 1795636966.3375201,
+    "ast_hash": "bcbc32a72b674ec34e5aa3c64fc953d7",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\office.test.md": {
-    "mtime": 1795032429.4697442,
-    "hash": "04b040c7d848aa66b10080879a513de1"
+  "Katman Office/eklentiler/codegraph/kaynak/tests/appearance.test.cjs": {
+    "mtime": 1795279107.1591017,
+    "seen": 1795636966.3375244,
+    "ast_hash": "c747d6a5f446e0be83a0c1ad769579d2",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\profile-delete-smoke.md": {
-    "mtime": 1795032429.4716911,
-    "hash": "0a08785af5e444020cdfe06178c28f07"
+  "Katman Office/eklentiler/codegraph/kaynak/tests/campus-smoke.cjs": {
+    "mtime": 1795185826.3861825,
+    "seen": 1795636966.3375285,
+    "ast_hash": "e214c82cad8d7b7b0f546d09eac7af0c",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\profiles.test.md": {
-    "mtime": 1795032429.4726725,
-    "hash": "35f332a0d1f4b918944a72db1c3fa1e4"
+  "Katman Office/eklentiler/codegraph/kaynak/tests/campus-sports.test.cjs": {
+    "mtime": 1795010239.6013927,
+    "seen": 1795636966.3375318,
+    "ast_hash": "6d6e5d98f0156cd8289cbe49e1918bf0",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\projects-smoke.md": {
-    "mtime": 1795032429.4746232,
-    "hash": "75012ce18ee2fb08ea3a91b280a528d6"
+  "Katman Office/eklentiler/codegraph/kaynak/tests/chat-settings-smoke.cjs": {
+    "mtime": 1795185826.3967643,
+    "seen": 1795636966.337536,
+    "ast_hash": "2eade2edad23a670b3cd27cb6d434e55",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\provider-quota.test.md": {
-    "mtime": 1795032429.4765804,
-    "hash": "366e79e3878e3dba3f5dfa00bf54ebbc"
+  "Katman Office/eklentiler/codegraph/kaynak/tests/cli-info.test.cjs": {
+    "mtime": 1795206780.9021604,
+    "seen": 1795636966.3375406,
+    "ast_hash": "7a90975eed9b3e99411cee85b15396a7",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\room-terminal-smoke.md": {
-    "mtime": 1795032429.4785717,
-    "hash": "7f5d4d08de3087ff8ea05aef86672b17"
+  "Katman Office/eklentiler/codegraph/kaynak/tests/code-editor.test.cjs": {
+    "mtime": 1795286954.4113963,
+    "seen": 1795636966.3375444,
+    "ast_hash": "1bb607595ec3119312bd060a28465cf1",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\seeded-profile.md": {
-    "mtime": 1795032429.4805417,
-    "hash": "1448110924ff665b140cdda2ed26d876"
+  "Katman Office/eklentiler/codegraph/kaynak/tests/commands-smoke.cjs": {
+    "mtime": 1795185826.4110138,
+    "seen": 1795636966.3375485,
+    "ast_hash": "ce9d4add5e403b3f01cb49ba867682e0",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\session-management-smoke.md": {
-    "mtime": 1795032429.4815342,
-    "hash": "674f75f190da14d0e58937ba77d52f27"
+  "Katman Office/eklentiler/codegraph/kaynak/tests/commands.test.cjs": {
+    "mtime": 1795136607.0923128,
+    "seen": 1795636966.3375535,
+    "ast_hash": "4e1bed055fcf00f5463742e8b26810fe",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\team-studio-smoke.md": {
-    "mtime": 1795032429.483485,
-    "hash": "c725ae17c688b744c6e6a481ef512471"
+  "Katman Office/eklentiler/codegraph/kaynak/tests/composer-smoke.cjs": {
+    "mtime": 1795272264.1429896,
+    "seen": 1795636966.3375576,
+    "ast_hash": "f2b2d583ad431b4e249d04f1545193cc",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\tests\\walking-map.test.md": {
-    "mtime": 1795032429.4844606,
-    "hash": "eb513d2d74148d3fee10e0873d1624a0"
+  "Katman Office/eklentiler/codegraph/kaynak/tests/desktop-smoke.cjs": {
+    "mtime": 1795272265.0744338,
+    "seen": 1795636966.3375616,
+    "ast_hash": "b74f6249f2e5950987792156670c1287",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\ui\\app.md": {
-    "mtime": 1795032429.4864225,
-    "hash": "da907360dcc0ce4ba4db8cf1db3c77ec"
+  "Katman Office/eklentiler/codegraph/kaynak/tests/engine.test.cjs": {
+    "mtime": 1795213032.1618853,
+    "seen": 1795636966.3375654,
+    "ast_hash": "bd81ea17d38b9a30f16fb6729ffae8aa",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\ui\\appearance.md": {
-    "mtime": 1795032429.4873953,
-    "hash": "8e3939a13b0a686f275b03b158888fd0"
+  "Katman Office/eklentiler/codegraph/kaynak/tests/file-link-smoke.cjs": {
+    "mtime": 1795185826.449857,
+    "seen": 1795636966.3375695,
+    "ast_hash": "265eda935a982dab5fbc9d2e370d98ea",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\ui\\campus-exterior.md": {
-    "mtime": 1795032429.4884138,
-    "hash": "e3fbd68a2cee7773df80d22c7f01013e"
+  "Katman Office/eklentiler/codegraph/kaynak/tests/file-link.test.cjs": {
+    "mtime": 1795119792.888792,
+    "seen": 1795636966.3375733,
+    "ast_hash": "5250378bc3911198bc3e98ca4d2e5030",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\ui\\campus-sports.md": {
-    "mtime": 1795032429.4895275,
-    "hash": "c7a530f3be9a83faa3bfd437461047ea"
+  "Katman Office/eklentiler/codegraph/kaynak/tests/gardener.test.cjs": {
+    "mtime": 1795091038.751786,
+    "seen": 1795636966.3375778,
+    "ast_hash": "a3026f335ceac165b1de1e7cffef0a09",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\ui\\chat-settings.md": {
-    "mtime": 1795032429.491505,
-    "hash": "6efa8049c0242dbe44542c534c541a66"
+  "Katman Office/eklentiler/codegraph/kaynak/tests/kanban-transfer.test.cjs": {
+    "mtime": 1795289421.719962,
+    "seen": 1795636966.3375816,
+    "ast_hash": "98975e5e918749550ac91102d139e84a",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\ui\\chat-view.md": {
-    "mtime": 1795032429.4935,
-    "hash": "737f10d3707aaf99221033ec87ccb337"
+  "Katman Office/eklentiler/codegraph/kaynak/tests/knowledge-smoke.cjs": {
+    "mtime": 1795185826.4615636,
+    "seen": 1795636966.337586,
+    "ast_hash": "d15c3fa3d302ae2e919a433de1883285",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\ui\\composer.md": {
-    "mtime": 1795032429.4960847,
-    "hash": "df299a0e51f2cb64cad206bf10eea5fa"
+  "Katman Office/eklentiler/codegraph/kaynak/tests/live-status.test.cjs": {
+    "mtime": 1795283407.2323163,
+    "seen": 1795636966.3375902,
+    "ast_hash": "bf57acc3e7ee57b7ac9833ab80b7c026",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\ui\\forms.md": {
-    "mtime": 1795032429.4970596,
-    "hash": "b026dd52852012f75ed890fda3505732"
+  "Katman Office/eklentiler/codegraph/kaynak/tests/member-filter-smoke.cjs": {
+    "mtime": 1795185826.471764,
+    "seen": 1795636966.337595,
+    "ast_hash": "73e86cec0fdc5151471a7dc6f0295e6f",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\ui\\memory.md": {
-    "mtime": 1795032429.4995677,
-    "hash": "5b1143857406f6bb3093928e620005f7"
+  "Katman Office/eklentiler/codegraph/kaynak/tests/member-filter.test.cjs": {
+    "mtime": 1795113182.4957697,
+    "seen": 1795636966.3375993,
+    "ast_hash": "b4053ea496874ad97b1fbcc87b9734a8",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\ui\\note-graph.md": {
-    "mtime": 1795032429.5025175,
-    "hash": "863d4b47507c7709cfd946a3573dd32a"
+  "Katman Office/eklentiler/codegraph/kaynak/tests/memory-smoke.cjs": {
+    "mtime": 1795185826.4820335,
+    "seen": 1795636966.3376036,
+    "ast_hash": "fe7918f83dd9b73fe22ca0507621fb7d",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\ui\\notebook.md": {
-    "mtime": 1795032429.505988,
-    "hash": "bad98c0676e669100a7acfd9a8e5a848"
+  "Katman Office/eklentiler/codegraph/kaynak/tests/memory-tools.test.cjs": {
+    "mtime": 1795092625.8104458,
+    "seen": 1795636966.3376071,
+    "ast_hash": "4ea9705d54b51587cdd953a0f592fe57",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\ui\\projects.md": {
-    "mtime": 1795032429.5076623,
-    "hash": "0d437bea87f47409309f9bb5cb8e9fa4"
+  "Katman Office/eklentiler/codegraph/kaynak/tests/memory.test.cjs": {
+    "mtime": 1795088869.4328656,
+    "seen": 1795636966.3376112,
+    "ast_hash": "101ddfe97e1e97bb98b10588029cd265",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\ui\\scene.md": {
-    "mtime": 1795032429.509746,
-    "hash": "9ce90a4996b79119d5caaf8ed303a5de"
+  "Katman Office/eklentiler/codegraph/kaynak/tests/mention.test.cjs": {
+    "mtime": 1795107956.774893,
+    "seen": 1795636966.337615,
+    "ast_hash": "010e180bc6d60a6292ea585e57015274",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\ui\\sessions.md": {
-    "mtime": 1795032429.5107236,
-    "hash": "b841483b0a3c9280fba9d9120d309a76"
+  "Katman Office/eklentiler/codegraph/kaynak/tests/note-graph.test.cjs": {
+    "mtime": 1795090191.0964572,
+    "seen": 1795636966.3376193,
+    "ast_hash": "17fba2aff643dcbc75e063c0ce5d448c",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\ui\\shared.md": {
-    "mtime": 1795032429.5136704,
-    "hash": "0c2260e65c506912df2e5e71803094dc"
+  "Katman Office/eklentiler/codegraph/kaynak/tests/notebook-smoke.cjs": {
+    "mtime": 1795185826.492788,
+    "seen": 1795636966.3376234,
+    "ast_hash": "c26760fdc67ba89d90a6c88651e86d8e",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\ui\\sketch-entry.md": {
-    "mtime": 1795032429.5146496,
-    "hash": "017ffe6b8a8fedc450602f984afaacee"
+  "Katman Office/eklentiler/codegraph/kaynak/tests/notify-smoke.cjs": {
+    "mtime": 1795185826.5018742,
+    "seen": 1795636966.3376274,
+    "ast_hash": "07132693b69b7c3a931ab5b883a37d0a",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\ui\\team-studio.md": {
-    "mtime": 1795032429.5175748,
-    "hash": "898f2e5efae87f782dc4d68c0eeffb1d"
+  "Katman Office/eklentiler/codegraph/kaynak/tests/notify.test.cjs": {
+    "mtime": 1795133375.0308156,
+    "seen": 1795636966.337632,
+    "ast_hash": "3b1cbc1af12fa28eb321909bac2075fc",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\graft\\ui\\walking-map.md": {
-    "mtime": 1795032429.519591,
-    "hash": "ff29cc2578c9d2aba15b62ed80d8b16e"
+  "Katman Office/eklentiler/codegraph/kaynak/tests/office-desktop-smoke.cjs": {
+    "mtime": 1795185826.5114064,
+    "seen": 1795636966.337636,
+    "ast_hash": "107299105dbf9a4ed95ba7357150e7ce",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\Katman Office\\hafiza\\MEMORY.md": {
-    "mtime": 1795030961.4829352,
-    "hash": "30e106b023050d4c9e73f766f15c3c26"
+  "Katman Office/eklentiler/codegraph/kaynak/tests/office.test.cjs": {
+    "mtime": 1795213032.6062558,
+    "seen": 1795636966.33764,
+    "ast_hash": "d97c1f15b2cbdb05d598908f52c82646",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\Kavrix-Code\\kavrix-second-brain\\MEMORY.md": {
+  "Katman Office/eklentiler/codegraph/kaynak/tests/package-files.test.cjs": {
+    "mtime": 1795131898.5775876,
+    "seen": 1795636966.337644,
+    "ast_hash": "2ebb73d67daf73f5cf1620be723ed642",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/panels.test.cjs": {
+    "mtime": 1795097808.8549137,
+    "seen": 1795636966.337648,
+    "ast_hash": "16bd44efc4f2dbb3b94968abc5008db2",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/plan-card-smoke.cjs": {
+    "mtime": 1795185826.5201128,
+    "seen": 1795636966.3376513,
+    "ast_hash": "7f2501489552c574663bb4684e15a7e3",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/plan-helper.cjs": {
+    "mtime": 1795034278.4586709,
+    "seen": 1795636966.3376544,
+    "ast_hash": "8a8f3150647ffa5037aeadfa441b3bea",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/profile-delete-smoke.cjs": {
+    "mtime": 1795213032.868172,
+    "seen": 1795636966.337658,
+    "ast_hash": "25e247b1c3001d0c85721fa45b073146",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/profiles.test.cjs": {
+    "mtime": 1795202260.4273176,
+    "seen": 1795636966.3376615,
+    "ast_hash": "ab63aa7b05ffb6e3b88a3cd7eed9c12b",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/projects-smoke.cjs": {
+    "mtime": 1795185826.5404103,
+    "seen": 1795636966.337665,
+    "ast_hash": "b11e4b58ded4452ec04355fc076a3360",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/provider-quota.test.cjs": {
+    "mtime": 1795013375.7921972,
+    "seen": 1795636966.3376682,
+    "ast_hash": "0e44d40ca81b4ccae405472b9e78fa1e",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/queue-smoke.cjs": {
+    "mtime": 1795185826.5513003,
+    "seen": 1795636966.3376722,
+    "ast_hash": "d7b4655c301c8f06f9cb6b7a5e699717",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/queue.test.cjs": {
+    "mtime": 1795124477.0203154,
+    "seen": 1795636966.3376758,
+    "ast_hash": "43a68ddff0c69df7270012d885645bea",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/quota-smoke.cjs": {
+    "mtime": 1795185826.561686,
+    "seen": 1795636966.3376799,
+    "ast_hash": "6a84ac9de7e743178079a237d6b35fc5",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/quota-ui.test.cjs": {
+    "mtime": 1795130113.4433331,
+    "seen": 1795636966.3376865,
+    "ast_hash": "225d3256abb29124bd24604029325582",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/quota.test.cjs": {
+    "mtime": 1795130458.2569077,
+    "seen": 1795636966.33769,
+    "ast_hash": "6f9921d65e4c1656eb20397827dc61d8",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/resume-smoke.cjs": {
+    "mtime": 1795185826.5722682,
+    "seen": 1795636966.3376937,
+    "ast_hash": "787733f6a6059683e588e5101aa152d1",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/resume.test.cjs": {
+    "mtime": 1795126755.309415,
+    "seen": 1795636966.3376977,
+    "ast_hash": "687d6287fc6a64a94d82c3dc13b24d0d",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/revisions.test.cjs": {
+    "mtime": 1795122118.1624415,
+    "seen": 1795636966.337701,
+    "ast_hash": "ac62127936c784d8bec328f234195b15",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/room-terminal-smoke.cjs": {
+    "mtime": 1795215418.4655309,
+    "seen": 1795636966.3377047,
+    "ast_hash": "23ac905eb873960e985644dd97a49772",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/schema.test.cjs": {
+    "mtime": 1795209082.7411013,
+    "seen": 1795636966.3377085,
+    "ast_hash": "2f7bc399413c9479709055823c971360",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/seeded-profile.cjs": {
+    "mtime": 1795113377.3861039,
+    "seen": 1795636966.337712,
+    "ast_hash": "244a64aca2c8dfe46f8e26f1861030ac",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/session-management-smoke.cjs": {
+    "mtime": 1795185826.5946665,
+    "seen": 1795636966.3377159,
+    "ast_hash": "fb62ddb38154cd296568f19017564197",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/session-ops-smoke.cjs": {
+    "mtime": 1795185826.6037345,
+    "seen": 1795636966.33772,
+    "ast_hash": "d5c82fb9fcba63bd055e83f0fc9106cd",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/session-ops.test.cjs": {
+    "mtime": 1795178363.740083,
+    "seen": 1795636966.3377233,
+    "ast_hash": "8c4a31b047a2426163738735c30b9733",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/step-cards-smoke.cjs": {
+    "mtime": 1795217811.4088295,
+    "seen": 1795636966.3377268,
+    "ast_hash": "141805fabdc1ca9ac38599754bf1eede",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/step-cards.test.cjs": {
+    "mtime": 1795114674.9670641,
+    "seen": 1795636966.3377314,
+    "ast_hash": "630d37a0064b21e212c8a0447329bf89",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/summary-live-and-records-smoke.cjs": {
+    "mtime": 1795288288.356424,
+    "seen": 1795636966.3377354,
+    "ast_hash": "3806bd3bb68c83927aa31805d5aa965b",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/team-flow.test.cjs": {
+    "mtime": 1795209797.4469762,
+    "seen": 1795636966.3377395,
+    "ast_hash": "06a06859c9c90cde2588cf94881ed895",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/team-studio-smoke.cjs": {
+    "mtime": 1795213033.0271747,
+    "seen": 1795636966.3377435,
+    "ast_hash": "fec5be57ba8d86e935ddfe8f11bd58f3",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/term-dir.test.cjs": {
+    "mtime": 1795273325.6849382,
+    "seen": 1795636966.3377485,
+    "ast_hash": "13b790edd176c4488a79b8f36ce21c14",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/terminal-cwd-smoke.cjs": {
+    "mtime": 1795273739.1979709,
+    "seen": 1795636966.3377533,
+    "ast_hash": "133fbc905fbcab91ae370756caa70a64",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/terminal-tree.test.cjs": {
+    "mtime": 1795207485.9623113,
+    "seen": 1795636966.3377576,
+    "ast_hash": "33335799e735a3ab323bc088aa8ab2a8",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/todos-smoke.cjs": {
+    "mtime": 1795217811.4088295,
+    "seen": 1795636966.337762,
+    "ast_hash": "7efc54f30b76f9488e3321916ea895a5",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/todos.test.cjs": {
+    "mtime": 1795202206.6274776,
+    "seen": 1795636966.337766,
+    "ast_hash": "ad3732d704b379674bd21d082c86b9a9",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/unified-normal-chat-smoke.cjs": {
+    "mtime": 1795217812.0571723,
+    "seen": 1795636966.3377697,
+    "ast_hash": "1875dd2205e4ff89dd7136cc0d620431",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/verify-smoke.cjs": {
+    "mtime": 1795217812.0490918,
+    "seen": 1795636966.3377738,
+    "ast_hash": "590f2f1ec7ff13d22bfe6570d14ca583",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/verify.test.cjs": {
+    "mtime": 1795202217.012548,
+    "seen": 1795636966.3377779,
+    "ast_hash": "7c1386ea7c6bf98ed55476306d44c04c",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/walking-map.test.cjs": {
+    "mtime": 1795215418.9010503,
+    "seen": 1795636966.3377824,
+    "ast_hash": "364ad67d54c395a24b46a18f3adc802b",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/workflow-refactor.test.cjs": {
+    "mtime": 1795217707.9470258,
+    "seen": 1795636966.3377864,
+    "ast_hash": "c7f65ae009438f34593880bea58256d9",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/worktree-smoke.cjs": {
+    "mtime": 1795185826.6479435,
+    "seen": 1795636966.3377907,
+    "ast_hash": "4f4414af15e366a6d116f6677402f1d2",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/tests/worktree.test.cjs": {
+    "mtime": 1795179460.8910687,
+    "seen": 1795636966.3377948,
+    "ast_hash": "079677f024aa3b2ab215b9a99a570168",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/app.js": {
+    "mtime": 1795289794.0193572,
+    "seen": 1795636966.3377988,
+    "ast_hash": "f8d25dc4577a6a71d5f95921d4ae2a3b",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/appearance.js": {
+    "mtime": 1795288297.9855585,
+    "seen": 1795636966.3378031,
+    "ast_hash": "cf25252e2ff5a72190c319b0d65832e6",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/campus-exterior.js": {
+    "mtime": 1795010213.171499,
+    "seen": 1795636966.3378072,
+    "ast_hash": "f88c6d61f63aad3f68fc974566458035",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/campus-sports.js": {
+    "mtime": 1795010136.9928875,
+    "seen": 1795636966.337811,
+    "ast_hash": "f4c5f12b13d555053ba6ea32da4ff4a4",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/chat-settings.js": {
+    "mtime": 1795287008.4711914,
+    "seen": 1795636966.3378155,
+    "ast_hash": "f35f4b26df6df644e6b9c47d936adbb7",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/chat-view.js": {
+    "mtime": 1795287009.0825222,
+    "seen": 1795636966.3378193,
+    "ast_hash": "907c6e9f558235015a5d85fb483b1d24",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/code-editor.js": {
+    "mtime": 1795286941.4402814,
+    "seen": 1795636966.337823,
+    "ast_hash": "294b8ee6d6a4bb352155a4d86c4719aa",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/commands.js": {
+    "mtime": 1795197122.0996459,
+    "seen": 1795636966.3378265,
+    "ast_hash": "24fb9a990e80bb93b5cd96a15b4ee007",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/composer.js": {
+    "mtime": 1795284094.5227442,
+    "seen": 1795636966.33783,
+    "ast_hash": "d9c2bbd7ab89e2814e66a812a392722e",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/file-link.js": {
+    "mtime": 1795119084.8406546,
+    "seen": 1795636966.3378334,
+    "ast_hash": "ded4806ffd3e5f61b27132e832d3901e",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/forms.js": {
+    "mtime": 1795289691.5661216,
+    "seen": 1795636966.3378372,
+    "ast_hash": "70038c86d3e6580f0fc905d6bdee446a",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/gardener.js": {
+    "mtime": 1795091622.6678915,
+    "seen": 1795636966.3378406,
+    "ast_hash": "3136e7fe0cd03f9ece30f8973f0c020f",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/live-status.js": {
+    "mtime": 1795283506.3845716,
+    "seen": 1795636966.3378444,
+    "ast_hash": "47b135906f61fb1ea3b408166bc91b5a",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/member-filter.js": {
+    "mtime": 1795112877.8308232,
+    "seen": 1795636966.3378484,
+    "ast_hash": "bafae7ab53cf1c9c8cccfdecd35c379d",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/memory.js": {
+    "mtime": 1795093680.9128256,
+    "seen": 1795636966.3378525,
+    "ast_hash": "61e723340c7fcffa6a8741ed83816214",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/mention.js": {
+    "mtime": 1795108022.6357129,
+    "seen": 1795636966.337856,
+    "ast_hash": "841372ef58ea8f8bc8221f2bca493eb5",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/normal-chat-view.js": {
+    "mtime": 1795284095.3010502,
+    "seen": 1795636966.33786,
+    "ast_hash": "529307b56ba731bf36e72df3f18b4204",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/note-graph.js": {
+    "mtime": 1795090093.3024921,
+    "seen": 1795636966.3378642,
+    "ast_hash": "9b6ad1ad30ca6b3289de6d9c8170e13c",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/note-links.js": {
+    "mtime": 1795090037.0143318,
+    "seen": 1795636966.337868,
+    "ast_hash": "fdd6d7217479450a05e83cdbf7485b4b",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/notebook.js": {
+    "mtime": 1795288299.6775048,
+    "seen": 1795636966.3378718,
+    "ast_hash": "58692a7fb3e43ab4205e8d040f588be2",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/panels.js": {
+    "mtime": 1795097517.5820556,
+    "seen": 1795636966.3378751,
+    "ast_hash": "478c1642ff184870ae25c11ee029723e",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/projects.js": {
+    "mtime": 1795206396.1099508,
+    "seen": 1795636966.3378792,
+    "ast_hash": "f3b344bf0754bf31eeff3f4598431586",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/queue.js": {
+    "mtime": 1795124338.6421795,
+    "seen": 1795636966.3378835,
+    "ast_hash": "f47ed362577a00b101c8f71cfd6dd744",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/resume.js": {
+    "mtime": 1795129345.6667395,
+    "seen": 1795636966.3378873,
+    "ast_hash": "86b1e0aa4e6134d7a611513402927862",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/revisions.js": {
+    "mtime": 1795121830.1442878,
+    "seen": 1795636966.337891,
+    "ast_hash": "353019d75e44a21e2477f7d155dbb3a7",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/scene.js": {
+    "mtime": 1795288298.4785833,
+    "seen": 1795636966.3378952,
+    "ast_hash": "e6b0d79ff4aa99e37254e4803f9edbe3",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/session-directory.js": {
+    "mtime": 1795215422.7919018,
+    "seen": 1795636966.337899,
+    "ast_hash": "c262e6fafd459001fe631f4df0cd0bd4",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/session-list.js": {
+    "mtime": 1795215423.2749188,
+    "seen": 1795636966.337903,
+    "ast_hash": "676a67284c1c010ba900377f286cdc5a",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/sessions.js": {
+    "mtime": 1795036985.3707063,
+    "seen": 1795636966.3379068,
+    "ast_hash": "4cf5e6357ec6de755da35fb74b9cec41",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/shared.js": {
+    "mtime": 1795287009.4229653,
+    "seen": 1795636966.337911,
+    "ast_hash": "1c3aa05bac4f9faa5ff86a6da3c1cecf",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/sketch-entry.js": {
+    "mtime": 1794998807.252269,
+    "seen": 1795636966.3379152,
+    "ast_hash": "64eb591041ff3624448f8f907b897186",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/status-labels.js": {
+    "mtime": 1795278100.0766673,
+    "seen": 1795636966.3379188,
+    "ast_hash": "f4e29b2a3cfd8ea6bcff9340a996b8e1",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/step-cards.js": {
+    "mtime": 1795287009.7436101,
+    "seen": 1795636966.3379226,
+    "ast_hash": "90bd2209fabf6ee2f6175a3c2aada855",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/team-studio.js": {
+    "mtime": 1795217814.7735949,
+    "seen": 1795636966.3379266,
+    "ast_hash": "5fbb24e06b3d4710a9a43729f3aaea6c",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/terminal-tree.js": {
+    "mtime": 1795207276.96598,
+    "seen": 1795636966.3379304,
+    "ast_hash": "decd3906c602f002904d243a865c1a81",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/terminal-workspace.js": {
+    "mtime": 1795272520.527921,
+    "seen": 1795636966.3379343,
+    "ast_hash": "c419b1415538c07dffb7f95e9e6cfd19",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/todos.js": {
+    "mtime": 1795115762.3889537,
+    "seen": 1795636966.3379378,
+    "ast_hash": "8074a634a45ce6f5039f53a9731aa00c",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/tools.js": {
+    "mtime": 1795285668.4456177,
+    "seen": 1795636966.3379412,
+    "ast_hash": "0049d541113f37b060b10a45ec514821",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/verify.js": {
+    "mtime": 1795134726.3559408,
+    "seen": 1795636966.337945,
+    "ast_hash": "164a46e4deee9b94a89d12d0e11f2cef",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/ui/walking-map.js": {
+    "mtime": 1795015009.137516,
+    "seen": 1795636966.3379493,
+    "ast_hash": "ff44750ddfb621a4786d525938e8195d",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/codegraph/kaynak/worktree.cjs": {
+    "mtime": 1795178779.3949976,
+    "seen": 1795636966.337953,
+    "ast_hash": "3f60ece69c79a9c589d1dbdb3a4d8dff",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/files.json": {
+    "mtime": 1795289808.4602609,
+    "seen": 1795636966.3379567,
+    "ast_hash": "adbe45e8f8441630d8bc753025a25105",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/engine.cjs": {
+    "mtime": 1795288294.7335951,
+    "seen": 1795636966.33796,
+    "ast_hash": "db4325470c166c88297247a061babeea",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/gardener.cjs": {
+    "mtime": 1795090975.144436,
+    "seen": 1795636966.3379643,
+    "ast_hash": "d6d9a38ba09a27b48ad21bc99331f6b3",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/.graph/wiring.json": {
+    "mtime": 1795289818.3686194,
+    "seen": 1795636966.3379676,
+    "ast_hash": "1615a6f41f24bce41848d6daaedfeaf4",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/kanban-transfer.cjs": {
+    "mtime": 1795289453.655327,
+    "seen": 1795636966.3379707,
+    "ast_hash": "6f6daec23994f4052e14c52a836334bb",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/main.cjs": {
+    "mtime": 1795289789.875337,
+    "seen": 1795636966.337974,
+    "ast_hash": "df261b528ec28c568ed465b1227b0869",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/memory-tools.cjs": {
+    "mtime": 1795202538.6719606,
+    "seen": 1795636966.337978,
+    "ast_hash": "d30e548b5fe4e2ff37c45dbf4bb46ae5",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/memory.cjs": {
+    "mtime": 1795090913.6814358,
+    "seen": 1795636966.3379815,
+    "ast_hash": "c3672fabb75577fbf063160e63c92389",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/normal-chat.cjs": {
+    "mtime": 1795211535.4818916,
+    "seen": 1795636966.337985,
+    "ast_hash": "0e2a574f8cac925913fdb3c6da28cf7c",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/notify.cjs": {
+    "mtime": 1795132952.6071632,
+    "seen": 1795636966.3379886,
+    "ast_hash": "4531a4a7fdac05c65eacdff8ef53d190",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/office.cjs": {
+    "mtime": 1795217810.7703807,
+    "seen": 1795636966.3379924,
+    "ast_hash": "b4872a4c8a4268614fa80efd3670b22d",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/package.cjs": {
+    "mtime": 1795286568.0646229,
+    "seen": 1795636966.3379965,
+    "ast_hash": "61c37cc4738c06eaec042fded9ec11b1",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/preload.cjs": {
+    "mtime": 1795133052.8086915,
+    "seen": 1795636966.3380003,
+    "ast_hash": "bff61798995890b5ff0ea09fcc4edc59",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/profiles.cjs": {
+    "mtime": 1795273706.4037185,
+    "seen": 1795636966.338004,
+    "ast_hash": "191395f8096a9b5a65074c4d14d9b111",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/projects.cjs": {
+    "mtime": 1794967906.3370004,
+    "seen": 1795636966.3380086,
+    "ast_hash": "038dbde8e871b2a9d600d1b7f90556ac",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/quota.cjs": {
+    "mtime": 1795130403.717211,
+    "seen": 1795636966.3380122,
+    "ast_hash": "039d6c10f18f8da4d37f51d3c712aa98",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/secrets.cjs": {
+    "mtime": 1795091072.7668056,
+    "seen": 1795636966.338021,
+    "ast_hash": "748b1e663b4e171a619fc4a8acc5d61d",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/sketch-build.cjs": {
+    "mtime": 1794998836.0623243,
+    "seen": 1795636966.3380249,
+    "ast_hash": "ca55a3c3fc30ce098abe1941deb70a35",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/term-dir.cjs": {
+    "mtime": 1795272518.3615482,
+    "seen": 1795636966.338029,
+    "ast_hash": "dc7403b729a00db8384c5295ce49f06c",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/agent-studio-smoke.cjs": {
+    "mtime": 1795279106.9415352,
+    "seen": 1795636966.3380327,
+    "ast_hash": "82c85c7413f6c3afdd7db054ffda9c30",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/appearance-smoke.cjs": {
+    "mtime": 1795185826.3686714,
+    "seen": 1795636966.3380365,
+    "ast_hash": "bcbc32a72b674ec34e5aa3c64fc953d7",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/appearance.test.cjs": {
+    "mtime": 1795279107.1591017,
+    "seen": 1795636966.33804,
+    "ast_hash": "c747d6a5f446e0be83a0c1ad769579d2",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/campus-smoke.cjs": {
+    "mtime": 1795185826.3861825,
+    "seen": 1795636966.3380437,
+    "ast_hash": "e214c82cad8d7b7b0f546d09eac7af0c",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/campus-sports.test.cjs": {
+    "mtime": 1795010239.6013927,
+    "seen": 1795636966.3380475,
+    "ast_hash": "6d6e5d98f0156cd8289cbe49e1918bf0",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/chat-settings-smoke.cjs": {
+    "mtime": 1795185826.3967643,
+    "seen": 1795636966.338051,
+    "ast_hash": "2eade2edad23a670b3cd27cb6d434e55",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/cli-info.test.cjs": {
+    "mtime": 1795206780.9021604,
+    "seen": 1795636966.338055,
+    "ast_hash": "7a90975eed9b3e99411cee85b15396a7",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/code-editor.test.cjs": {
+    "mtime": 1795286954.4113963,
+    "seen": 1795636966.3380587,
+    "ast_hash": "1bb607595ec3119312bd060a28465cf1",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/commands-smoke.cjs": {
+    "mtime": 1795185826.4110138,
+    "seen": 1795636966.3380625,
+    "ast_hash": "ce9d4add5e403b3f01cb49ba867682e0",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/commands.test.cjs": {
+    "mtime": 1795136607.0923128,
+    "seen": 1795636966.338066,
+    "ast_hash": "4e1bed055fcf00f5463742e8b26810fe",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/composer-smoke.cjs": {
+    "mtime": 1795272264.1429896,
+    "seen": 1795636966.3380694,
+    "ast_hash": "f2b2d583ad431b4e249d04f1545193cc",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/desktop-smoke.cjs": {
+    "mtime": 1795272265.0744338,
+    "seen": 1795636966.3380742,
+    "ast_hash": "b74f6249f2e5950987792156670c1287",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/engine.test.cjs": {
+    "mtime": 1795213032.1618853,
+    "seen": 1795636966.338078,
+    "ast_hash": "bd81ea17d38b9a30f16fb6729ffae8aa",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/file-link-smoke.cjs": {
+    "mtime": 1795185826.449857,
+    "seen": 1795636966.3380814,
+    "ast_hash": "265eda935a982dab5fbc9d2e370d98ea",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/file-link.test.cjs": {
+    "mtime": 1795119792.888792,
+    "seen": 1795636966.3380854,
+    "ast_hash": "5250378bc3911198bc3e98ca4d2e5030",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/gardener.test.cjs": {
+    "mtime": 1795091038.751786,
+    "seen": 1795636966.338089,
+    "ast_hash": "a3026f335ceac165b1de1e7cffef0a09",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/kanban-transfer.test.cjs": {
+    "mtime": 1795289421.719962,
+    "seen": 1795636966.3380933,
+    "ast_hash": "98975e5e918749550ac91102d139e84a",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/knowledge-smoke.cjs": {
+    "mtime": 1795185826.4615636,
+    "seen": 1795636966.3380973,
+    "ast_hash": "d15c3fa3d302ae2e919a433de1883285",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/live-status.test.cjs": {
+    "mtime": 1795283407.2323163,
+    "seen": 1795636966.3381019,
+    "ast_hash": "bf57acc3e7ee57b7ac9833ab80b7c026",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/member-filter-smoke.cjs": {
+    "mtime": 1795185826.471764,
+    "seen": 1795636966.3381062,
+    "ast_hash": "73e86cec0fdc5151471a7dc6f0295e6f",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/member-filter.test.cjs": {
+    "mtime": 1795113182.4957697,
+    "seen": 1795636966.3381097,
+    "ast_hash": "b4053ea496874ad97b1fbcc87b9734a8",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/memory-smoke.cjs": {
+    "mtime": 1795185826.4820335,
+    "seen": 1795636966.3381135,
+    "ast_hash": "fe7918f83dd9b73fe22ca0507621fb7d",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/memory-tools.test.cjs": {
+    "mtime": 1795092625.8104458,
+    "seen": 1795636966.3381174,
+    "ast_hash": "4ea9705d54b51587cdd953a0f592fe57",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/memory.test.cjs": {
+    "mtime": 1795088869.4328656,
+    "seen": 1795636966.3381214,
+    "ast_hash": "101ddfe97e1e97bb98b10588029cd265",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/mention.test.cjs": {
+    "mtime": 1795107956.774893,
+    "seen": 1795636966.3381262,
+    "ast_hash": "010e180bc6d60a6292ea585e57015274",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/note-graph.test.cjs": {
+    "mtime": 1795090191.0964572,
+    "seen": 1795636966.3381298,
+    "ast_hash": "17fba2aff643dcbc75e063c0ce5d448c",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/notebook-smoke.cjs": {
+    "mtime": 1795185826.492788,
+    "seen": 1795636966.338134,
+    "ast_hash": "c26760fdc67ba89d90a6c88651e86d8e",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/notify-smoke.cjs": {
+    "mtime": 1795185826.5018742,
+    "seen": 1795636966.3381386,
+    "ast_hash": "07132693b69b7c3a931ab5b883a37d0a",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/notify.test.cjs": {
+    "mtime": 1795133375.0308156,
+    "seen": 1795636966.3381422,
+    "ast_hash": "3b1cbc1af12fa28eb321909bac2075fc",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/office-desktop-smoke.cjs": {
+    "mtime": 1795185826.5114064,
+    "seen": 1795636966.338146,
+    "ast_hash": "107299105dbf9a4ed95ba7357150e7ce",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/office.test.cjs": {
+    "mtime": 1795213032.6062558,
+    "seen": 1795636966.3381493,
+    "ast_hash": "d97c1f15b2cbdb05d598908f52c82646",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/package-files.test.cjs": {
+    "mtime": 1795131898.5775876,
+    "seen": 1795636966.338153,
+    "ast_hash": "2ebb73d67daf73f5cf1620be723ed642",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/panels.test.cjs": {
+    "mtime": 1795097808.8549137,
+    "seen": 1795636966.3381565,
+    "ast_hash": "16bd44efc4f2dbb3b94968abc5008db2",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/plan-card-smoke.cjs": {
+    "mtime": 1795185826.5201128,
+    "seen": 1795636966.3381603,
+    "ast_hash": "7f2501489552c574663bb4684e15a7e3",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/plan-helper.cjs": {
+    "mtime": 1795034278.4586709,
+    "seen": 1795636966.3381646,
+    "ast_hash": "8a8f3150647ffa5037aeadfa441b3bea",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/profile-delete-smoke.cjs": {
+    "mtime": 1795213032.868172,
+    "seen": 1795636966.3381689,
+    "ast_hash": "25e247b1c3001d0c85721fa45b073146",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/profiles.test.cjs": {
+    "mtime": 1795202260.4273176,
+    "seen": 1795636966.338173,
+    "ast_hash": "ab63aa7b05ffb6e3b88a3cd7eed9c12b",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/projects-smoke.cjs": {
+    "mtime": 1795185826.5404103,
+    "seen": 1795636966.338177,
+    "ast_hash": "b11e4b58ded4452ec04355fc076a3360",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/provider-quota.test.cjs": {
+    "mtime": 1795013375.7921972,
+    "seen": 1795636966.3381805,
+    "ast_hash": "0e44d40ca81b4ccae405472b9e78fa1e",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/queue-smoke.cjs": {
+    "mtime": 1795185826.5513003,
+    "seen": 1795636966.3381846,
+    "ast_hash": "d7b4655c301c8f06f9cb6b7a5e699717",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/queue.test.cjs": {
+    "mtime": 1795124477.0203154,
+    "seen": 1795636966.338188,
+    "ast_hash": "43a68ddff0c69df7270012d885645bea",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/quota-smoke.cjs": {
+    "mtime": 1795185826.561686,
+    "seen": 1795636966.3381915,
+    "ast_hash": "6a84ac9de7e743178079a237d6b35fc5",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/quota-ui.test.cjs": {
+    "mtime": 1795130113.4433331,
+    "seen": 1795636966.3381958,
+    "ast_hash": "225d3256abb29124bd24604029325582",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/quota.test.cjs": {
+    "mtime": 1795130458.2569077,
+    "seen": 1795636966.338199,
+    "ast_hash": "6f9921d65e4c1656eb20397827dc61d8",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/resume-smoke.cjs": {
+    "mtime": 1795185826.5722682,
+    "seen": 1795636966.338202,
+    "ast_hash": "787733f6a6059683e588e5101aa152d1",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/resume.test.cjs": {
+    "mtime": 1795126755.309415,
+    "seen": 1795636966.3382058,
+    "ast_hash": "687d6287fc6a64a94d82c3dc13b24d0d",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/revisions.test.cjs": {
+    "mtime": 1795122118.1624415,
+    "seen": 1795636966.3382094,
+    "ast_hash": "ac62127936c784d8bec328f234195b15",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/room-terminal-smoke.cjs": {
+    "mtime": 1795215418.4655309,
+    "seen": 1795636966.3382125,
+    "ast_hash": "23ac905eb873960e985644dd97a49772",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/schema.test.cjs": {
+    "mtime": 1795209082.7411013,
+    "seen": 1795636966.3382168,
+    "ast_hash": "2f7bc399413c9479709055823c971360",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/seeded-profile.cjs": {
+    "mtime": 1795113377.3861039,
+    "seen": 1795636966.3382206,
+    "ast_hash": "244a64aca2c8dfe46f8e26f1861030ac",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/session-management-smoke.cjs": {
+    "mtime": 1795185826.5946665,
+    "seen": 1795636966.3382242,
+    "ast_hash": "fb62ddb38154cd296568f19017564197",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/session-ops-smoke.cjs": {
+    "mtime": 1795185826.6037345,
+    "seen": 1795636966.3382282,
+    "ast_hash": "d5c82fb9fcba63bd055e83f0fc9106cd",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/session-ops.test.cjs": {
+    "mtime": 1795178363.740083,
+    "seen": 1795636966.3382316,
+    "ast_hash": "8c4a31b047a2426163738735c30b9733",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/step-cards-smoke.cjs": {
+    "mtime": 1795217811.4088295,
+    "seen": 1795636966.3382351,
+    "ast_hash": "141805fabdc1ca9ac38599754bf1eede",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/step-cards.test.cjs": {
+    "mtime": 1795114674.9670641,
+    "seen": 1795636966.3382387,
+    "ast_hash": "630d37a0064b21e212c8a0447329bf89",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/summary-live-and-records-smoke.cjs": {
+    "mtime": 1795288288.356424,
+    "seen": 1795636966.3382425,
+    "ast_hash": "3806bd3bb68c83927aa31805d5aa965b",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/team-flow.test.cjs": {
+    "mtime": 1795209797.4469762,
+    "seen": 1795636966.338246,
+    "ast_hash": "06a06859c9c90cde2588cf94881ed895",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/team-studio-smoke.cjs": {
+    "mtime": 1795213033.0271747,
+    "seen": 1795636966.33825,
+    "ast_hash": "fec5be57ba8d86e935ddfe8f11bd58f3",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/term-dir.test.cjs": {
+    "mtime": 1795273325.6849382,
+    "seen": 1795636966.3382533,
+    "ast_hash": "13b790edd176c4488a79b8f36ce21c14",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/terminal-cwd-smoke.cjs": {
+    "mtime": 1795273739.1979709,
+    "seen": 1795636966.3382568,
+    "ast_hash": "133fbc905fbcab91ae370756caa70a64",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/terminal-tree.test.cjs": {
+    "mtime": 1795207485.9623113,
+    "seen": 1795636966.3382604,
+    "ast_hash": "33335799e735a3ab323bc088aa8ab2a8",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/todos-smoke.cjs": {
+    "mtime": 1795217811.4088295,
+    "seen": 1795636966.338264,
+    "ast_hash": "7efc54f30b76f9488e3321916ea895a5",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/todos.test.cjs": {
+    "mtime": 1795202206.6274776,
+    "seen": 1795636966.3382688,
+    "ast_hash": "ad3732d704b379674bd21d082c86b9a9",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/unified-normal-chat-smoke.cjs": {
+    "mtime": 1795217812.0571723,
+    "seen": 1795636966.3382726,
+    "ast_hash": "1875dd2205e4ff89dd7136cc0d620431",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/verify-smoke.cjs": {
+    "mtime": 1795217812.0490918,
+    "seen": 1795636966.3382766,
+    "ast_hash": "590f2f1ec7ff13d22bfe6570d14ca583",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/verify.test.cjs": {
+    "mtime": 1795202217.012548,
+    "seen": 1795636966.3382797,
+    "ast_hash": "7c1386ea7c6bf98ed55476306d44c04c",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/walking-map.test.cjs": {
+    "mtime": 1795215418.9010503,
+    "seen": 1795636966.3382835,
+    "ast_hash": "364ad67d54c395a24b46a18f3adc802b",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/workflow-refactor.test.cjs": {
+    "mtime": 1795217707.9470258,
+    "seen": 1795636966.338287,
+    "ast_hash": "c7f65ae009438f34593880bea58256d9",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/worktree-smoke.cjs": {
+    "mtime": 1795185826.6479435,
+    "seen": 1795636966.3382905,
+    "ast_hash": "4f4414af15e366a6d116f6677402f1d2",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/tests/worktree.test.cjs": {
+    "mtime": 1795179460.8910687,
+    "seen": 1795636966.3382943,
+    "ast_hash": "079677f024aa3b2ab215b9a99a570168",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/app.js": {
+    "mtime": 1795289794.0193572,
+    "seen": 1795636966.3382976,
+    "ast_hash": "f8d25dc4577a6a71d5f95921d4ae2a3b",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/appearance.js": {
+    "mtime": 1795288297.9855585,
+    "seen": 1795636966.3383012,
+    "ast_hash": "cf25252e2ff5a72190c319b0d65832e6",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/campus-exterior.js": {
+    "mtime": 1795010213.171499,
+    "seen": 1795636966.3383048,
+    "ast_hash": "f88c6d61f63aad3f68fc974566458035",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/campus-sports.js": {
+    "mtime": 1795010136.9928875,
+    "seen": 1795636966.3383086,
+    "ast_hash": "f4c5f12b13d555053ba6ea32da4ff4a4",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/chat-settings.js": {
+    "mtime": 1795287008.4711914,
+    "seen": 1795636966.3383121,
+    "ast_hash": "f35f4b26df6df644e6b9c47d936adbb7",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/chat-view.js": {
+    "mtime": 1795287009.0825222,
+    "seen": 1795636966.3383155,
+    "ast_hash": "907c6e9f558235015a5d85fb483b1d24",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/code-editor.js": {
+    "mtime": 1795286941.4402814,
+    "seen": 1795636966.3383188,
+    "ast_hash": "294b8ee6d6a4bb352155a4d86c4719aa",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/commands.js": {
+    "mtime": 1795197122.0996459,
+    "seen": 1795636966.3383222,
+    "ast_hash": "24fb9a990e80bb93b5cd96a15b4ee007",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/composer.js": {
+    "mtime": 1795284094.5227442,
+    "seen": 1795636966.3383262,
+    "ast_hash": "d9c2bbd7ab89e2814e66a812a392722e",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/file-link.js": {
+    "mtime": 1795119084.8406546,
+    "seen": 1795636966.3383296,
+    "ast_hash": "ded4806ffd3e5f61b27132e832d3901e",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/forms.js": {
+    "mtime": 1795289691.5661216,
+    "seen": 1795636966.3383336,
+    "ast_hash": "70038c86d3e6580f0fc905d6bdee446a",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/gardener.js": {
+    "mtime": 1795091622.6678915,
+    "seen": 1795636966.3383381,
+    "ast_hash": "3136e7fe0cd03f9ece30f8973f0c020f",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/live-status.js": {
+    "mtime": 1795283506.3845716,
+    "seen": 1795636966.3383422,
+    "ast_hash": "47b135906f61fb1ea3b408166bc91b5a",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/member-filter.js": {
+    "mtime": 1795112877.8308232,
+    "seen": 1795636966.3383458,
+    "ast_hash": "bafae7ab53cf1c9c8cccfdecd35c379d",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/memory.js": {
+    "mtime": 1795093680.9128256,
+    "seen": 1795636966.3383496,
+    "ast_hash": "61e723340c7fcffa6a8741ed83816214",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/mention.js": {
+    "mtime": 1795108022.6357129,
+    "seen": 1795636966.3383536,
+    "ast_hash": "841372ef58ea8f8bc8221f2bca493eb5",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/normal-chat-view.js": {
+    "mtime": 1795284095.3010502,
+    "seen": 1795636966.3383574,
+    "ast_hash": "529307b56ba731bf36e72df3f18b4204",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/note-graph.js": {
+    "mtime": 1795090093.3024921,
+    "seen": 1795636966.3383613,
+    "ast_hash": "9b6ad1ad30ca6b3289de6d9c8170e13c",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/note-links.js": {
+    "mtime": 1795090037.0143318,
+    "seen": 1795636966.338365,
+    "ast_hash": "fdd6d7217479450a05e83cdbf7485b4b",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/notebook.js": {
+    "mtime": 1795288299.6775048,
+    "seen": 1795636966.3383694,
+    "ast_hash": "58692a7fb3e43ab4205e8d040f588be2",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/panels.js": {
+    "mtime": 1795097517.5820556,
+    "seen": 1795636966.3383732,
+    "ast_hash": "478c1642ff184870ae25c11ee029723e",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/projects.js": {
+    "mtime": 1795206396.1099508,
+    "seen": 1795636966.338377,
+    "ast_hash": "f3b344bf0754bf31eeff3f4598431586",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/queue.js": {
+    "mtime": 1795124338.6421795,
+    "seen": 1795636966.3383808,
+    "ast_hash": "f47ed362577a00b101c8f71cfd6dd744",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/resume.js": {
+    "mtime": 1795129345.6667395,
+    "seen": 1795636966.3383849,
+    "ast_hash": "86b1e0aa4e6134d7a611513402927862",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/revisions.js": {
+    "mtime": 1795121830.1442878,
+    "seen": 1795636966.3383892,
+    "ast_hash": "353019d75e44a21e2477f7d155dbb3a7",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/scene.js": {
+    "mtime": 1795288298.4785833,
+    "seen": 1795636966.338393,
+    "ast_hash": "e6b0d79ff4aa99e37254e4803f9edbe3",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/session-directory.js": {
+    "mtime": 1795215422.7919018,
+    "seen": 1795636966.3383973,
+    "ast_hash": "c262e6fafd459001fe631f4df0cd0bd4",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/session-list.js": {
+    "mtime": 1795215423.2749188,
+    "seen": 1795636966.338402,
+    "ast_hash": "676a67284c1c010ba900377f286cdc5a",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/sessions.js": {
+    "mtime": 1795036985.3707063,
+    "seen": 1795636966.3384063,
+    "ast_hash": "4cf5e6357ec6de755da35fb74b9cec41",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/shared.js": {
+    "mtime": 1795287009.4229653,
+    "seen": 1795636966.33841,
+    "ast_hash": "1c3aa05bac4f9faa5ff86a6da3c1cecf",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/sketch-entry.js": {
+    "mtime": 1794998807.252269,
+    "seen": 1795636966.3384142,
+    "ast_hash": "64eb591041ff3624448f8f907b897186",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/status-labels.js": {
+    "mtime": 1795278100.0766673,
+    "seen": 1795636966.3384182,
+    "ast_hash": "f4e29b2a3cfd8ea6bcff9340a996b8e1",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/step-cards.js": {
+    "mtime": 1795287009.7436101,
+    "seen": 1795636966.3384225,
+    "ast_hash": "90bd2209fabf6ee2f6175a3c2aada855",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/team-studio.js": {
+    "mtime": 1795217814.7735949,
+    "seen": 1795636966.3384264,
+    "ast_hash": "5fbb24e06b3d4710a9a43729f3aaea6c",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/terminal-tree.js": {
+    "mtime": 1795207276.96598,
+    "seen": 1795636966.3384304,
+    "ast_hash": "decd3906c602f002904d243a865c1a81",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/terminal-workspace.js": {
+    "mtime": 1795272520.527921,
+    "seen": 1795636966.338434,
+    "ast_hash": "c419b1415538c07dffb7f95e9e6cfd19",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/todos.js": {
+    "mtime": 1795115762.3889537,
+    "seen": 1795636966.3384376,
+    "ast_hash": "8074a634a45ce6f5039f53a9731aa00c",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/tools.js": {
+    "mtime": 1795285668.4456177,
+    "seen": 1795636966.3384414,
+    "ast_hash": "0049d541113f37b060b10a45ec514821",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/verify.js": {
+    "mtime": 1795134726.3559408,
+    "seen": 1795636966.3384454,
+    "ast_hash": "164a46e4deee9b94a89d12d0e11f2cef",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/ui/walking-map.js": {
+    "mtime": 1795015009.137516,
+    "seen": 1795636966.338449,
+    "ast_hash": "ff44750ddfb621a4786d525938e8195d",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/worktree.cjs": {
+    "mtime": 1795178779.3949976,
+    "seen": 1795636966.3384523,
+    "ast_hash": "3f60ece69c79a9c589d1dbdb3a4d8dff",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/files.json": {
+    "mtime": 1795289774.2092497,
+    "seen": 1795636966.3384552,
+    "ast_hash": "adbe45e8f8441630d8bc753025a25105",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/engine.cjs": {
+    "mtime": 1795288294.7335951,
+    "seen": 1795636966.3384583,
+    "ast_hash": "db4325470c166c88297247a061babeea",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/gardener.cjs": {
+    "mtime": 1795090975.144436,
+    "seen": 1795636966.338462,
+    "ast_hash": "d6d9a38ba09a27b48ad21bc99331f6b3",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/kanban-transfer.cjs": {
+    "mtime": 1795289453.655327,
+    "seen": 1795636966.3384652,
+    "ast_hash": "6f6daec23994f4052e14c52a836334bb",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/main.cjs": {
+    "mtime": 1795289691.044535,
+    "seen": 1795636966.338469,
+    "ast_hash": "e0df5b8d6532c48289ac1a612244f6e2",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/memory-tools.cjs": {
+    "mtime": 1795202538.6719606,
+    "seen": 1795636966.3384724,
+    "ast_hash": "d30e548b5fe4e2ff37c45dbf4bb46ae5",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/memory.cjs": {
+    "mtime": 1795090913.6814358,
+    "seen": 1795636966.3384755,
+    "ast_hash": "c3672fabb75577fbf063160e63c92389",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/normal-chat.cjs": {
+    "mtime": 1795211535.4818916,
+    "seen": 1795636966.3384788,
+    "ast_hash": "0e2a574f8cac925913fdb3c6da28cf7c",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/notify.cjs": {
+    "mtime": 1795132952.6071632,
+    "seen": 1795636966.3384821,
+    "ast_hash": "4531a4a7fdac05c65eacdff8ef53d190",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/office.cjs": {
+    "mtime": 1795217810.7703807,
+    "seen": 1795636966.338486,
+    "ast_hash": "b4872a4c8a4268614fa80efd3670b22d",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/package.cjs": {
+    "mtime": 1795286568.0646229,
+    "seen": 1795636966.3384895,
+    "ast_hash": "61c37cc4738c06eaec042fded9ec11b1",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/preload.cjs": {
+    "mtime": 1795133052.8086915,
+    "seen": 1795636966.3384929,
+    "ast_hash": "bff61798995890b5ff0ea09fcc4edc59",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/profiles.cjs": {
+    "mtime": 1795273706.4037185,
+    "seen": 1795636966.338496,
+    "ast_hash": "191395f8096a9b5a65074c4d14d9b111",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/projects.cjs": {
+    "mtime": 1794967906.3370004,
+    "seen": 1795636966.3384998,
+    "ast_hash": "038dbde8e871b2a9d600d1b7f90556ac",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/quota.cjs": {
+    "mtime": 1795130403.717211,
+    "seen": 1795636966.3385034,
+    "ast_hash": "039d6c10f18f8da4d37f51d3c712aa98",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/secrets.cjs": {
+    "mtime": 1795091072.7668056,
+    "seen": 1795636966.3385067,
+    "ast_hash": "748b1e663b4e171a619fc4a8acc5d61d",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/sketch-build.cjs": {
+    "mtime": 1794998836.0623243,
+    "seen": 1795636966.338511,
+    "ast_hash": "ca55a3c3fc30ce098abe1941deb70a35",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/term-dir.cjs": {
+    "mtime": 1795272518.3615482,
+    "seen": 1795636966.338514,
+    "ast_hash": "dc7403b729a00db8384c5295ce49f06c",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/agent-studio-smoke.cjs": {
+    "mtime": 1795279106.9415352,
+    "seen": 1795636966.3385174,
+    "ast_hash": "82c85c7413f6c3afdd7db054ffda9c30",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/appearance-smoke.cjs": {
+    "mtime": 1795185826.3686714,
+    "seen": 1795636966.338521,
+    "ast_hash": "bcbc32a72b674ec34e5aa3c64fc953d7",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/appearance.test.cjs": {
+    "mtime": 1795279107.1591017,
+    "seen": 1795636966.3385248,
+    "ast_hash": "c747d6a5f446e0be83a0c1ad769579d2",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/campus-smoke.cjs": {
+    "mtime": 1795185826.3861825,
+    "seen": 1795636966.3385284,
+    "ast_hash": "e214c82cad8d7b7b0f546d09eac7af0c",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/campus-sports.test.cjs": {
+    "mtime": 1795010239.6013927,
+    "seen": 1795636966.3385315,
+    "ast_hash": "6d6e5d98f0156cd8289cbe49e1918bf0",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/chat-settings-smoke.cjs": {
+    "mtime": 1795185826.3967643,
+    "seen": 1795636966.338535,
+    "ast_hash": "2eade2edad23a670b3cd27cb6d434e55",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/cli-info.test.cjs": {
+    "mtime": 1795206780.9021604,
+    "seen": 1795636966.3385386,
+    "ast_hash": "7a90975eed9b3e99411cee85b15396a7",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/code-editor.test.cjs": {
+    "mtime": 1795286954.4113963,
+    "seen": 1795636966.3385427,
+    "ast_hash": "1bb607595ec3119312bd060a28465cf1",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/commands-smoke.cjs": {
+    "mtime": 1795185826.4110138,
+    "seen": 1795636966.3385456,
+    "ast_hash": "ce9d4add5e403b3f01cb49ba867682e0",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/commands.test.cjs": {
+    "mtime": 1795136607.0923128,
+    "seen": 1795636966.3385491,
+    "ast_hash": "4e1bed055fcf00f5463742e8b26810fe",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/composer-smoke.cjs": {
+    "mtime": 1795272264.1429896,
+    "seen": 1795636966.3385532,
+    "ast_hash": "f2b2d583ad431b4e249d04f1545193cc",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/desktop-smoke.cjs": {
+    "mtime": 1795272265.0744338,
+    "seen": 1795636966.338556,
+    "ast_hash": "b74f6249f2e5950987792156670c1287",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/engine.test.cjs": {
+    "mtime": 1795213032.1618853,
+    "seen": 1795636966.3385594,
+    "ast_hash": "bd81ea17d38b9a30f16fb6729ffae8aa",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/file-link-smoke.cjs": {
+    "mtime": 1795185826.449857,
+    "seen": 1795636966.3385627,
+    "ast_hash": "265eda935a982dab5fbc9d2e370d98ea",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/file-link.test.cjs": {
+    "mtime": 1795119792.888792,
+    "seen": 1795636966.338566,
+    "ast_hash": "5250378bc3911198bc3e98ca4d2e5030",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/gardener.test.cjs": {
+    "mtime": 1795091038.751786,
+    "seen": 1795636966.3385699,
+    "ast_hash": "a3026f335ceac165b1de1e7cffef0a09",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/kanban-transfer.test.cjs": {
+    "mtime": 1795289421.719962,
+    "seen": 1795636966.3385732,
+    "ast_hash": "98975e5e918749550ac91102d139e84a",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/knowledge-smoke.cjs": {
+    "mtime": 1795185826.4615636,
+    "seen": 1795636966.3385773,
+    "ast_hash": "d15c3fa3d302ae2e919a433de1883285",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/live-status.test.cjs": {
+    "mtime": 1795283407.2323163,
+    "seen": 1795636966.338581,
+    "ast_hash": "bf57acc3e7ee57b7ac9833ab80b7c026",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/member-filter-smoke.cjs": {
+    "mtime": 1795185826.471764,
+    "seen": 1795636966.3385847,
+    "ast_hash": "73e86cec0fdc5151471a7dc6f0295e6f",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/member-filter.test.cjs": {
+    "mtime": 1795113182.4957697,
+    "seen": 1795636966.3385885,
+    "ast_hash": "b4053ea496874ad97b1fbcc87b9734a8",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/memory-smoke.cjs": {
+    "mtime": 1795185826.4820335,
+    "seen": 1795636966.338592,
+    "ast_hash": "fe7918f83dd9b73fe22ca0507621fb7d",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/memory-tools.test.cjs": {
+    "mtime": 1795092625.8104458,
+    "seen": 1795636966.3385954,
+    "ast_hash": "4ea9705d54b51587cdd953a0f592fe57",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/memory.test.cjs": {
+    "mtime": 1795088869.4328656,
+    "seen": 1795636966.3385987,
+    "ast_hash": "101ddfe97e1e97bb98b10588029cd265",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/mention.test.cjs": {
+    "mtime": 1795107956.774893,
+    "seen": 1795636966.338602,
+    "ast_hash": "010e180bc6d60a6292ea585e57015274",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/note-graph.test.cjs": {
+    "mtime": 1795090191.0964572,
+    "seen": 1795636966.3386054,
+    "ast_hash": "17fba2aff643dcbc75e063c0ce5d448c",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/notebook-smoke.cjs": {
+    "mtime": 1795185826.492788,
+    "seen": 1795636966.338609,
+    "ast_hash": "c26760fdc67ba89d90a6c88651e86d8e",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/notify-smoke.cjs": {
+    "mtime": 1795185826.5018742,
+    "seen": 1795636966.338612,
+    "ast_hash": "07132693b69b7c3a931ab5b883a37d0a",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/notify.test.cjs": {
+    "mtime": 1795133375.0308156,
+    "seen": 1795636966.3386157,
+    "ast_hash": "3b1cbc1af12fa28eb321909bac2075fc",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/office-desktop-smoke.cjs": {
+    "mtime": 1795185826.5114064,
+    "seen": 1795636966.3386195,
+    "ast_hash": "107299105dbf9a4ed95ba7357150e7ce",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/office.test.cjs": {
+    "mtime": 1795213032.6062558,
+    "seen": 1795636966.338623,
+    "ast_hash": "d97c1f15b2cbdb05d598908f52c82646",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/package-files.test.cjs": {
+    "mtime": 1795131898.5775876,
+    "seen": 1795636966.3386266,
+    "ast_hash": "2ebb73d67daf73f5cf1620be723ed642",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/panels.test.cjs": {
+    "mtime": 1795097808.8549137,
+    "seen": 1795636966.3386304,
+    "ast_hash": "16bd44efc4f2dbb3b94968abc5008db2",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/plan-card-smoke.cjs": {
+    "mtime": 1795185826.5201128,
+    "seen": 1795636966.338634,
+    "ast_hash": "7f2501489552c574663bb4684e15a7e3",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/plan-helper.cjs": {
+    "mtime": 1795034278.4586709,
+    "seen": 1795636966.3386376,
+    "ast_hash": "8a8f3150647ffa5037aeadfa441b3bea",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/profile-delete-smoke.cjs": {
+    "mtime": 1795213032.868172,
+    "seen": 1795636966.338641,
+    "ast_hash": "25e247b1c3001d0c85721fa45b073146",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/profiles.test.cjs": {
+    "mtime": 1795202260.4273176,
+    "seen": 1795636966.3386443,
+    "ast_hash": "ab63aa7b05ffb6e3b88a3cd7eed9c12b",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/projects-smoke.cjs": {
+    "mtime": 1795185826.5404103,
+    "seen": 1795636966.3386478,
+    "ast_hash": "b11e4b58ded4452ec04355fc076a3360",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/provider-quota.test.cjs": {
+    "mtime": 1795013375.7921972,
+    "seen": 1795636966.3386514,
+    "ast_hash": "0e44d40ca81b4ccae405472b9e78fa1e",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/queue-smoke.cjs": {
+    "mtime": 1795185826.5513003,
+    "seen": 1795636966.3386648,
+    "ast_hash": "d7b4655c301c8f06f9cb6b7a5e699717",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/queue.test.cjs": {
+    "mtime": 1795124477.0203154,
+    "seen": 1795636966.3386686,
+    "ast_hash": "43a68ddff0c69df7270012d885645bea",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/quota-smoke.cjs": {
+    "mtime": 1795185826.561686,
+    "seen": 1795636966.3386724,
+    "ast_hash": "6a84ac9de7e743178079a237d6b35fc5",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/quota-ui.test.cjs": {
+    "mtime": 1795130113.4433331,
+    "seen": 1795636966.3386757,
+    "ast_hash": "225d3256abb29124bd24604029325582",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/quota.test.cjs": {
+    "mtime": 1795130458.2569077,
+    "seen": 1795636966.3386788,
+    "ast_hash": "6f9921d65e4c1656eb20397827dc61d8",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/resume-smoke.cjs": {
+    "mtime": 1795185826.5722682,
+    "seen": 1795636966.338683,
+    "ast_hash": "787733f6a6059683e588e5101aa152d1",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/resume.test.cjs": {
+    "mtime": 1795126755.309415,
+    "seen": 1795636966.3386862,
+    "ast_hash": "687d6287fc6a64a94d82c3dc13b24d0d",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/revisions.test.cjs": {
+    "mtime": 1795122118.1624415,
+    "seen": 1795636966.33869,
+    "ast_hash": "ac62127936c784d8bec328f234195b15",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/room-terminal-smoke.cjs": {
+    "mtime": 1795215418.4655309,
+    "seen": 1795636966.3386936,
+    "ast_hash": "23ac905eb873960e985644dd97a49772",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/schema.test.cjs": {
+    "mtime": 1795209082.7411013,
+    "seen": 1795636966.3386977,
+    "ast_hash": "2f7bc399413c9479709055823c971360",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/seeded-profile.cjs": {
+    "mtime": 1795113377.3861039,
+    "seen": 1795636966.3387012,
+    "ast_hash": "244a64aca2c8dfe46f8e26f1861030ac",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/session-management-smoke.cjs": {
+    "mtime": 1795185826.5946665,
+    "seen": 1795636966.338705,
+    "ast_hash": "fb62ddb38154cd296568f19017564197",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/session-ops-smoke.cjs": {
+    "mtime": 1795185826.6037345,
+    "seen": 1795636966.3387089,
+    "ast_hash": "d5c82fb9fcba63bd055e83f0fc9106cd",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/session-ops.test.cjs": {
+    "mtime": 1795178363.740083,
+    "seen": 1795636966.338712,
+    "ast_hash": "8c4a31b047a2426163738735c30b9733",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/step-cards-smoke.cjs": {
+    "mtime": 1795217811.4088295,
+    "seen": 1795636966.3387153,
+    "ast_hash": "141805fabdc1ca9ac38599754bf1eede",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/step-cards.test.cjs": {
+    "mtime": 1795114674.9670641,
+    "seen": 1795636966.33872,
+    "ast_hash": "630d37a0064b21e212c8a0447329bf89",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/summary-live-and-records-smoke.cjs": {
+    "mtime": 1795288288.356424,
+    "seen": 1795636966.3387244,
+    "ast_hash": "3806bd3bb68c83927aa31805d5aa965b",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/team-flow.test.cjs": {
+    "mtime": 1795209797.4469762,
+    "seen": 1795636966.338728,
+    "ast_hash": "06a06859c9c90cde2588cf94881ed895",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/team-studio-smoke.cjs": {
+    "mtime": 1795213033.0271747,
+    "seen": 1795636966.3387313,
+    "ast_hash": "fec5be57ba8d86e935ddfe8f11bd58f3",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/term-dir.test.cjs": {
+    "mtime": 1795273325.6849382,
+    "seen": 1795636966.3387349,
+    "ast_hash": "13b790edd176c4488a79b8f36ce21c14",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/terminal-cwd-smoke.cjs": {
+    "mtime": 1795273739.1979709,
+    "seen": 1795636966.3387384,
+    "ast_hash": "133fbc905fbcab91ae370756caa70a64",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/terminal-tree.test.cjs": {
+    "mtime": 1795207485.9623113,
+    "seen": 1795636966.3387415,
+    "ast_hash": "33335799e735a3ab323bc088aa8ab2a8",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/todos-smoke.cjs": {
+    "mtime": 1795217811.4088295,
+    "seen": 1795636966.3387456,
+    "ast_hash": "7efc54f30b76f9488e3321916ea895a5",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/todos.test.cjs": {
+    "mtime": 1795202206.6274776,
+    "seen": 1795636966.3387494,
+    "ast_hash": "ad3732d704b379674bd21d082c86b9a9",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/unified-normal-chat-smoke.cjs": {
+    "mtime": 1795217812.0571723,
+    "seen": 1795636966.3387527,
+    "ast_hash": "1875dd2205e4ff89dd7136cc0d620431",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/verify-smoke.cjs": {
+    "mtime": 1795217812.0490918,
+    "seen": 1795636966.338756,
+    "ast_hash": "590f2f1ec7ff13d22bfe6570d14ca583",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/verify.test.cjs": {
+    "mtime": 1795202217.012548,
+    "seen": 1795636966.3387594,
+    "ast_hash": "7c1386ea7c6bf98ed55476306d44c04c",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/walking-map.test.cjs": {
+    "mtime": 1795215418.9010503,
+    "seen": 1795636966.3387632,
+    "ast_hash": "364ad67d54c395a24b46a18f3adc802b",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/workflow-refactor.test.cjs": {
+    "mtime": 1795217707.9470258,
+    "seen": 1795636966.338767,
+    "ast_hash": "c7f65ae009438f34593880bea58256d9",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/worktree-smoke.cjs": {
+    "mtime": 1795185826.6479435,
+    "seen": 1795636966.3387706,
+    "ast_hash": "4f4414af15e366a6d116f6677402f1d2",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/tests/worktree.test.cjs": {
+    "mtime": 1795179460.8910687,
+    "seen": 1795636966.3387744,
+    "ast_hash": "079677f024aa3b2ab215b9a99a570168",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/app.js": {
+    "mtime": 1795288289.908609,
+    "seen": 1795636966.338778,
+    "ast_hash": "38791dc960997cb0335245f1028e42d5",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/appearance.js": {
+    "mtime": 1795288297.9855585,
+    "seen": 1795636966.3387818,
+    "ast_hash": "cf25252e2ff5a72190c319b0d65832e6",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/campus-exterior.js": {
+    "mtime": 1795010213.171499,
+    "seen": 1795636966.338786,
+    "ast_hash": "f88c6d61f63aad3f68fc974566458035",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/campus-sports.js": {
+    "mtime": 1795010136.9928875,
+    "seen": 1795636966.3387897,
+    "ast_hash": "f4c5f12b13d555053ba6ea32da4ff4a4",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/chat-settings.js": {
+    "mtime": 1795287008.4711914,
+    "seen": 1795636966.3387933,
+    "ast_hash": "f35f4b26df6df644e6b9c47d936adbb7",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/chat-view.js": {
+    "mtime": 1795287009.0825222,
+    "seen": 1795636966.3387973,
+    "ast_hash": "907c6e9f558235015a5d85fb483b1d24",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/code-editor.js": {
+    "mtime": 1795286941.4402814,
+    "seen": 1795636966.338801,
+    "ast_hash": "294b8ee6d6a4bb352155a4d86c4719aa",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/commands.js": {
+    "mtime": 1795197122.0996459,
+    "seen": 1795636966.3388042,
+    "ast_hash": "24fb9a990e80bb93b5cd96a15b4ee007",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/composer.js": {
+    "mtime": 1795284094.5227442,
+    "seen": 1795636966.3388083,
+    "ast_hash": "d9c2bbd7ab89e2814e66a812a392722e",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/file-link.js": {
+    "mtime": 1795119084.8406546,
+    "seen": 1795636966.3388124,
+    "ast_hash": "ded4806ffd3e5f61b27132e832d3901e",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/forms.js": {
+    "mtime": 1795289691.5661216,
+    "seen": 1795636966.3388164,
+    "ast_hash": "70038c86d3e6580f0fc905d6bdee446a",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/gardener.js": {
+    "mtime": 1795091622.6678915,
+    "seen": 1795636966.3388207,
+    "ast_hash": "3136e7fe0cd03f9ece30f8973f0c020f",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/live-status.js": {
+    "mtime": 1795283506.3845716,
+    "seen": 1795636966.3388247,
+    "ast_hash": "47b135906f61fb1ea3b408166bc91b5a",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/member-filter.js": {
+    "mtime": 1795112877.8308232,
+    "seen": 1795636966.3388293,
+    "ast_hash": "bafae7ab53cf1c9c8cccfdecd35c379d",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/memory.js": {
+    "mtime": 1795093680.9128256,
+    "seen": 1795636966.3388336,
+    "ast_hash": "61e723340c7fcffa6a8741ed83816214",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/mention.js": {
+    "mtime": 1795108022.6357129,
+    "seen": 1795636966.338838,
+    "ast_hash": "841372ef58ea8f8bc8221f2bca493eb5",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/normal-chat-view.js": {
+    "mtime": 1795284095.3010502,
+    "seen": 1795636966.3388438,
+    "ast_hash": "529307b56ba731bf36e72df3f18b4204",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/note-graph.js": {
+    "mtime": 1795090093.3024921,
+    "seen": 1795636966.338848,
+    "ast_hash": "9b6ad1ad30ca6b3289de6d9c8170e13c",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/note-links.js": {
+    "mtime": 1795090037.0143318,
+    "seen": 1795636966.3388522,
+    "ast_hash": "fdd6d7217479450a05e83cdbf7485b4b",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/notebook.js": {
+    "mtime": 1795288299.6775048,
+    "seen": 1795636966.3388557,
+    "ast_hash": "58692a7fb3e43ab4205e8d040f588be2",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/panels.js": {
+    "mtime": 1795097517.5820556,
+    "seen": 1795636966.33886,
+    "ast_hash": "478c1642ff184870ae25c11ee029723e",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/projects.js": {
+    "mtime": 1795206396.1099508,
+    "seen": 1795636966.3388643,
+    "ast_hash": "f3b344bf0754bf31eeff3f4598431586",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/queue.js": {
+    "mtime": 1795124338.6421795,
+    "seen": 1795636966.3388686,
+    "ast_hash": "f47ed362577a00b101c8f71cfd6dd744",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/resume.js": {
+    "mtime": 1795129345.6667395,
+    "seen": 1795636966.3388731,
+    "ast_hash": "86b1e0aa4e6134d7a611513402927862",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/revisions.js": {
+    "mtime": 1795121830.1442878,
+    "seen": 1795636966.3388777,
+    "ast_hash": "353019d75e44a21e2477f7d155dbb3a7",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/scene.js": {
+    "mtime": 1795288298.4785833,
+    "seen": 1795636966.3388822,
+    "ast_hash": "e6b0d79ff4aa99e37254e4803f9edbe3",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/session-directory.js": {
+    "mtime": 1795215422.7919018,
+    "seen": 1795636966.3388865,
+    "ast_hash": "c262e6fafd459001fe631f4df0cd0bd4",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/session-list.js": {
+    "mtime": 1795215423.2749188,
+    "seen": 1795636966.338891,
+    "ast_hash": "676a67284c1c010ba900377f286cdc5a",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/sessions.js": {
+    "mtime": 1795036985.3707063,
+    "seen": 1795636966.338895,
+    "ast_hash": "4cf5e6357ec6de755da35fb74b9cec41",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/shared.js": {
+    "mtime": 1795287009.4229653,
+    "seen": 1795636966.3388994,
+    "ast_hash": "1c3aa05bac4f9faa5ff86a6da3c1cecf",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/sketch-entry.js": {
+    "mtime": 1794998807.252269,
+    "seen": 1795636966.3389037,
+    "ast_hash": "64eb591041ff3624448f8f907b897186",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/status-labels.js": {
+    "mtime": 1795278100.0766673,
+    "seen": 1795636966.3389084,
+    "ast_hash": "f4e29b2a3cfd8ea6bcff9340a996b8e1",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/step-cards.js": {
+    "mtime": 1795287009.7436101,
+    "seen": 1795636966.338913,
+    "ast_hash": "90bd2209fabf6ee2f6175a3c2aada855",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/team-studio.js": {
+    "mtime": 1795217814.7735949,
+    "seen": 1795636966.338917,
+    "ast_hash": "5fbb24e06b3d4710a9a43729f3aaea6c",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/terminal-tree.js": {
+    "mtime": 1795207276.96598,
+    "seen": 1795636966.3389215,
+    "ast_hash": "decd3906c602f002904d243a865c1a81",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/terminal-workspace.js": {
+    "mtime": 1795272520.527921,
+    "seen": 1795636966.338926,
+    "ast_hash": "c419b1415538c07dffb7f95e9e6cfd19",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/todos.js": {
+    "mtime": 1795115762.3889537,
+    "seen": 1795636966.3389304,
+    "ast_hash": "8074a634a45ce6f5039f53a9731aa00c",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/tools.js": {
+    "mtime": 1795285668.4456177,
+    "seen": 1795636966.3389342,
+    "ast_hash": "0049d541113f37b060b10a45ec514821",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/verify.js": {
+    "mtime": 1795134726.3559408,
+    "seen": 1795636966.3389387,
+    "ast_hash": "164a46e4deee9b94a89d12d0e11f2cef",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/ui/walking-map.js": {
+    "mtime": 1795015009.137516,
+    "seen": 1795636966.3389428,
+    "ast_hash": "ff44750ddfb621a4786d525938e8195d",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graphify/kaynak/worktree.cjs": {
+    "mtime": 1795178779.3949976,
+    "seen": 1795636966.3389475,
+    "ast_hash": "3f60ece69c79a9c589d1dbdb3a4d8dff",
+    "semantic_hash": ""
+  },
+  "Katman Office/hafiza/index.json": {
+    "mtime": 1795636644.1137445,
+    "seen": 1795636966.3389523,
+    "ast_hash": "d27dabe665cbbda00eb0bbab232e941a",
+    "semantic_hash": ""
+  },
+  "Kavrix-Code/Agents/12b5555d-8bf8-4e66-b655-883d7155994c/a42ab857-29ef-41dc-93f2-1605d97dc34a.job.json": {
+    "mtime": 1795088232.0570445,
+    "seen": 1795636966.338956,
+    "ast_hash": "80991ee515f69e2a5321ad5e01f2b4db",
+    "semantic_hash": ""
+  },
+  "Kavrix-Code/Agents/12b5555d-8bf8-4e66-b655-883d7155994c/e98913e1-caad-45ce-9158-dae7b70e126c.job.json": {
+    "mtime": 1795199981.453944,
+    "seen": 1795636966.3389604,
+    "ast_hash": "5075d5c9b30bdeea0b1d420c14e892e2",
+    "semantic_hash": ""
+  },
+  "app-updater.cjs": {
+    "mtime": 1795552778.415507,
+    "seen": 1795636966.3389647,
+    "ast_hash": "0a16f53e976b97976bf1f78900891fc8",
+    "semantic_hash": ""
+  },
+  "assistant-ext.cjs": {
+    "mtime": 1795539141.4200053,
+    "seen": 1795636966.3389688,
+    "ast_hash": "e590b6ca95f2f1cf06fee35f26caf4aa",
+    "semantic_hash": ""
+  },
+  "assistant-session.cjs": {
+    "mtime": 1795554614.6141615,
+    "seen": 1795636966.3389735,
+    "ast_hash": "1764b1d3fd29c7c15cf04348ea16d2f2",
+    "semantic_hash": ""
+  },
+  "assistant.cjs": {
+    "mtime": 1795554615.143524,
+    "seen": 1795636966.338978,
+    "ast_hash": "74e03c57516337afac847efcc66407d4",
+    "semantic_hash": ""
+  },
+  "auto-compact.cjs": {
+    "mtime": 1795632721.297551,
+    "seen": 1795636966.338982,
+    "ast_hash": "7766729b9716e1e8e67848a48765f48b",
+    "semantic_hash": ""
+  },
+  "continuity.cjs": {
+    "mtime": 1795634358.8337414,
+    "seen": 1795636966.3389864,
+    "ast_hash": "f4cf243601458af73012814460b7aaa9",
+    "semantic_hash": ""
+  },
+  "engine.cjs": {
+    "mtime": 1795634656.813235,
+    "seen": 1795636966.3389907,
+    "ast_hash": "4767d3aed8129cd6aff020403f60c2de",
+    "semantic_hash": ""
+  },
+  "gardener.cjs": {
+    "mtime": 1795448123.212513,
+    "seen": 1795636966.338995,
+    "ast_hash": "f3255c3fdec902b02941af409bd0a4f8",
+    "semantic_hash": ""
+  },
+  "git-tools.cjs": {
+    "mtime": 1795617724.0443969,
+    "seen": 1795636966.3389995,
+    "ast_hash": "55adcccb15d922f2a289773124273a92",
+    "semantic_hash": ""
+  },
+  "kanban-transfer.cjs": {
+    "mtime": 1795433545.0183823,
+    "seen": 1795636966.3390038,
+    "ast_hash": "5c2e1e1e1a26ab4599f143e87a682a62",
+    "semantic_hash": ""
+  },
+  "main.cjs": {
+    "mtime": 1795632768.2757182,
+    "seen": 1795636966.3390083,
+    "ast_hash": "d1908ebe3740c1961fead84ab081cec3",
+    "semantic_hash": ""
+  },
+  "memory-tools.cjs": {
+    "mtime": 1795634652.3607552,
+    "seen": 1795636966.3390126,
+    "ast_hash": "f332dab2a3f8fe21c7cb3860a6826c25",
+    "semantic_hash": ""
+  },
+  "memory.cjs": {
+    "mtime": 1795630265.4993892,
+    "seen": 1795636966.3390167,
+    "ast_hash": "e23ed00ca3ad83fe83b15a293cf7edd8",
+    "semantic_hash": ""
+  },
+  "normal-chat.cjs": {
+    "mtime": 1795634657.316184,
+    "seen": 1795636966.3390198,
+    "ast_hash": "4e4c033d67450a9f557050b9d37feff4",
+    "semantic_hash": ""
+  },
+  "notify.cjs": {
+    "mtime": 1795132952.6071632,
+    "seen": 1795636966.3390236,
+    "ast_hash": "4531a4a7fdac05c65eacdff8ef53d190",
+    "semantic_hash": ""
+  },
+  "office.cjs": {
+    "mtime": 1795634657.7581728,
+    "seen": 1795636966.339027,
+    "ast_hash": "e318f2f6d9f7d715ac312b6b60610e0e",
+    "semantic_hash": ""
+  },
+  "package.cjs": {
+    "mtime": 1795634658.3757575,
+    "seen": 1795636966.3390305,
+    "ast_hash": "42bb402959d1e7a0ba2035642d50f760",
+    "semantic_hash": ""
+  },
+  "package.json": {
+    "mtime": 1795635869.9682972,
+    "seen": 1795636966.3390348,
+    "ast_hash": "34d4ce0b969bfb87632c51f57b373e69",
+    "semantic_hash": ""
+  },
+  "preload.cjs": {
+    "mtime": 1795475251.41243,
+    "seen": 1795636966.3390386,
+    "ast_hash": "222a8ab92fbb0dd4af15a5248f8fe9b9",
+    "semantic_hash": ""
+  },
+  "profiles.cjs": {
+    "mtime": 1795624722.1087668,
+    "seen": 1795636966.3390417,
+    "ast_hash": "e3ebcfc4d87b842e27b5a74b229aefe6",
+    "semantic_hash": ""
+  },
+  "project-stats.cjs": {
+    "mtime": 1795293548.734551,
+    "seen": 1795636966.339046,
+    "ast_hash": "bcd58ff0f7a2fcece6a1d287e8e7de9e",
+    "semantic_hash": ""
+  },
+  "projects.cjs": {
+    "mtime": 1795545143.317563,
+    "seen": 1795636966.3390498,
+    "ast_hash": "56cc54a69aaac1f72dd1c31d9b02b7cd",
+    "semantic_hash": ""
+  },
+  "quota.cjs": {
+    "mtime": 1795626216.5987103,
+    "seen": 1795636966.3390536,
+    "ast_hash": "d3f57a64ce8c0526f8155a0d51e24e86",
+    "semantic_hash": ""
+  },
+  "secrets.cjs": {
+    "mtime": 1795091072.7668056,
+    "seen": 1795636966.339058,
+    "ast_hash": "748b1e663b4e171a619fc4a8acc5d61d",
+    "semantic_hash": ""
+  },
+  "session-changes.cjs": {
+    "mtime": 1795521155.28195,
+    "seen": 1795636966.339062,
+    "ast_hash": "75ec5d2d2e0e541cc67655c5dd85a93a",
+    "semantic_hash": ""
+  },
+  "sketch-build.cjs": {
+    "mtime": 1794998836.0623243,
+    "seen": 1795636966.3390665,
+    "ast_hash": "ca55a3c3fc30ce098abe1941deb70a35",
+    "semantic_hash": ""
+  },
+  "team-exec.cjs": {
+    "mtime": 1795614477.8150322,
+    "seen": 1795636966.3390703,
+    "ast_hash": "5897ea1ea964c87286682601f385dd30",
+    "semantic_hash": ""
+  },
+  "team-prompts.cjs": {
+    "mtime": 1795614265.8656452,
+    "seen": 1795636966.3390741,
+    "ast_hash": "5ac47e0797909c6c676ef3a2f7597e66",
+    "semantic_hash": ""
+  },
+  "term-dir.cjs": {
+    "mtime": 1795272518.3615482,
+    "seen": 1795636966.3390782,
+    "ast_hash": "dc7403b729a00db8384c5295ce49f06c",
+    "semantic_hash": ""
+  },
+  "tests/about-splash.test.cjs": {
+    "mtime": 1795466151.0147548,
+    "seen": 1795636966.3390825,
+    "ast_hash": "96cf7eb9ae6ec769d8b70bae6c804096",
+    "semantic_hash": ""
+  },
+  "tests/agent-studio-smoke.cjs": {
+    "mtime": 1795279106.9415352,
+    "seen": 1795636966.3390865,
+    "ast_hash": "82c85c7413f6c3afdd7db054ffda9c30",
+    "semantic_hash": ""
+  },
+  "tests/app-updater.test.cjs": {
+    "mtime": 1795552778.7445943,
+    "seen": 1795636966.3390915,
+    "ast_hash": "5ff2e03837e85c611a4b61787cb5d233",
+    "semantic_hash": ""
+  },
+  "tests/appearance-smoke.cjs": {
+    "mtime": 1795185826.3686714,
+    "seen": 1795636966.3390956,
+    "ast_hash": "bcbc32a72b674ec34e5aa3c64fc953d7",
+    "semantic_hash": ""
+  },
+  "tests/appearance.test.cjs": {
+    "mtime": 1795279107.1591017,
+    "seen": 1795636966.3391,
+    "ast_hash": "c747d6a5f446e0be83a0c1ad769579d2",
+    "semantic_hash": ""
+  },
+  "tests/assistant-v153.test.cjs": {
+    "mtime": 1795540251.3622074,
+    "seen": 1795636966.3391044,
+    "ast_hash": "a04c953fec55233c1de3264c27b0e9ac",
+    "semantic_hash": ""
+  },
+  "tests/assistant.test.cjs": {
+    "mtime": 1795554488.2448318,
+    "seen": 1795636966.3391092,
+    "ast_hash": "8ad32d77a57499e97eb42b2256d9cca2",
+    "semantic_hash": ""
+  },
+  "tests/auto-compact.test.cjs": {
+    "mtime": 1795552756.5806017,
+    "seen": 1795636966.3391137,
+    "ast_hash": "87124fdacbca0556e28cedd4c2695602",
+    "semantic_hash": ""
+  },
+  "tests/board-bulk-delete-smoke.cjs": {
+    "mtime": 1795632555.8276954,
+    "seen": 1795636966.339118,
+    "ast_hash": "a880830ecde38ab2aff962befac652e3",
+    "semantic_hash": ""
+  },
+  "tests/board-bulk-delete.test.cjs": {
+    "mtime": 1795632754.9668293,
+    "seen": 1795636966.3391228,
+    "ast_hash": "63124a739cda98059ae2b8efef2770ef",
+    "semantic_hash": ""
+  },
+  "tests/campus-smoke.cjs": {
+    "mtime": 1795185826.3861825,
+    "seen": 1795636966.339127,
+    "ast_hash": "e214c82cad8d7b7b0f546d09eac7af0c",
+    "semantic_hash": ""
+  },
+  "tests/campus-sports.test.cjs": {
+    "mtime": 1795010239.6013927,
+    "seen": 1795636966.3391314,
+    "ast_hash": "6d6e5d98f0156cd8289cbe49e1918bf0",
+    "semantic_hash": ""
+  },
+  "tests/chat-settings-smoke.cjs": {
+    "mtime": 1795185826.3967643,
+    "seen": 1795636966.3391352,
+    "ast_hash": "2eade2edad23a670b3cd27cb6d434e55",
+    "semantic_hash": ""
+  },
+  "tests/chat-tools.test.cjs": {
+    "mtime": 1795623813.9211638,
+    "seen": 1795636966.3391397,
+    "ast_hash": "4218f68ec0a2920251edc340986ba738",
+    "semantic_hash": ""
+  },
+  "tests/cli-info.test.cjs": {
+    "mtime": 1795206780.9021604,
+    "seen": 1795636966.3391435,
+    "ast_hash": "7a90975eed9b3e99411cee85b15396a7",
+    "semantic_hash": ""
+  },
+  "tests/code-editor.test.cjs": {
+    "mtime": 1795286954.4113963,
+    "seen": 1795636966.3391478,
+    "ast_hash": "1bb607595ec3119312bd060a28465cf1",
+    "semantic_hash": ""
+  },
+  "tests/commands-smoke.cjs": {
+    "mtime": 1795185826.4110138,
+    "seen": 1795636966.339152,
+    "ast_hash": "ce9d4add5e403b3f01cb49ba867682e0",
+    "semantic_hash": ""
+  },
+  "tests/commands.test.cjs": {
+    "mtime": 1795136607.0923128,
+    "seen": 1795636966.3391566,
+    "ast_hash": "4e1bed055fcf00f5463742e8b26810fe",
+    "semantic_hash": ""
+  },
+  "tests/composer-smoke.cjs": {
+    "mtime": 1795272264.1429896,
+    "seen": 1795636966.3391612,
+    "ast_hash": "f2b2d583ad431b4e249d04f1545193cc",
+    "semantic_hash": ""
+  },
+  "tests/concurrent-sessions.test.cjs": {
+    "mtime": 1795630858.9570289,
+    "seen": 1795636966.3391657,
+    "ast_hash": "73d4708f2a4387281d2082f4e7d3f6d3",
+    "semantic_hash": ""
+  },
+  "tests/context-inspector.test.cjs": {
+    "mtime": 1795624917.4788022,
+    "seen": 1795636966.33917,
+    "ast_hash": "7e19f7236c297eb7ebbf38690456f3f0",
+    "semantic_hash": ""
+  },
+  "tests/desktop-smoke.cjs": {
+    "mtime": 1795272265.0744338,
+    "seen": 1795636966.3391747,
+    "ast_hash": "b74f6249f2e5950987792156670c1287",
+    "semantic_hash": ""
+  },
+  "tests/engine.test.cjs": {
+    "mtime": 1795626175.1303177,
+    "seen": 1795636966.339179,
+    "ast_hash": "d4567538c7d09747252cb5457e110c1c",
+    "semantic_hash": ""
+  },
+  "tests/file-link-smoke.cjs": {
+    "mtime": 1795185826.449857,
+    "seen": 1795636966.3391838,
+    "ast_hash": "265eda935a982dab5fbc9d2e370d98ea",
+    "semantic_hash": ""
+  },
+  "tests/file-link.test.cjs": {
+    "mtime": 1795548918.0198038,
+    "seen": 1795636966.3391883,
+    "ast_hash": "da69700a2629565747156d0e573bf721",
+    "semantic_hash": ""
+  },
+  "tests/gardener.test.cjs": {
+    "mtime": 1795448095.237083,
+    "seen": 1795636966.339193,
+    "ast_hash": "3c9f607b90c762b8c895a8c244222448",
+    "semantic_hash": ""
+  },
+  "tests/git-panel.test.cjs": {
+    "mtime": 1795541033.392816,
+    "seen": 1795636966.3391976,
+    "ast_hash": "5f3662c88dd81057a1a1260b96cf008a",
+    "semantic_hash": ""
+  },
+  "tests/git-tools.test.cjs": {
+    "mtime": 1795617779.8478193,
+    "seen": 1795636966.3392017,
+    "ast_hash": "04bcccdaed7232783a1e7bfd40d4370d",
+    "semantic_hash": ""
+  },
+  "tests/image-copy.test.cjs": {
+    "mtime": 1795434774.1989453,
+    "seen": 1795636966.3392065,
+    "ast_hash": "cdf6aee3c33b93c638cf727954ab4cf2",
+    "semantic_hash": ""
+  },
+  "tests/interleaved-stream.test.cjs": {
+    "mtime": 1795636924.5887456,
+    "seen": 1795636966.3392112,
+    "ast_hash": "4441af8e80c452c1f390872b96898ac6",
+    "semantic_hash": ""
+  },
+  "tests/kanban-chat.test.cjs": {
+    "mtime": 1795623813.2318919,
+    "seen": 1795636966.3392158,
+    "ast_hash": "a0c12f69eda3a0ba9359cc1327d82311",
+    "semantic_hash": ""
+  },
+  "tests/kanban-transfer.test.cjs": {
+    "mtime": 1795433010.1848874,
+    "seen": 1795636966.3392205,
+    "ast_hash": "6d37997ef530c73d5d442949492e50d3",
+    "semantic_hash": ""
+  },
+  "tests/knowledge-smoke.cjs": {
+    "mtime": 1795185826.4615636,
+    "seen": 1795636966.339225,
+    "ast_hash": "d15c3fa3d302ae2e919a433de1883285",
+    "semantic_hash": ""
+  },
+  "tests/live-status.test.cjs": {
+    "mtime": 1795283407.2323163,
+    "seen": 1795636966.3392293,
+    "ast_hash": "bf57acc3e7ee57b7ac9833ab80b7c026",
+    "semantic_hash": ""
+  },
+  "tests/member-filter-smoke.cjs": {
+    "mtime": 1795185826.471764,
+    "seen": 1795636966.339234,
+    "ast_hash": "73e86cec0fdc5151471a7dc6f0295e6f",
+    "semantic_hash": ""
+  },
+  "tests/member-filter.test.cjs": {
+    "mtime": 1795113182.4957697,
+    "seen": 1795636966.3392384,
+    "ast_hash": "b4053ea496874ad97b1fbcc87b9734a8",
+    "semantic_hash": ""
+  },
+  "tests/memory-smoke.cjs": {
+    "mtime": 1795185826.4820335,
+    "seen": 1795636966.339243,
+    "ast_hash": "fe7918f83dd9b73fe22ca0507621fb7d",
+    "semantic_hash": ""
+  },
+  "tests/memory-tools.test.cjs": {
+    "mtime": 1795447339.0697646,
+    "seen": 1795636966.339247,
+    "ast_hash": "f55a205ca18665de0ca7880f67fd7b91",
+    "semantic_hash": ""
+  },
+  "tests/memory.test.cjs": {
+    "mtime": 1795548111.8174152,
+    "seen": 1795636966.3392518,
+    "ast_hash": "4471a9a0df72d626df79dfcc71976921",
+    "semantic_hash": ""
+  },
+  "tests/mention.test.cjs": {
+    "mtime": 1795107956.774893,
+    "seen": 1795636966.3392558,
+    "ast_hash": "010e180bc6d60a6292ea585e57015274",
+    "semantic_hash": ""
+  },
+  "tests/normal-chat-memory.test.cjs": {
+    "mtime": 1795630267.6427112,
+    "seen": 1795636966.3392603,
+    "ast_hash": "10cf3154ff5ad1c448957f34f126999a",
+    "semantic_hash": ""
+  },
+  "tests/normal-chat-reliability.test.cjs": {
+    "mtime": 1795632208.7336152,
+    "seen": 1795636966.3392649,
+    "ast_hash": "e6c940c7db04bd7f9c15d05da10afe16",
+    "semantic_hash": ""
+  },
+  "tests/note-graph.test.cjs": {
+    "mtime": 1795090191.0964572,
+    "seen": 1795636966.3392682,
+    "ast_hash": "17fba2aff643dcbc75e063c0ce5d448c",
+    "semantic_hash": ""
+  },
+  "tests/notebook-smoke.cjs": {
+    "mtime": 1795185826.492788,
+    "seen": 1795636966.339272,
+    "ast_hash": "c26760fdc67ba89d90a6c88651e86d8e",
+    "semantic_hash": ""
+  },
+  "tests/notify-smoke.cjs": {
+    "mtime": 1795185826.5018742,
+    "seen": 1795636966.3392763,
+    "ast_hash": "07132693b69b7c3a931ab5b883a37d0a",
+    "semantic_hash": ""
+  },
+  "tests/notify.test.cjs": {
+    "mtime": 1795133375.0308156,
+    "seen": 1795636966.33928,
+    "ast_hash": "3b1cbc1af12fa28eb321909bac2075fc",
+    "semantic_hash": ""
+  },
+  "tests/office-desktop-smoke.cjs": {
+    "mtime": 1795185826.5114064,
+    "seen": 1795636966.3392842,
+    "ast_hash": "107299105dbf9a4ed95ba7357150e7ce",
+    "semantic_hash": ""
+  },
+  "tests/office-live-smoke.cjs": {
+    "mtime": 1795431987.4455743,
+    "seen": 1795636966.3392885,
+    "ast_hash": "406e6435ec8d88cbae68ebe9f5ccd66c",
+    "semantic_hash": ""
+  },
+  "tests/office-live.test.cjs": {
+    "mtime": 1795431886.6169546,
+    "seen": 1795636966.339293,
+    "ast_hash": "e1db16b0650acd85ae0e1e5285b5c1b3",
+    "semantic_hash": ""
+  },
+  "tests/office.test.cjs": {
+    "mtime": 1795624845.4067018,
+    "seen": 1795636966.3392973,
+    "ast_hash": "818c1bfe5eebc67c0c63d09021b2d575",
+    "semantic_hash": ""
+  },
+  "tests/package-files.test.cjs": {
+    "mtime": 1795634953.596518,
+    "seen": 1795636966.3393023,
+    "ast_hash": "f6c4c05f84dbcaeac75548fa60501f92",
+    "semantic_hash": ""
+  },
+  "tests/panels.test.cjs": {
+    "mtime": 1795097808.8549137,
+    "seen": 1795636966.339307,
+    "ast_hash": "16bd44efc4f2dbb3b94968abc5008db2",
+    "semantic_hash": ""
+  },
+  "tests/plan-card-smoke.cjs": {
+    "mtime": 1795185826.5201128,
+    "seen": 1795636966.3393114,
+    "ast_hash": "7f2501489552c574663bb4684e15a7e3",
+    "semantic_hash": ""
+  },
+  "tests/plan-helper.cjs": {
+    "mtime": 1795034278.4586709,
+    "seen": 1795636966.3393378,
+    "ast_hash": "8a8f3150647ffa5037aeadfa441b3bea",
+    "semantic_hash": ""
+  },
+  "tests/profile-delete-smoke.cjs": {
+    "mtime": 1795213032.868172,
+    "seen": 1795636966.3393419,
+    "ast_hash": "25e247b1c3001d0c85721fa45b073146",
+    "semantic_hash": ""
+  },
+  "tests/profiles.test.cjs": {
+    "mtime": 1795623810.7575953,
+    "seen": 1795636966.3393462,
+    "ast_hash": "bf58f7ee58e32777ac9693c71281d909",
+    "semantic_hash": ""
+  },
+  "tests/project-stats.test.cjs": {
+    "mtime": 1795293551.3494751,
+    "seen": 1795636966.33935,
+    "ast_hash": "0d94cb0684c88cb03474271ce4610c50",
+    "semantic_hash": ""
+  },
+  "tests/projects-smoke.cjs": {
+    "mtime": 1795185826.5404103,
+    "seen": 1795636966.3393545,
+    "ast_hash": "b11e4b58ded4452ec04355fc076a3360",
+    "semantic_hash": ""
+  },
+  "tests/provider-quota.test.cjs": {
+    "mtime": 1795013375.7921972,
+    "seen": 1795636966.339358,
+    "ast_hash": "0e44d40ca81b4ccae405472b9e78fa1e",
+    "semantic_hash": ""
+  },
+  "tests/queue-smoke.cjs": {
+    "mtime": 1795185826.5513003,
+    "seen": 1795636966.3393624,
+    "ast_hash": "d7b4655c301c8f06f9cb6b7a5e699717",
+    "semantic_hash": ""
+  },
+  "tests/queue.test.cjs": {
+    "mtime": 1795623811.3755214,
+    "seen": 1795636966.339366,
+    "ast_hash": "be6c05b60609478020d4ff3d05f64754",
+    "semantic_hash": ""
+  },
+  "tests/quota-dock.test.cjs": {
+    "mtime": 1795448531.756577,
+    "seen": 1795636966.33937,
+    "ast_hash": "21f0bf7c08ca48cd0170c6dbe53edba7",
+    "semantic_hash": ""
+  },
+  "tests/quota-report.test.cjs": {
+    "mtime": 1795526936.3530996,
+    "seen": 1795636966.339374,
+    "ast_hash": "2d75e1e667380b2a7f68fe1fe47a8bf4",
+    "semantic_hash": ""
+  },
+  "tests/quota-smoke.cjs": {
+    "mtime": 1795185826.561686,
+    "seen": 1795636966.3393784,
+    "ast_hash": "6a84ac9de7e743178079a237d6b35fc5",
+    "semantic_hash": ""
+  },
+  "tests/quota-ui.test.cjs": {
+    "mtime": 1795440388.999251,
+    "seen": 1795636966.3393824,
+    "ast_hash": "386fa589571ec7c08dd5c90014cd92f8",
+    "semantic_hash": ""
+  },
+  "tests/quota.test.cjs": {
+    "mtime": 1795626173.851168,
+    "seen": 1795636966.3393867,
+    "ast_hash": "bb23216172746daf0a0787b7d4fc2692",
+    "semantic_hash": ""
+  },
+  "tests/resume-smoke.cjs": {
+    "mtime": 1795185826.5722682,
+    "seen": 1795636966.3393908,
+    "ast_hash": "787733f6a6059683e588e5101aa152d1",
+    "semantic_hash": ""
+  },
+  "tests/resume.test.cjs": {
+    "mtime": 1795623812.4472094,
+    "seen": 1795636966.3393946,
+    "ast_hash": "23940073efddaf649676ab78c459c442",
+    "semantic_hash": ""
+  },
+  "tests/revisions.test.cjs": {
+    "mtime": 1795122118.1624415,
+    "seen": 1795636966.3393986,
+    "ast_hash": "ac62127936c784d8bec328f234195b15",
+    "semantic_hash": ""
+  },
+  "tests/room-terminal-smoke.cjs": {
+    "mtime": 1795215418.4655309,
+    "seen": 1795636966.3394027,
+    "ast_hash": "23ac905eb873960e985644dd97a49772",
+    "semantic_hash": ""
+  },
+  "tests/schema.test.cjs": {
+    "mtime": 1795209082.7411013,
+    "seen": 1795636966.3394063,
+    "ast_hash": "2f7bc399413c9479709055823c971360",
+    "semantic_hash": ""
+  },
+  "tests/seeded-profile.cjs": {
+    "mtime": 1795113377.3861039,
+    "seen": 1795636966.3394105,
+    "ast_hash": "244a64aca2c8dfe46f8e26f1861030ac",
+    "semantic_hash": ""
+  },
+  "tests/session-changes.test.cjs": {
+    "mtime": 1795550455.080867,
+    "seen": 1795636966.3394144,
+    "ast_hash": "067cf54e3f0e55058b4170afe8827371",
+    "semantic_hash": ""
+  },
+  "tests/session-management-smoke.cjs": {
+    "mtime": 1795185826.5946665,
+    "seen": 1795636966.3394182,
+    "ast_hash": "fb62ddb38154cd296568f19017564197",
+    "semantic_hash": ""
+  },
+  "tests/session-ops-smoke.cjs": {
+    "mtime": 1795185826.6037345,
+    "seen": 1795636966.3394222,
+    "ast_hash": "d5c82fb9fcba63bd055e83f0fc9106cd",
+    "semantic_hash": ""
+  },
+  "tests/session-ops.test.cjs": {
+    "mtime": 1795178363.740083,
+    "seen": 1795636966.3394258,
+    "ast_hash": "8c4a31b047a2426163738735c30b9733",
+    "semantic_hash": ""
+  },
+  "tests/step-cards-smoke.cjs": {
+    "mtime": 1795217811.4088295,
+    "seen": 1795636966.3394296,
+    "ast_hash": "141805fabdc1ca9ac38599754bf1eede",
+    "semantic_hash": ""
+  },
+  "tests/step-cards.test.cjs": {
+    "mtime": 1795114674.9670641,
+    "seen": 1795636966.3394341,
+    "ast_hash": "630d37a0064b21e212c8a0447329bf89",
+    "semantic_hash": ""
+  },
+  "tests/summary-live-and-records-smoke.cjs": {
+    "mtime": 1795299517.6961105,
+    "seen": 1795636966.3394387,
+    "ast_hash": "0b4f25463bbc6fd7b2c8278aca5e8276",
+    "semantic_hash": ""
+  },
+  "tests/team-budget.test.cjs": {
+    "mtime": 1795615557.3359103,
+    "seen": 1795636966.339443,
+    "ast_hash": "b9c4abc87c5cf5e3bc39d6382ad0435c",
+    "semantic_hash": ""
+  },
+  "tests/team-flow.test.cjs": {
+    "mtime": 1795209797.4469762,
+    "seen": 1795636966.339448,
+    "ast_hash": "06a06859c9c90cde2588cf94881ed895",
+    "semantic_hash": ""
+  },
+  "tests/team-run.test.cjs": {
+    "mtime": 1795623809.777346,
+    "seen": 1795636966.3394525,
+    "ast_hash": "bf68099d78f08821140f5099a0dd3326",
+    "semantic_hash": ""
+  },
+  "tests/team-studio-smoke.cjs": {
+    "mtime": 1795213033.0271747,
+    "seen": 1795636966.339457,
+    "ast_hash": "fec5be57ba8d86e935ddfe8f11bd58f3",
+    "semantic_hash": ""
+  },
+  "tests/term-dir.test.cjs": {
+    "mtime": 1795273325.6849382,
+    "seen": 1795636966.3394613,
+    "ast_hash": "13b790edd176c4488a79b8f36ce21c14",
+    "semantic_hash": ""
+  },
+  "tests/terminal-cwd-smoke.cjs": {
+    "mtime": 1795273739.1979709,
+    "seen": 1795636966.3394654,
+    "ast_hash": "133fbc905fbcab91ae370756caa70a64",
+    "semantic_hash": ""
+  },
+  "tests/terminal-edit.test.cjs": {
+    "mtime": 1795542483.6724703,
+    "seen": 1795636966.33947,
+    "ast_hash": "768dcf31be71d3c277c6737486b44ad6",
+    "semantic_hash": ""
+  },
+  "tests/terminal-tree.test.cjs": {
+    "mtime": 1795207485.9623113,
+    "seen": 1795636966.3394742,
+    "ast_hash": "33335799e735a3ab323bc088aa8ab2a8",
+    "semantic_hash": ""
+  },
+  "tests/test-isolation.test.cjs": {
+    "mtime": 1795623891.001153,
+    "seen": 1795636966.3394783,
+    "ast_hash": "d9f27b26cc3d9df921df8a31516022b1",
+    "semantic_hash": ""
+  },
+  "tests/tmp-project.cjs": {
+    "mtime": 1795623768.1198065,
+    "seen": 1795636966.339482,
+    "ast_hash": "ddbc64483987332f846963600a8d2c1d",
+    "semantic_hash": ""
+  },
+  "tests/todo-continuity.test.cjs": {
+    "mtime": 1795634558.3511271,
+    "seen": 1795636966.339486,
+    "ast_hash": "096e4426d17c1b30e14a7d33ed7bdc60",
+    "semantic_hash": ""
+  },
+  "tests/todo-planner.test.cjs": {
+    "mtime": 1795482437.5785823,
+    "seen": 1795636966.3394907,
+    "ast_hash": "fc961b60623a4e94e6cfac6b9ea28837",
+    "semantic_hash": ""
+  },
+  "tests/todos-smoke.cjs": {
+    "mtime": 1795217811.4088295,
+    "seen": 1795636966.3394952,
+    "ast_hash": "7efc54f30b76f9488e3321916ea895a5",
+    "semantic_hash": ""
+  },
+  "tests/todos.test.cjs": {
+    "mtime": 1795634659.854881,
+    "seen": 1795636966.3394995,
+    "ast_hash": "2eb6cbf22524ebc7570b206a218edf4e",
+    "semantic_hash": ""
+  },
+  "tests/turn-rail.test.cjs": {
+    "mtime": 1795438168.1571076,
+    "seen": 1795636966.3395045,
+    "ast_hash": "abb4db99bc3b349bc229e7112abb987c",
+    "semantic_hash": ""
+  },
+  "tests/unified-normal-chat-smoke.cjs": {
+    "mtime": 1795217812.0571723,
+    "seen": 1795636966.339509,
+    "ast_hash": "1875dd2205e4ff89dd7136cc0d620431",
+    "semantic_hash": ""
+  },
+  "tests/verify-smoke.cjs": {
+    "mtime": 1795217812.0490918,
+    "seen": 1795636966.3395138,
+    "ast_hash": "590f2f1ec7ff13d22bfe6570d14ca583",
+    "semantic_hash": ""
+  },
+  "tests/verify.test.cjs": {
+    "mtime": 1795623953.9485948,
+    "seen": 1795636966.339518,
+    "ast_hash": "a1de1c3630667ec54d72291a7533ffea",
+    "semantic_hash": ""
+  },
+  "tests/walking-map.test.cjs": {
+    "mtime": 1795215418.9010503,
+    "seen": 1795636966.3395224,
+    "ast_hash": "364ad67d54c395a24b46a18f3adc802b",
+    "semantic_hash": ""
+  },
+  "tests/workflow-hints.test.cjs": {
+    "mtime": 1795625859.3240628,
+    "seen": 1795636966.339527,
+    "ast_hash": "17ab2d1d61b2f78a594d2f99d3ad9d33",
+    "semantic_hash": ""
+  },
+  "tests/workflow-refactor.test.cjs": {
+    "mtime": 1795623954.8443542,
+    "seen": 1795636966.339531,
+    "ast_hash": "a2a15f9ba8136a3ed92115ee90ab8b0e",
+    "semantic_hash": ""
+  },
+  "tests/worktree-smoke.cjs": {
+    "mtime": 1795185826.6479435,
+    "seen": 1795636966.3395348,
+    "ast_hash": "4f4414af15e366a6d116f6677402f1d2",
+    "semantic_hash": ""
+  },
+  "tests/worktree.test.cjs": {
+    "mtime": 1795179460.8910687,
+    "seen": 1795636966.3395386,
+    "ast_hash": "079677f024aa3b2ab215b9a99a570168",
+    "semantic_hash": ""
+  },
+  "todo-planner.cjs": {
+    "mtime": 1795481952.7639196,
+    "seen": 1795636966.3395426,
+    "ast_hash": "03408a99ba902bf7a1105d2f19408070",
+    "semantic_hash": ""
+  },
+  "ui/about.js": {
+    "mtime": 1795529359.7104468,
+    "seen": 1795636966.339546,
+    "ast_hash": "af2b25b46e90b77c545654542ca3f2fb",
+    "semantic_hash": ""
+  },
+  "ui/assistant-hand.js": {
+    "mtime": 1795540000.629588,
+    "seen": 1795636966.3395646,
+    "ast_hash": "cff175c7d970f82930d757f6dd857293",
+    "semantic_hash": ""
+  },
+  "ui/assistant-mascots.js": {
+    "mtime": 1795468158.7160852,
+    "seen": 1795636966.3395684,
+    "ast_hash": "fe4207e7ca65b06db28273f59240a465",
+    "semantic_hash": ""
+  },
+  "ui/assistant-mic.js": {
+    "mtime": 1795477554.8599904,
+    "seen": 1795636966.3395717,
+    "ast_hash": "6c41a403f8c0bfbb6e9990773e68542f",
+    "semantic_hash": ""
+  },
+  "ui/assistant-ui-inspector.js": {
+    "mtime": 1795526237.3544798,
+    "seen": 1795636966.3395753,
+    "ast_hash": "fc533da7248957ad33f2ecae090873ee",
+    "semantic_hash": ""
+  },
+  "ui/assistant-view.js": {
+    "mtime": 1795540518.9265716,
+    "seen": 1795636966.3395789,
+    "ast_hash": "6d8300558a493cdd4c6a962307b29d8f",
+    "semantic_hash": ""
+  },
+  "ui/chat-tools-modal.js": {
+    "mtime": 1795443053.3090727,
+    "seen": 1795636966.3395991,
+    "ast_hash": "6f0be7efa90fd60feace67c017e5edd7",
+    "semantic_hash": ""
+  },
+  "ui/code-editor.js": {
+    "mtime": 1795286941.4402814,
+    "seen": 1795636966.3396077,
+    "ast_hash": "294b8ee6d6a4bb352155a4d86c4719aa",
+    "semantic_hash": ""
+  },
+  "ui/commands.js": {
+    "mtime": 1795197122.0996459,
+    "seen": 1795636966.339612,
+    "ast_hash": "24fb9a990e80bb93b5cd96a15b4ee007",
+    "semantic_hash": ""
+  },
+  "ui/context-inspector.js": {
+    "mtime": 1795624795.820946,
+    "seen": 1795636966.33962,
+    "ast_hash": "7628c8ea377e5ab98ed4f2113414ea10",
+    "semantic_hash": ""
+  },
+  "ui/file-link.js": {
+    "mtime": 1795549792.881454,
+    "seen": 1795636966.3396242,
+    "ast_hash": "ca81f2ea05c016707fa2aa086083abd9",
+    "semantic_hash": ""
+  },
+  "ui/gardener.js": {
+    "mtime": 1795448151.6319022,
+    "seen": 1795636966.3396335,
+    "ast_hash": "35ad3cdc413dd96c6a01795a6b514034",
+    "semantic_hash": ""
+  },
+  "ui/git-panel.js": {
+    "mtime": 1795541705.9039905,
+    "seen": 1795636966.3396368,
+    "ast_hash": "7471ccf673d1e7dd68822b0c2618d9ea",
+    "semantic_hash": ""
+  },
+  "ui/image-copy.js": {
+    "mtime": 1795433415.8622324,
+    "seen": 1795636966.3396409,
+    "ast_hash": "ce72384e9c97bae773b54ee7cb04d933",
+    "semantic_hash": ""
+  },
+  "ui/interleaved-stream.js": {
+    "mtime": 1795633800.0995085,
+    "seen": 1795636966.339645,
+    "ast_hash": "b3d890be9b86dd6a647a8f2d5860e6f3",
+    "semantic_hash": ""
+  },
+  "ui/kanban-dest.js": {
+    "mtime": 1795456700.0111618,
+    "seen": 1795636966.3396487,
+    "ast_hash": "26ddfc8cbf0ba1849b70936e0658d05f",
+    "semantic_hash": ""
+  },
+  "ui/live-status.js": {
+    "mtime": 1795283506.3845716,
+    "seen": 1795636966.339653,
+    "ast_hash": "47b135906f61fb1ea3b408166bc91b5a",
+    "semantic_hash": ""
+  },
+  "ui/member-filter.js": {
+    "mtime": 1795112877.8308232,
+    "seen": 1795636966.3396573,
+    "ast_hash": "bafae7ab53cf1c9c8cccfdecd35c379d",
+    "semantic_hash": ""
+  },
+  "ui/mention.js": {
+    "mtime": 1795108022.6357129,
+    "seen": 1795636966.339666,
+    "ast_hash": "841372ef58ea8f8bc8221f2bca493eb5",
+    "semantic_hash": ""
+  },
+  "ui/normal-chat-view.js": {
+    "mtime": 1795634659.1042843,
+    "seen": 1795636966.3396697,
+    "ast_hash": "e142ee853738bca3cfa3c8d391ab6122",
+    "semantic_hash": ""
+  },
+  "ui/note-links.js": {
+    "mtime": 1795090037.0143318,
+    "seen": 1795636966.3396788,
+    "ast_hash": "fdd6d7217479450a05e83cdbf7485b4b",
+    "semantic_hash": ""
+  },
+  "ui/office-live.js": {
+    "mtime": 1795630719.4781597,
+    "seen": 1795636966.339687,
+    "ast_hash": "b3461103b40748b9d0411d4e03e0f656",
+    "semantic_hash": ""
+  },
+  "ui/panels.js": {
+    "mtime": 1795097517.5820556,
+    "seen": 1795636966.3396919,
+    "ast_hash": "478c1642ff184870ae25c11ee029723e",
+    "semantic_hash": ""
+  },
+  "ui/queue.js": {
+    "mtime": 1795630947.1792328,
+    "seen": 1795636966.3397007,
+    "ast_hash": "cd4ed2d7ce1254f2252567a99ebed4e3",
+    "semantic_hash": ""
+  },
+  "ui/quota-dock.js": {
+    "mtime": 1795449366.0279346,
+    "seen": 1795636966.339704,
+    "ast_hash": "154ad610f6b3a27007b66ae90c30f4db",
+    "semantic_hash": ""
+  },
+  "ui/quota-report.js": {
+    "mtime": 1795552416.159643,
+    "seen": 1795636966.339708,
+    "ast_hash": "9dc68181d8bd29ea88b95ca4de563134",
+    "semantic_hash": ""
+  },
+  "ui/resume.js": {
+    "mtime": 1795436127.6224473,
+    "seen": 1795636966.339712,
+    "ast_hash": "bd0dfa632f7dd53d405a5dca926ca0f4",
+    "semantic_hash": ""
+  },
+  "ui/revisions.js": {
+    "mtime": 1795121830.1442878,
+    "seen": 1795636966.3397155,
+    "ast_hash": "353019d75e44a21e2477f7d155dbb3a7",
+    "semantic_hash": ""
+  },
+  "ui/session-directory.js": {
+    "mtime": 1795636821.0167897,
+    "seen": 1795636966.3397238,
+    "ast_hash": "78d7d60d395b2521350b587cf1fe594a",
+    "semantic_hash": ""
+  },
+  "ui/session-list.js": {
+    "mtime": 1795636819.091254,
+    "seen": 1795636966.3397284,
+    "ast_hash": "2cc3177141f6a8e0f300223fb85f1241",
+    "semantic_hash": ""
+  },
+  "ui/splash-boot.js": {
+    "mtime": 1795450365.1795287,
+    "seen": 1795636966.3397477,
+    "ast_hash": "1d1da6aa1ad8dd96b2cbdee1bdc462f9",
+    "semantic_hash": ""
+  },
+  "ui/splash.js": {
+    "mtime": 1795450457.3656356,
+    "seen": 1795636966.339752,
+    "ast_hash": "02ed7d605f8507b82debf4ac8eb7291a",
+    "semantic_hash": ""
+  },
+  "ui/status-labels.js": {
+    "mtime": 1795278100.0766673,
+    "seen": 1795636966.3397558,
+    "ast_hash": "f4e29b2a3cfd8ea6bcff9340a996b8e1",
+    "semantic_hash": ""
+  },
+  "ui/step-cards.js": {
+    "mtime": 1795633800.771151,
+    "seen": 1795636966.3397603,
+    "ast_hash": "d9c7dd29ec035237d490c9e786b4cbae",
+    "semantic_hash": ""
+  },
+  "ui/terminal-edit.js": {
+    "mtime": 1795542414.921104,
+    "seen": 1795636966.339769,
+    "ast_hash": "02532b0f23871a200ce0ccaef792426f",
+    "semantic_hash": ""
+  },
+  "ui/terminal-tree.js": {
+    "mtime": 1795207276.96598,
+    "seen": 1795636966.3397725,
+    "ast_hash": "decd3906c602f002904d243a865c1a81",
+    "semantic_hash": ""
+  },
+  "ui/terminal-workspace.js": {
+    "mtime": 1795542427.2464106,
+    "seen": 1795636966.339777,
+    "ast_hash": "49b863e87cb007e453180fc01af2d676",
+    "semantic_hash": ""
+  },
+  "ui/todo-view.js": {
+    "mtime": 1795482292.5042083,
+    "seen": 1795636966.3397808,
+    "ast_hash": "07e01721d610b1732b12619e3da5a5da",
+    "semantic_hash": ""
+  },
+  "ui/todos.js": {
+    "mtime": 1795634659.5585637,
+    "seen": 1795636966.3397846,
+    "ast_hash": "4c768366821c75eea4d22ef7f7ed93aa",
+    "semantic_hash": ""
+  },
+  "ui/tools.js": {
+    "mtime": 1795452014.5003061,
+    "seen": 1795636966.3397894,
+    "ast_hash": "d2a6f11f469bdbc9d5f989fbb678804e",
+    "semantic_hash": ""
+  },
+  "ui/turn-rail.js": {
+    "mtime": 1795438080.531881,
+    "seen": 1795636966.3397934,
+    "ast_hash": "5d05a341fc77fea1f313db89f16ee801",
+    "semantic_hash": ""
+  },
+  "ui/verify.js": {
+    "mtime": 1795134726.3559408,
+    "seen": 1795636966.3397977,
+    "ast_hash": "164a46e4deee9b94a89d12d0e11f2cef",
+    "semantic_hash": ""
+  },
+  "voice-worker.py": {
+    "mtime": 1795539146.1795025,
+    "seen": 1795636966.339809,
+    "ast_hash": "25c0f9e024098d777acbb14e780c7e54",
+    "semantic_hash": ""
+  },
+  "workflow-hints.cjs": {
+    "mtime": 1795625129.9485283,
+    "seen": 1795636966.3398135,
+    "ast_hash": "8592a04d4c61c832bc571bd6e7d08eaf",
+    "semantic_hash": ""
+  },
+  "workspace-guard.cjs": {
+    "mtime": 1795630440.0800471,
+    "seen": 1795636966.3398178,
+    "ast_hash": "0fc23b131002699559ba9c7eaca2f2ce",
+    "semantic_hash": ""
+  },
+  "worktree.cjs": {
+    "mtime": 1795178779.3949976,
+    "seen": 1795636966.3398218,
+    "ast_hash": "3f60ece69c79a9c589d1dbdb3a4d8dff",
+    "semantic_hash": ""
+  },
+  "GEMINI.md": {
+    "mtime": 1795548035.3052928,
+    "seen": 1795636966.3398364,
+    "ast_hash": "b056f4cd2eca049b04cc3c21d1e81917",
+    "semantic_hash": ""
+  },
+  "Katman Office/arsiv-hafiza/kavrix-brain-1795636644115/MEMORY.md": {
     "mtime": 1795028148.2499774,
-    "hash": "7244939e0c259fd50f3340a6f7a0f621"
+    "seen": 1795636966.3398402,
+    "ast_hash": "7244939e0c259fd50f3340a6f7a0f621",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\Kavrix-Code\\kavrix-second-brain\\README.md": {
+  "Katman Office/arsiv-hafiza/kavrix-brain-1795636644115/README.md": {
     "mtime": 1795028135.7011135,
-    "hash": "8849536e609d4313d655270ecbf8a389"
+    "seen": 1795636966.3398445,
+    "ast_hash": "8849536e609d4313d655270ecbf8a389",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\ui\\index.html": {
-    "mtime": 1795010213.1746278,
-    "hash": "34d63e5ee6d6383ddbbec85b0e3339fc"
+  "Katman Office/arsiv-hafiza/kavrix-brain-1795636644115/entries/team-run-dayaniklilik.md": {
+    "mtime": 1795544471.2097995,
+    "seen": 1795636966.3398483,
+    "ast_hash": "0db1f05a766bd5f5717751a4a5950b39",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\yapilacaklar \u00f6mer\\katman-office-takim-modu-planlama.md": {
-    "mtime": 1795031471.5896292,
-    "hash": "b776368c7897685203d8cd089c164cfc"
+  "Katman Office/eklentiler/graft/kaynak/graft/INDEX.md": {
+    "mtime": 1795289818.5965323,
+    "seen": 1795636966.3398519,
+    "ast_hash": "2e3439619065311a92ea8b582542d0ee",
+    "semantic_hash": ""
   },
-  "C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\assets\\katman.png": {
-    "mtime": 1795021170.0775416,
-    "hash": "392cccd6f91321efe52a44f400f16da0"
+  "Katman Office/eklentiler/graft/kaynak/graft/engine.md": {
+    "mtime": 1795289818.5100539,
+    "seen": 1795636966.3398561,
+    "ast_hash": "a3fdc8449bfcc09501f842d62e3fe170",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/gardener.md": {
+    "mtime": 1795289818.5110571,
+    "seen": 1795636966.3398597,
+    "ast_hash": "402520a3d71af854730687aee5cc7c31",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/kanban-transfer.md": {
+    "mtime": 1795289818.512057,
+    "seen": 1795636966.3398643,
+    "ast_hash": "c8fca9bfd24904baf0fbe8c44ee64882",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/main.md": {
+    "mtime": 1795289818.512057,
+    "seen": 1795636966.339868,
+    "ast_hash": "a81a23cb2e6a79f3ccea8e6c053d79b6",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/memory-tools.md": {
+    "mtime": 1795289818.512057,
+    "seen": 1795636966.339872,
+    "ast_hash": "5b504a32b72acd6fd08c0e75437854f9",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/memory.md": {
+    "mtime": 1795289818.512057,
+    "seen": 1795636966.339876,
+    "ast_hash": "f9b49cbce1f7ee0f0e5a84ba1167d446",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/normal-chat.md": {
+    "mtime": 1795289818.512057,
+    "seen": 1795636966.3398798,
+    "ast_hash": "878471700e879921f88b18eba5cecb64",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/notify.md": {
+    "mtime": 1795289818.5153103,
+    "seen": 1795636966.3398833,
+    "ast_hash": "274fe63b87123d81fddef861edbdb3fe",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/office.md": {
+    "mtime": 1795289818.5153103,
+    "seen": 1795636966.3398871,
+    "ast_hash": "99215f97443a711563e1a5e09d154e07",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/package.md": {
+    "mtime": 1795289818.5153103,
+    "seen": 1795636966.3398907,
+    "ast_hash": "23e7f237173a67b83af6f8d4a7b53f30",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/preload.md": {
+    "mtime": 1795289818.517321,
+    "seen": 1795636966.3398943,
+    "ast_hash": "1135c7065c86b49397ca0ba2381b206d",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/profiles.md": {
+    "mtime": 1795289818.517321,
+    "seen": 1795636966.3398983,
+    "ast_hash": "87164108e32ce89dd3d9ec188c4ee815",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/projects.md": {
+    "mtime": 1795289818.517321,
+    "seen": 1795636966.3399024,
+    "ast_hash": "1217caf02b726d555bb0d2012b4f79ce",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/quota.md": {
+    "mtime": 1795289818.517321,
+    "seen": 1795636966.3399076,
+    "ast_hash": "72acbd68ab432790f3fcdc85b6f7facf",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/sketch-build.md": {
+    "mtime": 1795289818.517321,
+    "seen": 1795636966.3399117,
+    "ast_hash": "33f7af2cbfab009a582b60e01e0a6e33",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/term-dir.md": {
+    "mtime": 1795289818.517321,
+    "seen": 1795636966.3399158,
+    "ast_hash": "07068496915369bf8ce053859b1f3139",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/agent-studio-smoke.md": {
+    "mtime": 1795289818.517321,
+    "seen": 1795636966.3399193,
+    "ast_hash": "2a5e3baa10c5c2f4b309db788dab337e",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/appearance-smoke.md": {
+    "mtime": 1795289818.517321,
+    "seen": 1795636966.3399227,
+    "ast_hash": "74c412a0f718a000637453e09a578833",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/appearance.test.md": {
+    "mtime": 1795289818.517321,
+    "seen": 1795636966.339927,
+    "ast_hash": "5216107bddf388afa2f9fc613bc8fb0d",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/campus-smoke.md": {
+    "mtime": 1795289818.517321,
+    "seen": 1795636966.3399305,
+    "ast_hash": "1d0d813d6a6f788dd724a60649966248",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/campus-sports.test.md": {
+    "mtime": 1795289818.517321,
+    "seen": 1795636966.339934,
+    "ast_hash": "c77a60c14898e462683599819a5e1dcf",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/chat-settings-smoke.md": {
+    "mtime": 1795289818.5238159,
+    "seen": 1795636966.3399372,
+    "ast_hash": "c6b7e24ccac2da386621833290944490",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/cli-info.test.md": {
+    "mtime": 1795289818.5250251,
+    "seen": 1795636966.3399405,
+    "ast_hash": "53dd7e8481ac0d9c348b602c94e413f8",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/code-editor.test.md": {
+    "mtime": 1795289818.5250251,
+    "seen": 1795636966.3399444,
+    "ast_hash": "257e03cb4792cd4eeeb77a86611a704e",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/commands-smoke.md": {
+    "mtime": 1795289818.526024,
+    "seen": 1795636966.339948,
+    "ast_hash": "2cf9f282d4c1b52a281506130e9be23e",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/commands.test.md": {
+    "mtime": 1795289818.5270252,
+    "seen": 1795636966.3399522,
+    "ast_hash": "8e3a59ad2aa3c3253d54b51c6c3ee7cd",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/composer-smoke.md": {
+    "mtime": 1795289818.5280263,
+    "seen": 1795636966.3399563,
+    "ast_hash": "05e00b530a6878c060d60c108bde1023",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/desktop-smoke.md": {
+    "mtime": 1795289818.5280263,
+    "seen": 1795636966.3399596,
+    "ast_hash": "03fffc92adfed4ceba0a075c0a5312cb",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/engine.test.md": {
+    "mtime": 1795289818.5290263,
+    "seen": 1795636966.339964,
+    "ast_hash": "cae8147558d7f896ffa1eb8477861749",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/file-link-smoke.md": {
+    "mtime": 1795289818.5300274,
+    "seen": 1795636966.339968,
+    "ast_hash": "1760c075e881aee1ef372baac7add271",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/file-link.test.md": {
+    "mtime": 1795289818.5300274,
+    "seen": 1795636966.3399723,
+    "ast_hash": "ef1edfa380487c4db4489557cb3c19d0",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/gardener.test.md": {
+    "mtime": 1795289818.5311875,
+    "seen": 1795636966.3399763,
+    "ast_hash": "ba19bf7d482af0ba0dc46e9b839eaedf",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/kanban-transfer.test.md": {
+    "mtime": 1795289818.5321884,
+    "seen": 1795636966.3399816,
+    "ast_hash": "9e86a57075adf337238d767f9b430604",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/knowledge-smoke.md": {
+    "mtime": 1795289818.5321884,
+    "seen": 1795636966.3399856,
+    "ast_hash": "28e581b0839280ddab8ae3525935ab54",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/live-status.test.md": {
+    "mtime": 1795289818.5331874,
+    "seen": 1795636966.3399894,
+    "ast_hash": "01c693e19ed84c4ac86ffd35c9d11283",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/member-filter-smoke.md": {
+    "mtime": 1795289818.5331874,
+    "seen": 1795636966.3399954,
+    "ast_hash": "3b304073bbbb873ebfa3b08b05ff1ff2",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/member-filter.test.md": {
+    "mtime": 1795289818.5341873,
+    "seen": 1795636966.339999,
+    "ast_hash": "87b8b3e50c200f9e492d57bbfaecd0db",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/memory-smoke.md": {
+    "mtime": 1795289818.5341873,
+    "seen": 1795636966.3400035,
+    "ast_hash": "a975e71b66d1f75f14b7e507f2c3faa5",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/memory-tools.test.md": {
+    "mtime": 1795289818.5341873,
+    "seen": 1795636966.3400073,
+    "ast_hash": "18cb4d5e27d6c47bdf8a19ddeb981183",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/memory.test.md": {
+    "mtime": 1795289818.5356948,
+    "seen": 1795636966.3400114,
+    "ast_hash": "af7123df76ef902db51ba66543e559fb",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/mention.test.md": {
+    "mtime": 1795289818.5356948,
+    "seen": 1795636966.3400156,
+    "ast_hash": "ee3219e97f2d3bc07a03a355e474f028",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/note-graph.test.md": {
+    "mtime": 1795289818.536703,
+    "seen": 1795636966.3400192,
+    "ast_hash": "f63baebe56ac0a9ca729ed5abd1755bf",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/notebook-smoke.md": {
+    "mtime": 1795289818.536703,
+    "seen": 1795636966.340023,
+    "ast_hash": "af9507a9e29b326c97813e2960ac2eef",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/notify-smoke.md": {
+    "mtime": 1795289818.5377023,
+    "seen": 1795636966.3400266,
+    "ast_hash": "96092cf46faad36a151aed171236a5a2",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/notify.test.md": {
+    "mtime": 1795289818.538948,
+    "seen": 1795636966.3400302,
+    "ast_hash": "8ae9847e5359bb63ba3a5dae1fdee55f",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/office-desktop-smoke.md": {
+    "mtime": 1795289818.539948,
+    "seen": 1795636966.340034,
+    "ast_hash": "f9df12ef5db429284f5623dee742cd00",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/office.test.md": {
+    "mtime": 1795289818.540457,
+    "seen": 1795636966.3400378,
+    "ast_hash": "b07fa32630ad395d05ef673e1f6ec785",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/package-files.test.md": {
+    "mtime": 1795289818.540457,
+    "seen": 1795636966.3400414,
+    "ast_hash": "37a89abda9a33c303c2805fd9dd5567e",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/panels.test.md": {
+    "mtime": 1795289818.541467,
+    "seen": 1795636966.3400452,
+    "ast_hash": "748d9925405839018d80210fb0e55a05",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/plan-card-smoke.md": {
+    "mtime": 1795289818.5434687,
+    "seen": 1795636966.3400488,
+    "ast_hash": "595fa714ddfb18bdfbdd8db6dbb353e2",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/plan-helper.md": {
+    "mtime": 1795289818.544469,
+    "seen": 1795636966.3400536,
+    "ast_hash": "ed71ff35aa2bd7da733807d9c0a41782",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/profile-delete-smoke.md": {
+    "mtime": 1795289818.544469,
+    "seen": 1795636966.3400574,
+    "ast_hash": "0a08785af5e444020cdfe06178c28f07",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/profiles.test.md": {
+    "mtime": 1795289818.5454657,
+    "seen": 1795636966.3400612,
+    "ast_hash": "99761e5f1f46a30366ec9536e5eac9fd",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/projects-smoke.md": {
+    "mtime": 1795289818.5454657,
+    "seen": 1795636966.3400645,
+    "ast_hash": "75012ce18ee2fb08ea3a91b280a528d6",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/provider-quota.test.md": {
+    "mtime": 1795289818.546465,
+    "seen": 1795636966.340068,
+    "ast_hash": "366e79e3878e3dba3f5dfa00bf54ebbc",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/queue-smoke.md": {
+    "mtime": 1795289818.546465,
+    "seen": 1795636966.3400714,
+    "ast_hash": "38644e0dfc2968ca3958952549476f6c",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/queue.test.md": {
+    "mtime": 1795289818.5474646,
+    "seen": 1795636966.3400757,
+    "ast_hash": "e922bab5e992916ea7a92a575fc91c5a",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/quota-smoke.md": {
+    "mtime": 1795289818.5474646,
+    "seen": 1795636966.3400798,
+    "ast_hash": "0788b9a55f8acea18483057f80d09c6b",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/quota-ui.test.md": {
+    "mtime": 1795289818.5484653,
+    "seen": 1795636966.3400846,
+    "ast_hash": "8117d155859c49b9aad8eb56e61a519d",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/quota.test.md": {
+    "mtime": 1795289818.5484653,
+    "seen": 1795636966.3401182,
+    "ast_hash": "bba933a7dbd174a492e746e5ea7d4338",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/resume-smoke.md": {
+    "mtime": 1795289818.5494647,
+    "seen": 1795636966.340124,
+    "ast_hash": "69538ab3966d809e95739c93d09b123b",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/resume.test.md": {
+    "mtime": 1795289818.5494647,
+    "seen": 1795636966.3401282,
+    "ast_hash": "e8b5381d6dc653b0c092055fb3c313b3",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/revisions.test.md": {
+    "mtime": 1795289818.550465,
+    "seen": 1795636966.3401332,
+    "ast_hash": "da0a679dcc829da0afd582a22c73851c",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/room-terminal-smoke.md": {
+    "mtime": 1795289818.550465,
+    "seen": 1795636966.3401375,
+    "ast_hash": "0af0efa52e69bb1e4366ec38482c9f7b",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/schema.test.md": {
+    "mtime": 1795289818.5514653,
+    "seen": 1795636966.340142,
+    "ast_hash": "5fad4f98a1528a34b38cc7536d99345f",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/seeded-profile.md": {
+    "mtime": 1795289818.5514653,
+    "seen": 1795636966.3401465,
+    "ast_hash": "1448110924ff665b140cdda2ed26d876",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/session-management-smoke.md": {
+    "mtime": 1795289818.552975,
+    "seen": 1795636966.340151,
+    "ast_hash": "674f75f190da14d0e58937ba77d52f27",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/session-ops-smoke.md": {
+    "mtime": 1795289818.5539865,
+    "seen": 1795636966.3401558,
+    "ast_hash": "4a73f378c83258242bc67508f25afe39",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/session-ops.test.md": {
+    "mtime": 1795289818.5539865,
+    "seen": 1795636966.3401597,
+    "ast_hash": "1d4cbb4f6db6f7991a172b7afe4a2b67",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/step-cards-smoke.md": {
+    "mtime": 1795289818.554986,
+    "seen": 1795636966.3401635,
+    "ast_hash": "2db9edb9e88b87069c5710e04da2c99c",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/step-cards.test.md": {
+    "mtime": 1795289818.554986,
+    "seen": 1795636966.3401678,
+    "ast_hash": "133f414f1f290f9f008942a9110d12c2",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/summary-live-and-records-smoke.md": {
+    "mtime": 1795289818.5562158,
+    "seen": 1795636966.3401718,
+    "ast_hash": "efe60ae10ef9b03474027f6267673eac",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/team-flow.test.md": {
+    "mtime": 1795289818.5562158,
+    "seen": 1795636966.3401759,
+    "ast_hash": "a3f0240e43d296331450736e7ecafc14",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/team-studio-smoke.md": {
+    "mtime": 1795289818.557214,
+    "seen": 1795636966.34018,
+    "ast_hash": "c725ae17c688b744c6e6a481ef512471",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/term-dir.test.md": {
+    "mtime": 1795289818.557214,
+    "seen": 1795636966.3401847,
+    "ast_hash": "9aa1239c4b5546c1a3ee15159ad85505",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/terminal-cwd-smoke.md": {
+    "mtime": 1795289818.557214,
+    "seen": 1795636966.3401885,
+    "ast_hash": "3d596726e1b8b77fb8d929d297860b71",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/terminal-tree.test.md": {
+    "mtime": 1795289818.5582135,
+    "seen": 1795636966.3401926,
+    "ast_hash": "22493939812e42cecef8706f306f6c38",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/todos-smoke.md": {
+    "mtime": 1795289818.5582135,
+    "seen": 1795636966.3401961,
+    "ast_hash": "62ac4d61863a4ad87318e90fb6f2823a",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/todos.test.md": {
+    "mtime": 1795289818.5592146,
+    "seen": 1795636966.3402011,
+    "ast_hash": "d53b2dfa787021547ba976ebc76e22d7",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/unified-normal-chat-smoke.md": {
+    "mtime": 1795289818.5592146,
+    "seen": 1795636966.340206,
+    "ast_hash": "48a7f144a941cc5c7f4d693ed4aaae7a",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/verify-smoke.md": {
+    "mtime": 1795289818.5602136,
+    "seen": 1795636966.3402097,
+    "ast_hash": "8918f78a6b277de560251713434b5d0e",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/verify.test.md": {
+    "mtime": 1795289818.5602136,
+    "seen": 1795636966.340214,
+    "ast_hash": "2b60d907f6376dfa57acca5b746ed042",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/walking-map.test.md": {
+    "mtime": 1795289818.5612142,
+    "seen": 1795636966.340218,
+    "ast_hash": "d55fcfdd79f060365171b17b19eacaa0",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/workflow-refactor.test.md": {
+    "mtime": 1795289818.5612142,
+    "seen": 1795636966.3402796,
+    "ast_hash": "00d0c4990dd5cc12c3af022ae9ae2cec",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/worktree-smoke.md": {
+    "mtime": 1795289818.5622137,
+    "seen": 1795636966.3402843,
+    "ast_hash": "594c2f839941bda87f0552234876c2d4",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/tests/worktree.test.md": {
+    "mtime": 1795289818.5622137,
+    "seen": 1795636966.3402882,
+    "ast_hash": "8ecf20dafab8219c26d965c5f82234cb",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/app.md": {
+    "mtime": 1795289818.563417,
+    "seen": 1795636966.340292,
+    "ast_hash": "e73cf6b31b102544b9103d633e2e9777",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/appearance.md": {
+    "mtime": 1795289818.564418,
+    "seen": 1795636966.3402963,
+    "ast_hash": "304b6c725c8755f1c52e797b10b9e1de",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/campus-exterior.md": {
+    "mtime": 1795289818.564418,
+    "seen": 1795636966.3403006,
+    "ast_hash": "e3fbd68a2cee7773df80d22c7f01013e",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/campus-sports.md": {
+    "mtime": 1795289818.565928,
+    "seen": 1795636966.3403049,
+    "ast_hash": "c7a530f3be9a83faa3bfd437461047ea",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/chat-settings.md": {
+    "mtime": 1795289818.565928,
+    "seen": 1795636966.340309,
+    "ast_hash": "e3f71a2586af2c85f3b0c6665f139882",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/chat-view.md": {
+    "mtime": 1795289818.5669396,
+    "seen": 1795636966.3403134,
+    "ast_hash": "d3acdb877d507ed59b910d9e80270c8c",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/code-editor.md": {
+    "mtime": 1795289818.5669396,
+    "seen": 1795636966.3403177,
+    "ast_hash": "4e26daf0ffdd5c4402301633f108baad",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/commands.md": {
+    "mtime": 1795289818.56794,
+    "seen": 1795636966.3403218,
+    "ast_hash": "b5b4dbdada5c96a8bc3af74c1d39aa59",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/composer.md": {
+    "mtime": 1795289818.5689392,
+    "seen": 1795636966.3403258,
+    "ast_hash": "0ab9dd0c11acadf8c0d762b89bf0a378",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/file-link.md": {
+    "mtime": 1795289818.5689392,
+    "seen": 1795636966.34033,
+    "ast_hash": "7b8c1447b54569c3b2d07e86b0e63402",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/forms.md": {
+    "mtime": 1795289818.5699396,
+    "seen": 1795636966.3403344,
+    "ast_hash": "0deb78866236cafeed1cadbee9ee73b9",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/gardener.md": {
+    "mtime": 1795289818.5699396,
+    "seen": 1795636966.3403387,
+    "ast_hash": "a5b856924fe4e64f88ae82039f40cf32",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/live-status.md": {
+    "mtime": 1795289818.57094,
+    "seen": 1795636966.340343,
+    "ast_hash": "5a1d9ceea0d07b0b7ea36a264d9db852",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/member-filter.md": {
+    "mtime": 1795289818.57094,
+    "seen": 1795636966.3403468,
+    "ast_hash": "da8bcec018880d60b4aa4102c68658ad",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/memory.md": {
+    "mtime": 1795289818.5719404,
+    "seen": 1795636966.340352,
+    "ast_hash": "899ef116eb2198abc7e5b44166aa0fea",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/mention.md": {
+    "mtime": 1795289818.5719404,
+    "seen": 1795636966.3403563,
+    "ast_hash": "6d788fb2f1c893f6fad883ff9e040e94",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/normal-chat-view.md": {
+    "mtime": 1795289818.5729392,
+    "seen": 1795636966.3403602,
+    "ast_hash": "7bc416b28e7838b62325b87a02f2dfca",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/note-graph.md": {
+    "mtime": 1795289818.5729392,
+    "seen": 1795636966.3403637,
+    "ast_hash": "bdc251bc58a891459e1e1856f0f1e204",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/note-links.md": {
+    "mtime": 1795289818.5739398,
+    "seen": 1795636966.3403676,
+    "ast_hash": "00f57b212c2ac149f2c46590e8588abf",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/notebook.md": {
+    "mtime": 1795289818.5739398,
+    "seen": 1795636966.3403714,
+    "ast_hash": "9f5280bee3c779ad8c090a8d11522813",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/panels.md": {
+    "mtime": 1795289818.575478,
+    "seen": 1795636966.3403747,
+    "ast_hash": "e3e47b64374daeab2a30b355efc2b972",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/projects.md": {
+    "mtime": 1795289818.575478,
+    "seen": 1795636966.3403797,
+    "ast_hash": "9fbff5db82934bf3f364d799925acdcc",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/queue.md": {
+    "mtime": 1795289818.5764933,
+    "seen": 1795636966.3403835,
+    "ast_hash": "5a78734deaf15101205e7a9f7cf899b8",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/resume.md": {
+    "mtime": 1795289818.5774913,
+    "seen": 1795636966.340387,
+    "ast_hash": "e8293ee649d6d46853c8a0f06f6b1ff4",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/revisions.md": {
+    "mtime": 1795289818.5774913,
+    "seen": 1795636966.3403916,
+    "ast_hash": "b656577964ce4cfdc8f55b7de3189cab",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/scene.md": {
+    "mtime": 1795289818.5784905,
+    "seen": 1795636966.3403952,
+    "ast_hash": "5a5bd5eec39972d9d2ebfd5a4a008b35",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/session-directory.md": {
+    "mtime": 1795289818.5784905,
+    "seen": 1795636966.340399,
+    "ast_hash": "aa001da7b6344c03a9e77676ee30e0b7",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/session-list.md": {
+    "mtime": 1795289818.579491,
+    "seen": 1795636966.3404024,
+    "ast_hash": "87b6052a947eb50f59f97053d8b7bb36",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/sessions.md": {
+    "mtime": 1795289818.579491,
+    "seen": 1795636966.3404062,
+    "ast_hash": "71caf5282fd834e88eb380aa7d9a03fb",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/shared.md": {
+    "mtime": 1795289818.5807345,
+    "seen": 1795636966.34041,
+    "ast_hash": "c7c69873f4ecaabcecfd6e7fdab7db49",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/sketch-entry.md": {
+    "mtime": 1795289818.5807345,
+    "seen": 1795636966.3404143,
+    "ast_hash": "017ffe6b8a8fedc450602f984afaacee",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/status-labels.md": {
+    "mtime": 1795289818.581736,
+    "seen": 1795636966.3404188,
+    "ast_hash": "1a68e1189a241300e2d4869a266d7e07",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/step-cards.md": {
+    "mtime": 1795289818.581736,
+    "seen": 1795636966.3404229,
+    "ast_hash": "6b8a685a180464aa1daae6f11c408b73",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/team-studio.md": {
+    "mtime": 1795289818.5827363,
+    "seen": 1795636966.340427,
+    "ast_hash": "6e958880356211ce63abfbe9857d5d44",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/terminal-tree.md": {
+    "mtime": 1795289818.5827363,
+    "seen": 1795636966.3404312,
+    "ast_hash": "29a52596d768361d6b3738c2eab2dbd9",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/terminal-workspace.md": {
+    "mtime": 1795289818.5842488,
+    "seen": 1795636966.3404355,
+    "ast_hash": "48148adc3e30f16f6eeb09c85022d473",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/todos.md": {
+    "mtime": 1795289818.5842488,
+    "seen": 1795636966.340439,
+    "ast_hash": "9c925e423e98ebdd4a5c444ec432df68",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/tools.md": {
+    "mtime": 1795289818.5858624,
+    "seen": 1795636966.340443,
+    "ast_hash": "ddaa10d8408bd4ffc5fb42cf5f0ffb5f",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/verify.md": {
+    "mtime": 1795289818.5858624,
+    "seen": 1795636966.3404465,
+    "ast_hash": "98dacbe0f72611bc40c2729a11c2b87e",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/ui/walking-map.md": {
+    "mtime": 1795289818.5868702,
+    "seen": 1795636966.3404503,
+    "ast_hash": "ff29cc2578c9d2aba15b62ed80d8b16e",
+    "semantic_hash": ""
+  },
+  "Katman Office/eklentiler/graft/kaynak/graft/worktree.md": {
+    "mtime": 1795289818.5868702,
+    "seen": 1795636966.3404543,
+    "ast_hash": "ccefec4d7f5b635c6db06fc8ec139864",
+    "semantic_hash": ""
+  },
+  "Kavrix-Code/Agents/12b5555d-8bf8-4e66-b655-883d7155994c/1-planning-a42ab857-29ef-41dc-93f2-1605d97dc34a.md": {
+    "mtime": 1795088269.6162422,
+    "seen": 1795636966.340466,
+    "ast_hash": "5c6f7a981831f32769ca91d26fddea24",
+    "semantic_hash": ""
+  },
+  "Kavrix-Code/Agents/12b5555d-8bf8-4e66-b655-883d7155994c/2-planning-e98913e1-caad-45ce-9158-dae7b70e126c.md": {
+    "mtime": 1795200002.157327,
+    "seen": 1795636966.34047,
+    "ast_hash": "9d394ac5b591d5efac49a7a213eac99e",
+    "semantic_hash": ""
+  },
+  "Kavrix-Code/Agents/12b5555d-8bf8-4e66-b655-883d7155994c/completion.md": {
+    "mtime": 1795200002.1775727,
+    "seen": 1795636966.340474,
+    "ast_hash": "9d394ac5b591d5efac49a7a213eac99e",
+    "semantic_hash": ""
+  },
+  "Kavrix-Code/Agents/12b5555d-8bf8-4e66-b655-883d7155994c/task.md": {
+    "mtime": 1795088232.028751,
+    "seen": 1795636966.3404784,
+    "ast_hash": "2d4062ac97f5323e46ec15ca6f1e96b8",
+    "semantic_hash": ""
+  },
+  "di_kte_sesli_g_rev_planlay_c.html": {
+    "mtime": 1795464622.7020445,
+    "seen": 1795636966.3404887,
+    "ast_hash": "2267cd1312cbd563fa0e0e5ad530280a",
+    "semantic_hash": ""
+  },
+  "tests/devam.md": {
+    "mtime": 1795543140.4535725,
+    "seen": 1795636966.3404932,
+    "ast_hash": "829f1c46b438df03203ccb7a41d6b264",
+    "semantic_hash": ""
+  },
+  "yapilacaklar \u00f6mer/sohbetler_bireysel_ekip_duzenleme.md": {
+    "mtime": 1795094999.7912307,
+    "seen": 1795636966.3405042,
+    "ast_hash": "8a8764208de26f63169f63e6ca87aba1",
+    "semantic_hash": ""
+  },
+  "yapilacaklar \u00f6mer/sohbetler_plan.md": {
+    "mtime": 1795179967.6558888,
+    "seen": 1795636966.340509,
+    "ast_hash": "86d6604ec921046755612f7151e76bfe",
+    "semantic_hash": ""
+  },
+  "yapilacaklar \u00f6mer/yap\u0131ld\u0131/katman-office-proje-havuzu-hafiza-mcp-gelistirme-plani.md": {
+    "mtime": 1795041147.383048,
+    "seen": 1795636966.3405147,
+    "ast_hash": "8d0531b27612e87840dd58c81c9a7022",
+    "semantic_hash": ""
+  },
+  "yapilacaklar \u00f6mer/yap\u0131ld\u0131/katman-office-takim-modu-planlama.md": {
+    "mtime": 1795048401.410285,
+    "seen": 1795636966.3405197,
+    "ast_hash": "a2aedb9741be03fb6ff208b9c28cf619",
+    "semantic_hash": ""
+  },
+  "yapilacaklar \u00f6mer/yap\u0131ld\u0131/proje-havuzu-hafiza-uygulama-plani.md": {
+    "mtime": 1795094478.0110414,
+    "seen": 1795636966.340525,
+    "ast_hash": "f523b8f09eec1d2c5f2ac25de92f9f0b",
+    "semantic_hash": ""
+  },
+  "yapilacaklar \u00f6mer/yap\u0131ld\u0131/takim-modu-uygulama-plani.md": {
+    "mtime": 1795048394.9755275,
+    "seen": 1795636966.3405294,
+    "ast_hash": "2ca67bcb793f24237d267b6c87323076",
+    "semantic_hash": ""
+  },
+  "image copy.png": {
+    "mtime": 1795636392.4242227,
+    "seen": 1795636966.3405395,
+    "ast_hash": "cddb187854b82817c6b602f24ea1c3e5",
+    "semantic_hash": ""
+  },
+  "image.png": {
+    "mtime": 1795636391.2525043,
+    "seen": 1795636966.340543,
+    "ast_hash": "49ef7cdbf64e39aeaa33aebac4bca8d5",
+    "semantic_hash": ""
+  },
+  "package-lock.json": {
+    "mtime": 1795635869.9708526,
+    "seen": 1795636966.340547,
+    "ast_hash": "b6efb16e4159cedd719e566c8a96487c",
+    "semantic_hash": ""
   }
 }

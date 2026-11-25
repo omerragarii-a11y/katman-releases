@@ -5,6 +5,10 @@ export const TODO_META = Object.freeze({
   pending: ['circle', 'Bekliyor'],
   in_progress: ['loader-circle', 'Çalışıyor'],
   completed: ['circle-check', 'Tamamlandı'],
+  interrupted: ['circle-pause', 'Yarım kaldı'],
+  unverified: ['circle-help', 'Durum doğrulanamadı'],
+  failed: ['circle-alert', 'Hata'],
+  blocked: ['circle-slash', 'Engelli: bağlı olduğu iş hata verdi'],
   cancelled: ['circle-x', 'İptal']
 });
 
@@ -61,14 +65,30 @@ function statusGlyph(status) {
   return '<span class="todo-ico" aria-hidden="true">' + icon(ico) + '</span>';
 }
 
-export function todoRowHtml(t) {
+// Ekip çalışırken kullanıcı tek bir işi yönetir; çalışan iş durdurulur / yeniden başlatılır, bitmemiş iş atlanır.
+const JOB_BUTTONS = [['stop', 'square', 'Bu işi durdur; lider kurtarma turunda karar verir'], ['retry', 'rotate-ccw', 'Bu işi baştan yeniden başlat'], ['skip', 'skip-forward', 'Bu işi atla; ekip onsuz devam eder']];
+function jobControlsHtml(t, taskId) {
+  if (!taskId || !t?.job || t.status === 'completed') return '';
+  const allowed = t.status === 'in_progress' ? JOB_BUTTONS : JOB_BUTTONS.filter(([a]) => a === 'skip');
+  return '<span class="todo-job-ctl">' + allowed.map(([action, ico, tip]) => '<button type="button" class="mini" data-action="jobControl" data-id="' + esc(taskId) + '" data-job="' + esc(t.job) + '" data-op="' + action + '" title="' + esc(tip) + '" aria-label="' + esc(tip) + '">' + icon(ico) + '</button>').join('') + '</span>';
+}
+
+export function todoRowHtml(t, taskId = '') {
+  if (typeof taskId !== 'string') taskId = '';
   const status = t?.status || 'pending';
   const [, label] = TODO_META[status] || TODO_META.pending;
   const assignee = t?.assignee ? '<em class="todo-assignee">' + esc(t.assignee) + '</em>' : '';
+  const stateBadge = status === 'unverified'
+    ? '<em class="todo-state-tag is-unverified">doğrulanamadı</em>'
+    : (status === 'interrupted' ? '<em class="todo-state-tag is-interrupted">yarım kaldı</em>' : '');
+  const rev = Number(t?.revision) > 0 ? '<em class="todo-rev" title="Lider bu işi ' + Number(t.revision) + ' kez revizyona gönderdi">' + icon('rotate-ccw') + 'Revizyon ' + Number(t.revision) + '</em>' : '';
   return '<li class="todo-item todo-' + esc(status) + '" title="' + esc(label) + '">'
     + statusGlyph(status)
     + '<span class="todo-text">' + esc(t?.text || '') + '</span>'
+    + stateBadge
+    + rev
     + assignee
+    + jobControlsHtml(t, taskId)
     + '</li>';
 }
 
@@ -104,12 +124,20 @@ export function renderTaskStepsPill({ items = [], durationMs = 0, id = '', open 
   if (!Array.isArray(items) || !items.length) return '';
   const { done, total } = todoProgress(items);
   const allDone = total > 0 && done >= total;
+  const unverifiedCount = items.filter(t => t.status === 'unverified').length;
+  const failedCount = items.filter(t => t.status === 'failed').length;
+  const interruptedCount = items.filter(t => t.status === 'interrupted').length;
+  const ratioCls = allDone ? ' is-done' : (failedCount ? ' is-failed' : (unverifiedCount ? ' is-unverified' : (interruptedCount ? ' is-interrupted' : '')));
+  const ratioIco = allDone ? 'circle-check' : (failedCount ? 'circle-alert' : (unverifiedCount ? 'circle-help' : (interruptedCount ? 'circle-pause' : 'circle')));
+  const warnTag = unverifiedCount
+    ? `<span class="task-steps-warn" title="${unverifiedCount} adımın tamamlandığı doğrulanamadı">· doğrulanamadı</span>`
+    : (interruptedCount && !allDone ? '<span class="task-steps-warn is-interrupted" title="Görev yarım kaldı">· yarım kaldı</span>' : '');
   const worked = formatWorkedTime(durationMs);
   const body = '<ol class="todo-list">' + items.map(todoRowHtml).join('') + '</ol>';
-  return '<details class="task-steps-pill' + (allDone ? ' is-all-done' : '') + '" data-task-steps="' + esc(id || 'steps') + '"' + (open ? ' open' : '') + '>'
+  return '<details class="task-steps-pill' + (allDone ? ' is-all-done' : '') + (unverifiedCount ? ' has-unverified' : '') + '" data-task-steps="' + esc(id || 'steps') + '"' + (open ? ' open' : '') + '>'
     + '<summary title="' + esc(title || 'Görev adımlarını aç/kapat') + '">'
       + '<span class="task-steps-worked">' + esc(worked || 'Görev adımları') + icon('chevron-right') + '</span>'
-      + '<span class="task-steps-ratio' + (allDone ? ' is-done' : '') + '">' + icon(allDone ? 'circle-check' : 'circle') + '<span>' + done + '/' + total + ' adım</span></span>'
+      + '<span class="task-steps-ratio' + ratioCls + '">' + icon(ratioIco) + '<span>' + done + '/' + total + ' adım</span>' + warnTag + '</span>'
     + '</summary>'
     + '<div class="todo-panel is-task-drawer">' + body + '</div>'
   + '</details>';
@@ -155,7 +183,7 @@ export function resolveAgentTodoDock(s, target, session = '', collectStepsFn) {
   const title = runningTask.todos?.owner === 'leader'
     ? 'Lider planı · ' + (s.agents?.find(a => a.id === runningTask.todos.agent)?.name || 'Lider')
     : 'Yapılacaklar';
-  return { items, title, running: true, durationMs: 0 };
+  return { items, title, running: true, durationMs: 0, noteTask: runningTask.teamRun ? runningTask.id : '' };
 }
 
 // Sohbet alanında (composer üstü sol alt) sabit duran açılır-kapanır Yapılacaklar dock bileşeni.
@@ -169,7 +197,7 @@ export function todoDockHtml(state, { open = true } = {}) {
   const allDone = !running && total > 0 && done >= total;
   const worked = !running ? formatWorkedTime(state?.durationMs || 0) : '';
   const activeItem = running ? items.find(t => t.status === 'in_progress') : null;
-  const rowsHtml = items.map(todoRowHtml).join('');
+  const rowsHtml = items.map(t => todoRowHtml(t, running ? state?.noteTask || '' : '')).join('');
   return `<div class="todo-dock${open ? ' is-open' : ''}${running ? ' is-running' : ''}${allDone ? ' is-done' : ''}" role="region" aria-label="Yapılacaklar listesi">`
     + (open ? `<div class="todo-dock-card">`
       + `<div class="todo-dock-head">`
@@ -178,6 +206,7 @@ export function todoDockHtml(state, { open = true } = {}) {
           + (worked ? `<span class="todo-dock-dur">${esc(worked)}</span>` : '')
           + `<small>${done}/${total} adım</small>`
           + `<span class="todo-bar" role="progressbar" aria-label="İlerleme" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${done}"><i style="width:${pct}%"></i></span>`
+          + (running && state?.noteTask ? `<button type="button" class="mini todo-dock-note" data-action="leaderNote" data-id="${esc(state.noteTask)}" title="Ekibi durdurmadan lidere ve sıradaki işlere not ilet">${icon('message-square-plus')}<span>Lidere not</span></button>` : '')
           + `<button type="button" class="todo-dock-close" data-todo-dock-toggle title="Küçült" aria-label="Yapılacaklar listesini küçült">${icon('chevron-down')}</button>`
         + `</span>`
       + `</div>`

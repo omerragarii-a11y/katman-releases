@@ -1,4 +1,5 @@
 const test=require('node:test');
+const {TMP_PROJECT}=require('./tmp-project.cjs');
 const assert=require('node:assert/strict');
 const {Office,fresh}=require('../office.cjs');
 const {NormalChatManager}=require('../normal-chat.cjs');
@@ -58,7 +59,7 @@ test('normalQueueList normal CLI kuyruğu için tüm düğmeleri çizer',async()
 });
 
 test('NormalChatManager kuyruktaki görevleri sırayla otomatik başlatır, sırayı değiştirir ve şimdi gönder ile öne alır',async()=>{
-  const s={project:process.cwd(),normalChats:[]};
+  const s={project: TMP_PROJECT, normalChats:[]};
   const executed=[];
   let releaseFirst;
   const runner=async(spec,prompt,workdir,signal)=>{
@@ -94,7 +95,7 @@ test('NormalChatManager kuyruktaki görevleri sırayla otomatik başlatır, sır
 });
 
 test('NormalChatManager sendQueuedNow çalışan turu kesip seçili mesajı hemen başlatır',async()=>{
-  const s={project:process.cwd(),normalChats:[]};
+  const s={project: TMP_PROJECT, normalChats:[]};
   const executed=[];
   const runner=async(spec,prompt,workdir,signal)=>{
     executed.push(prompt);
@@ -142,7 +143,7 @@ test('sendButton meşgulken sıraya ekler, hedefsiz kapalıdır',async()=>{
 });
 
 test('isBusy ajan başka işteyken doğru, boşken yanlış döner',()=>{
-  const s=fresh(process.cwd());
+  const s=fresh(TMP_PROJECT);
   s.agents=[{id:'a1',name:'Ada',engine:'claude',enabled:true,role:''},{id:'a2',name:'Mert',engine:'codex',enabled:true,role:''}];
   const office=new Office(s,()=>{},async()=>({text:'ok'}));
   const task={id:'t',target:'a1',session:''};
@@ -154,7 +155,7 @@ test('isBusy ajan başka işteyken doğru, boşken yanlış döner',()=>{
 });
 
 test('participants geçersiz seçimde hata verir, durumu değiştirmez',()=>{
-  const s=fresh(process.cwd());
+  const s=fresh(TMP_PROJECT);
   s.agents=[{id:'a1',name:'Ada',engine:'claude',enabled:false,role:''}];
   const office=new Office(s,()=>{},async()=>({text:'ok'}));
   const task={id:'t',target:'a1'};

@@ -418,7 +418,19 @@ function invoke(file, args, cwd, env = {}, { timeout = INDEX_TIMEOUT, signal } =
   }
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(Error('İşlem iptal edildi.'));
-    const stop = () => { if (process.platform === 'win32' && child.pid) execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }, () => { }); else child.kill() };
+    const stop = () => {
+      const killDirect = () => { try { if (child.exitCode === null && !child.killed) child.kill(); } catch { } };
+      if (process.platform === 'win32' && child.pid) {
+        const fallback = setTimeout(killDirect, 400);
+        fallback.unref?.();
+        execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }, err => {
+          clearTimeout(fallback);
+          if (err) killDirect();
+        });
+      } else {
+        killDirect();
+      }
+    };
     const child = execFile(cmd, argv, { cwd, env: { ...process.env, ...env }, timeout, maxBuffer: 8e6, windowsHide: true }, (err, stdout, stderr) => {
       signal?.removeEventListener('abort', stop);
       if (signal?.aborted) return reject(Error('İşlem iptal edildi.'));
@@ -427,6 +439,20 @@ function invoke(file, args, cwd, env = {}, { timeout = INDEX_TIMEOUT, signal } =
     });
     signal?.addEventListener('abort', stop, { once: true });
   });
+}
+// pip resolves every PATH entry after installing scripts. Under Electron, Windows refuses to traverse
+// junction/symlink entries (e.g. OpenAI\Codex\bin) with WinError 448, so pip runs with those removed
+// and with the PATH scan disabled.
+function pipPath(raw = process.env.PATH || '') {
+  return raw.split(path.delimiter).filter(p => {
+    if (!p) return false;
+    try { return !fs.lstatSync(p).isSymbolicLink() } catch { return true }
+  }).join(path.delimiter);
+}
+function pipInstall(py, pkgName, cwd, opt) {
+  const pathKey = Object.keys(process.env).find(k => k.toUpperCase() === 'PATH') || 'PATH';
+  return invoke(py, ['-m', 'pip', 'install', '-U', '--no-warn-script-location', '--disable-pip-version-check', pkgName], cwd,
+    { [pathKey]: pipPath(), PIP_DISABLE_PIP_VERSION_CHECK: '1' }, opt);
 }
 // One job per tool at a time: a second click returns the running promise instead of starting again.
 function exclusive(root, k, kind, work) {
@@ -697,7 +723,7 @@ async function installLocal(root, dest, k, job, opts = {}) {
   if (k === 'graphify') {
     const python = find('python'); if (!python) throw Error('Graphify kurulumu için Python gerekli.');
     job.stage = 'Python ortamı hazırlanıyor…'; await invoke(python, ['-m', 'venv', safe(dest, 'python')], dest, {}, opt);
-    job.stage = 'graphifyy projeye kuruluyor…'; await invoke(safe(dest, 'python', 'Scripts', 'python.exe'), ['-m', 'pip', 'install', '-U', 'graphifyy'], dest, {}, opt);
+    job.stage = 'graphifyy projeye kuruluyor…'; await pipInstall(safe(dest, 'python', 'Scripts', 'python.exe'), 'graphifyy', dest, opt);
     return;
   }
   job.stage = k + ' GitHub sürümü indiriliyor…';
@@ -747,7 +773,7 @@ async function installGlobal(root, k, selectedEngines, job, opts = {}) {
     if (pkg[k]) { job.stage = k + ' global npm ile kuruluyor'; await invoke(find('npm') || 'npm.cmd', ['install', '-g', pkg[k] + '@latest'], os.tmpdir(), {}, opt) }
     else if (k === 'graphify') {
       const py = find('python'); if (!py) throw Error('Graphify global kurulumu için Python gerekli.');
-      job.stage = 'graphifyy pip ile kuruluyor'; await invoke(py, ['-m', 'pip', 'install', '-U', 'graphifyy'], os.tmpdir(), {}, opt);
+      job.stage = 'graphifyy pip ile kuruluyor'; await pipInstall(py, 'graphifyy', os.tmpdir(), opt);
     } else {
       const globalDir = k === 'codebase-memory-mcp' ? path.join(h, 'cbm') : path.join(h, '.local');
       fs.mkdirSync(globalDir, { recursive: true });
@@ -863,7 +889,7 @@ async function upgradeGlobalBinary(root, k, loc, job) {
   if (k === 'graphify') {
     const py = find('python'); if (!py) throw Error('Graphify güncellemesi için Python gerekli.');
     job.stage = 'graphifyy pip ile güncelleniyor…';
-    await invoke(py, ['-m', 'pip', 'install', '-U', 'graphifyy'], os.tmpdir(), {}, opt);
+    await pipInstall(py, 'graphifyy', os.tmpdir(), opt);
     return;
   }
   if (k === 'rtk') {
@@ -1407,4 +1433,4 @@ async function unifyProject(root, opts = {}) {
   return { summary, tools: list(root), scan: scanProject(root) };
 }
 
-module.exports = { list, install, update, upgradeTool, bulkUpgrade, bulkIndex, index, verify, verifyAll, cancel, detect, checkUpdate, checkUpdatesAll, unlink, state, configure, pkg, tools, ENGINE_IDS, DRONA_PROFILES, NON_INDEX_TOOLS, detectEngineInstalls, detectEngineDetail, graphData, folder, binary, locate, locateGlobal, find, guide, parseVersion, newer, updateCommand, mcpCommands, exclusive, invoke, scanProject, unifyProject, existingProjectIndex, parseCodegraphStatus };
+module.exports = { list, install, update, upgradeTool, bulkUpgrade, bulkIndex, index, verify, verifyAll, cancel, detect, checkUpdate, checkUpdatesAll, unlink, state, configure, pkg, tools, ENGINE_IDS, DRONA_PROFILES, NON_INDEX_TOOLS, detectEngineInstalls, detectEngineDetail, graphData, folder, binary, locate, locateGlobal, find, guide, parseVersion, newer, updateCommand, mcpCommands, exclusive, invoke, pipPath, pipInstall, scanProject, unifyProject, existingProjectIndex, parseCodegraphStatus };

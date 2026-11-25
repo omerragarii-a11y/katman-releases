@@ -300,8 +300,22 @@ function createQuotaTracker({getQuota,refreshQuota,now=()=>Date.now(),fastWaitMs
   };
 }
 
+// Ekip görevi (main.cjs) ve normal sohbet (normal-chat.cjs) limit beklemesini buradan planlar:
+// pencere birleştirme (yeni gözlem kazanır), bekleme süresi, durum kaydı ve kullanıcı metni tek yerde kalır.
+const SHORT_WAIT_LABEL_MS=50*1000;
+function planQuotaWait(message,{tries=0,engine='',stored,observed,pollMs,now=Date.now()}={}){
+  const wait=nextWait(message,tries,now,mergeQuotaWindows(stored,observed)||undefined,{pollMs});
+  if(!wait)return null;
+  const when=wait.until-now>=SHORT_WAIT_LABEL_MS?'1 dakika sonra':'kısa süre sonra';
+  return {
+    tries:wait.tries,
+    state:{until:wait.until,pollMs:wait.pollMs,resetAt:wait.resetAt,engine,known:wait.known,tries:wait.tries,checking:false},
+    title:'Limit doldu · '+when+' kontrol edilecek (Kontrol #'+wait.tries+')'
+  };
+}
+
 module.exports={
-  quotaHit,resetAt,nextWait,
+  quotaHit,resetAt,nextWait,planQuotaWait,
   MAX_QUOTA_RETRIES,QUOTA_POLL_MS,QUOTA_MARGIN_MS,QUOTA_FALLBACK_MS,QUOTA_MAX_WAIT_MS,
   cloneQuotaSnapshot,mergeQuotaWindows,detectWindowReset,buildQuotaReport,createQuotaTracker,TRACKED_QUOTA_ENGINES
 };

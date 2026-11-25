@@ -30,16 +30,29 @@ function renderThumbs(files=[],folders=[]){
   return `<span class="queue-media">${shown}${extra}${fileBadge}</span>`;
 }
 
+const MODE_LABELS={normal:'Normal sohbet',individual:'Bireysel ajan',team:'Ekip'};
+
+function waitBadgeHtml(w){
+  if(!w||w.reason!=='workdir-busy')return '';
+  const who=[MODE_LABELS[w.holderMode]||'',w.holderSession||''].filter(Boolean).join(' · ');
+  const files=Array.isArray(w.files)&&w.files.length?' · Dosya: '+w.files.slice(0,3).join(', '):'';
+  return `<small class="queue-wait-reason" data-wait-reason="workdir-busy">${icon('lock')}Ortak klasör yazma kilidi bekleniyor · Aktif: ${esc(who||'Başka oturum')}${esc(files)}</small>`;
+}
+
 function renderDock({items,open=true,subtitle='Çalışma bitince sırayla gönderilir',actions}){
   if(!items.length)return '';
   const isOpen=open!==false;
+  const activeWait=items.find(it=>it.waitInfo?.reason==='workdir-busy')?.waitInfo||null;
+  const effectiveSub=activeWait
+    ?`Ortak klasörde ${[MODE_LABELS[activeWait.holderMode],activeWait.holderSession].filter(Boolean).join(' · ')} yazıyor${activeWait.files?.length?' ('+activeWait.files.slice(0,2).join(', ')+')':''} · bitince otomatik başlar`
+    :subtitle;
   const rows=items.map((item,i)=>{
     const raw=String(item.text||'').replace(/\s+/g,' ').trim();
     const preview=raw.length>PREVIEW_CHARS?raw.slice(0,PREVIEW_CHARS)+'…':raw;
     const isFirst=i===0,isLast=i===items.length-1;
-    return `<li class="queue-item" data-queue-item="${esc(item.id)}">
+    return `<li class="queue-item${item.waitInfo?.reason==='workdir-busy'?' is-workdir-wait':''}" data-queue-item="${esc(item.id)}">
       ${renderThumbs(item.files,item.folders)}
-      <span class="queue-text" title="${esc(preview)}">${esc(preview||'Ekli dosya')}</span>
+      <span class="queue-text" title="${esc(preview)}">${esc(preview||'Ekli dosya')}${waitBadgeHtml(item.waitInfo)}</span>
       <span class="queue-actions">
         ${btn(actions.move,'','chevron-up','queue-act-btn',actions.attr(item)+' data-dir="up" title="Yukarı taşı" aria-label="Yukarı taşı"'+(isFirst?' disabled':''))}
         ${btn(actions.move,'','chevron-down','queue-act-btn',actions.attr(item)+' data-dir="down" title="Aşağı taşı" aria-label="Aşağı taşı"'+(isLast?' disabled':''))}
@@ -49,12 +62,12 @@ function renderDock({items,open=true,subtitle='Çalışma bitince sırayla gönd
       </span>
     </li>`;
   }).join('');
-  return `<section class="queue-list queue-dock${isOpen?' is-open':' is-collapsed'}" aria-label="Sıradaki mesajlar">
+  return `<section class="queue-list queue-dock${isOpen?' is-open':' is-collapsed'}${activeWait?' is-workdir-wait':''}" aria-label="Sıradaki mesajlar">
     <button type="button" class="queue-dock-head" data-action="queueToggle" aria-expanded="${isOpen?'true':'false'}">
       <span class="queue-dock-title">
         <b>Sıradaki Mesajlar</b>
         <span class="queue-dock-count">${items.length}</span>
-        <small>${esc(subtitle)}</small>
+        <small>${esc(effectiveSub)}</small>
       </span>
       <span class="queue-dock-chevron" aria-hidden="true">${icon(isOpen?'chevron-down':'chevron-up')}</span>
     </button>
@@ -67,7 +80,8 @@ export function queueList(s,target,session='',opts={}){
     id:t.id,
     text:t.description||t.title||'',
     files:t.files||[],
-    folders:t.folders||[]
+    folders:t.folders||[],
+    waitInfo:t.waitInfo||null
   }));
   return renderDock({
     items,
@@ -88,7 +102,8 @@ export function normalQueueList(chat,opts={}){
     id:q.id,
     text:q.text||'',
     files:q.files||[],
-    folders:q.folders||[]
+    folders:q.folders||[],
+    waitInfo:q.waitInfo||null
   }));
   return renderDock({
     items,

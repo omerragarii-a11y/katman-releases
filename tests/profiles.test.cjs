@@ -1,4 +1,5 @@
 const test=require('node:test');
+const {TMP_PROJECT}=require('./tmp-project.cjs');
 const assert=require('node:assert/strict');
 const {Office,fresh,validatePlan}=require('../office.cjs');
 const {agentProfile,hydrate,roleTemplates,agentTemplates}=require('../profiles.cjs');
@@ -34,7 +35,7 @@ test('Her motor üç farklı gerçek çalışma modunu geçer',()=>{
 });
 
 test('Atama, bağımlılık ve lidere teslim izinleri plan yürütülmeden denetlenir',()=>{
-  const s=fresh(process.cwd()),[lead,dev,qa]=s.agents,map=new Map(s.agents.map(a=>[a.id,a]));
+  const s=fresh(TMP_PROJECT),[lead,dev,qa]=s.agents,map=new Map(s.agents.map(a=>[a.id,a]));
   const jobs=[{id:'work',task:'kod',agent:dev.id,after:[]},{id:'qa',task:'test',agent:qa.id,after:['work']}];
   lead.handoffs=[];assert.throws(()=>validatePlan(jobs,map,lead),/Ada → Mert/);
   lead.handoffs=[dev.id,qa.id];dev.handoffs=[lead.id];assert.throws(()=>validatePlan(jobs,map,lead),/Mert → Lina/);
@@ -43,14 +44,14 @@ test('Atama, bağımlılık ve lidere teslim izinleri plan yürütülmeden denet
 });
 
 test('QA geri dönüş izni olmayan bir geliştiriciye çalıştırma gönderemez',async()=>{
-  const s=fresh(process.cwd()),team=s.teams[0],[lead,dev,qa]=s.agents,t=task();qa.handoffs=[lead.id];let developerTurns=0;
+  const s=fresh(TMP_PROJECT),team=s.teams[0],[lead,dev,qa]=s.agents,t=task();qa.handoffs=[lead.id];let developerTurns=0;
   const jobs=[{id:'w',task:'geliştir',agent:dev.id,after:[]},{id:'q',task:'kontrol',agent:qa.id,after:['w']}];
   const o=new Office(s,()=>{},async(a)=>({text:a.id===lead.id?JSON.stringify({jobs}):a.id===qa.id?'{"passed":false,"report":"hata"}':String(++developerTurns)}));
   approvePlans(o);await o.start(t,team.id);assert.equal(t.status,'Beklemede');assert.match(t.error,/Lina → Mert/);assert.equal(developerTurns,1);assert.equal(s.reports.length,0);
 });
 
 test('Takım rolü QA kapısını yönetir, lider ve süreli devir kenarları gözlemlenir',async()=>{
-  const s=fresh(process.cwd()),team=s.teams[0],[lead,dev]=s.agents,t=task();team.roleOverrides={[dev.id]:'qa'};team.description='Deneme takımı';
+  const s=fresh(TMP_PROJECT),team=s.teams[0],[lead,dev]=s.agents,t=task();team.roleOverrides={[dev.id]:'qa'};team.description='Deneme takımı';
   let seenLeader=false,seenQa=false;const o=new Office(s,()=>{},async(a,p)=>{
     assert.match(p,/Deneme takımı/);
     const live=o.busy.get(a.id);
@@ -63,7 +64,7 @@ test('Takım rolü QA kapısını yönetir, lider ve süreli devir kenarları g�
 });
 
 test('Plan görevi tam yetkili ajanı bu çalışmada salt okunur yapar',async()=>{
-  const s=fresh(process.cwd()),a=s.agents[0],t={...task(),plan:true,goal:'Çıkış ölçütü',folders:['src','docs']};a.access='full';a.description='Ürün uzmanı';
+  const s=fresh(TMP_PROJECT),a=s.agents[0],t={...task(),plan:true,goal:'Çıkış ölçütü',folders:['src','docs']};a.access='full';a.description='Ürün uzmanı';
   const o=new Office(s,()=>{},async(actual,p)=>{assert.equal(actual.access,'read');assert.equal(actual.write,false);assert.match(p,/PLAN MODE/);assert.match(p,/Çıkış ölçütü/);assert.match(p,/src, docs/);assert.match(p,/Ürün uzmanı/);return {text:'Plan önerisi'}});
   await o.start(t,a.id);assert.equal(t.status,'Bitti');assert.equal(a.access,'full');
 });

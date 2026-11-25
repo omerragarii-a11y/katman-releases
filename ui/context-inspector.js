@@ -1,5 +1,5 @@
 // Bağlam, Önbellek (Cache) ve Ortam Denetçisi: CLI'dan gelen gerçek token/cache telemetrisi ve diskteki gerçek dosya boyutlarıyla çalışır.
-import {esc,icon,avatar,mark,registry,memberDisplay} from './shared.js';
+import {esc,icon,avatar,mark,registry,memberDisplay,teamsOf} from './shared.js';
 
 const CHARS_PER_TOKEN=3.8;
 const BUFFER_RATIO=0.033;
@@ -338,7 +338,9 @@ export function computeContextSnapshot(s,opts={}){
     instructionText=curSess?.instruction||'';
     const roleObj=focusAgent?s?.roles?.find(r=>r.id===focusAgent.role):null;
     rolePromptText=[roleObj?.prompt||'',focusAgent?.instructions||''].filter(Boolean).join('\n');
-    accessLabel=focusAgent?.access==='full'?'Tam erişim':focusAgent?.access==='read'?'Salt okunur':'Kodlama';
+    // Mirrors profiles.runAccess: solo agents run with full access regardless of their stored team setting.
+    const runAccess=focusAgent&&!teamsOf(s,focusAgent.id).length?'full':focusAgent?.access;
+    accessLabel=runAccess==='full'?'Tam erişim':runAccess==='read'?'Salt okunur':'Kodlama';
     const nativeEntries=Object.entries(s?.nativeSessions||{}).filter(([k])=>{
       try{const [owner,sess]=JSON.parse(k);return (owner===target||owner===focusAgent?.id)&&sess===(session||'')}catch{return false}
     });
@@ -586,6 +588,21 @@ export function inspectorTabBar(activeTab='status',usedPct=0){
   </div>`;
 }
 
+const CHECKPOINT_MODES=[['off','Kapalı'],['local','Yerel özet (hızlı)'],['agent','Ajanın kendi modeli'],['model','Seçilen motor/model']];
+export function checkpointSettingsHtml(s,isTeam=false){
+  const cfg=s?.compactionCheckpoint||{normal:'agent',team:'local',engine:'',model:''};
+  const field=isTeam?'team':'normal';
+  const opts=CHECKPOINT_MODES.map(([v,l])=>`<option value="${v}"${cfg[field]===v?' selected':''}>${esc(l)}</option>`).join('');
+  const engineOpts=[['','Ajanın motoru'],...Object.entries(registry).map(([k,r])=>[k,r.name])]
+    .map(([v,l])=>`<option value="${esc(v)}"${(cfg.engine||'')===v?' selected':''}>${esc(l)}</option>`).join('');
+  const modelRow=cfg[field]==='model'?`<label class="ctx-ccp-row"><span>Motor</span><select data-ccp="engine">${engineOpts}</select></label>
+    <label class="ctx-ccp-row"><span>Model</span><input data-ccp="model" type="text" maxlength="120" placeholder="varsayılan" value="${esc(cfg.model||'')}"></label>`:'';
+  return `<div class="ctx-ccp" title="Bağlam sıkıştırılmadan önce kaldığın yer hafızaya oturum notu olarak kaydedilir">
+    <label class="ctx-ccp-row"><span>Sıkıştırma öncesi hafıza notu (${isTeam?'ekip':'sohbet/ajan'})</span><select data-ccp="${field}">${opts}</select></label>
+    ${modelRow}
+  </div>`;
+}
+
 export function contextInspectorHtml(s,opts={}){
   const ctx=computeContextSnapshot(s,opts);
   const memberStrip=ctx.team&&ctx.members.length>1?`<div class="ctx-member-strip" role="group" aria-label="Üye bağlam seçimi">
@@ -702,6 +719,7 @@ export function contextInspectorHtml(s,opts={}){
     </div>
     ${coldHint?`<div class="ctx-compact-cold-note">${esc(coldHint)}</div>`:''}
     ${canManualCompact?`<div class="ctx-compact-actions"><button type="button" class="ctx-compact-btn" data-action="sessionCompact" title="Mevcut geçmişi özetleyip temiz bir devam oturumu açar">${icon('sparkles')}<span>Şimdi özetle</span></button></div>`:''}
+    ${checkpointSettingsHtml(s,ctx.team)}
   </div>`;
 
   const cacheHtml=cache.reported

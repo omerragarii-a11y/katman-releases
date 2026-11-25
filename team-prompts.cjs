@@ -17,11 +17,22 @@ const plan=({roster,escalationBlock='',memoryActive=false,history=''})=>
 
 const REVIEW_RULES='Review these handoffs recorded by the office and deliver an evidence-based final report. '+
   'Return JSON {"approved":true|false,"report":"final report","decisions":["important decision"],"lessons":["repeatable lesson"],"revise":[{"job":"job id","feedback":"what to fix"}],"question":""}. '+
+  'Each handoff may carry "files": the files the office saw that job actually write (with +added/-removed lines when known). Judge the work by these files and the result together, not by the agent\'s own account alone; a job that claims code changes but lists no files, or touches unrelated files, needs scrutiny. '+
   'If not approved and specific jobs can fix it, list them in "revise"; otherwise leave it empty. '+
   'Keep decisions and lessons durable and few; skip routine progress, credentials and personal data.';
 const review=(flags=[])=>REVIEW_RULES+'\n'+(flags.length?'Office warnings:\n- '+flags.join('\n- ')+'\n':'');
 
 const CONFLICT_REDO=(file,other)=>'Your previous attempt was stopped because job '+other+' was editing '+file+' at the same time. Re-read the current contents of the files, keep the other job\'s changes, and redo only your part.';
 const INTERRUPTED='This job was interrupted earlier (app closed or stopped). Files may already contain part of your work: inspect the current state first and continue from there instead of starting over.';
+// Kalıcı hata sonrası lider kurtarma turu.
+const RECOVER_RULES='Some jobs of your team plan failed permanently and the team is stuck. Decide how the team recovers so the remaining work can continue. '+
+  'Return JSON {"recover":[{"job":"failed job id","action":"retry|reassign|skip|stop","agent":"member id for reassign, otherwise empty","task":"narrower or corrected assignment, or empty to keep it","note":"guidance for the next attempt or the reason for skipping"}]}. '+
+  'retry: the same member tries again. reassign: another member takes the job. skip: drop the job; jobs that depend on it receive your note instead of its result. stop: leave it failed and end the run. '+
+  'Prefer retry or reassign when the error looks fixable; split a too-large job by giving it a narrower task.';
+const recover=(failures,roster)=>RECOVER_RULES+'\nFailed jobs: '+JSON.stringify(failures)+'\nTeam roster: '+JSON.stringify(roster);
+const RECOVERED=(error,note)=>'A previous attempt at this job failed: '+error+(note?'\nLeader guidance: '+note:'')+'\nInspect the current state of the files first; earlier work may be partly done.';
 
-module.exports={escalation:ESCALATION,plan,review,conflictRedo:CONFLICT_REDO,INTERRUPTED};
+const USER_RESTARTED='The user stopped your previous attempt and asked you to start this job again. Files may contain part of that attempt: inspect the current state, keep what is correct and finish the job.';
+const USER_SKIPPED='SKIPPED by the user. This job was not done; continue without its result.';
+const USER_STOPPED='Kullanıcı bu işi durdurdu.';
+module.exports={escalation:ESCALATION,plan,review,recover,recovered:RECOVERED,conflictRedo:CONFLICT_REDO,INTERRUPTED,USER_RESTARTED,USER_SKIPPED,USER_STOPPED};

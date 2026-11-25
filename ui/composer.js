@@ -1,4 +1,5 @@
-import {esc,icon,stamp,memberDisplay} from './shared.js';
+import {avatar,esc,icon,mark,registry,stamp,memberDisplay,effortLabel} from './shared.js';
+import {fileLink} from './file-link.js';
 import {renderSessionQuotaCard} from './quota-report.js';
 const api=(op,p)=>window.katman.do(op,p);
 export function contextFor(t={}){
@@ -292,16 +293,77 @@ export function bindContext(host,ctx,fail,dropHost=host,opts={}){
   }
 }
 const duration=ms=>{const sec=Math.max(0,Math.floor((ms||0)/1000));const mins=Math.floor(sec/60);const remSec=String(sec%60).padStart(2,'0');if(mins<60)return mins+' dk '+remSec+' sn';const hrs=Math.floor(mins/60);return hrs+' sa '+String(mins%60).padStart(2,'0')+' dk '+remSec+' sn'};
+const stampClock=t=>new Date(t).toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+
+function classifyStep(e){
+  const type=String(e?.type||'');
+  const title=String(e?.title||'');
+  const detail=String(e?.detail||'');
+  if(type==='done')return {ico:'circle-check',tone:'done',label:title||'Tamamlandı'};
+  if(type==='error'||type==='test-fail'||/başarısız|hata/i.test(title))return {ico:'triangle-alert',tone:'err',label:title||'Hata'};
+  if(type==='test-pass')return {ico:'circle-check',tone:'done',label:title||'Testler geçti'};
+  if(type==='say')return {ico:'message-square',tone:'say',label:'Ara güncelleme'};
+  if(type==='handoff'||type==='plan')return {ico:'git-branch',tone:'info',label:title||'Yönlendirme'};
+  if(type==='turn-recover'||/sıkıştır/i.test(title))return {ico:'layers',tone:'info',label:title||'Bağlam'};
+  if(type==='tool'){
+    const kind=String(e?.kind||'');
+    if(kind==='yazıyor')return {ico:'file-pen',tone:'edit',label:'Düzenleme'};
+    if(kind==='okuyor')return {ico:'file-text',tone:'read',label:'Okuma'};
+    if(kind==='komut')return {ico:'terminal',tone:'cmd',label:'Komut'};
+    return {ico:'wrench',tone:'tool',label:title||'Araç'};
+  }
+  return {ico:'circle-dot',tone:'meta',label:title||(detail?'Adım':'Etkinlik')};
+}
+
+function renderStepTimeline(events,mode='ozet'){
+  if(!events.length)return '<small class="ni-empty-note">Henüz işlem kaydı yok.</small>';
+  const lim=mode==='detayli'?320:140;
+  return '<ol class="ni-timeline">'+events.map(e=>{
+    const meta=classifyStep(e);
+    const rawDetail=String(e.detail||'').replace(/\s+/g,' ').trim();
+    const showDetail=rawDetail&&rawDetail.toLowerCase()!==meta.label.toLowerCase();
+    return '<li class="ni-step is-'+meta.tone+'">'
+      +'<span class="ni-step-ico">'+icon(meta.ico)+'</span>'
+      +'<div class="ni-step-body">'
+        +'<div class="ni-step-top"><strong class="ni-step-lbl">'+esc(meta.label)+'</strong><time class="ni-step-time mono">'+stampClock(e.time)+'</time></div>'
+        +(showDetail?'<p class="ni-step-desc'+(meta.tone==='meta'?' mono':'')+'" title="'+esc(rawDetail.slice(0,320))+'">'+esc(rawDetail.slice(0,lim))+'</p>':'')
+      +'</div></li>';
+  }).join('')+'</ol>';
+}
+
 export function trace(s,target){
   const task=s.tasks.filter(t=>t.target===target&&s.feed.some(e=>e.task===t.id&&e.type==='turn-start')).at(-1);
   if(!task)return '';
   const events=s.feed.filter(e=>e.task===task.id),starts=events.filter(e=>e.type==='turn-start'),ends=new Map(events.filter(e=>e.type==='turn-end').map(e=>[e.span,e]));
-  const names=id=>s.agents.find(a=>a.id===id)?.name||'Ajan',depth=new Map();
-  return '<details class="ctx-trace" open><summary>'+icon('git-branch')+'Çalışma ağacı · '+esc(task.title)+'</summary>'+starts.map(e=>{
-    const level=Math.min(6,Math.max(-1,...(e.parents||[]).map(p=>depth.get(p)??-1))+1);depth.set(e.span,level);
+  const team=(s.teams||[]).find(t=>t.id===target);
+  if(!team&&starts.length<=1)return '';
+  const names=id=>{const a=s.agents.find(x=>x.id===id);if(!a)return 'Ajan';return team?memberDisplay(s,a,team).roleTop:a.name};
+  const agentEngine=id=>s.agents.find(x=>x.id===id)?.engine||'';
+  const rows=starts.map((e,idx)=>{
     const end=ends.get(e.span),live=!end&&s.running.includes(task.id);
-    return '<div class="ctx-branch" style="margin-left:'+level*12+'px"><b>'+esc(names(e.agent))+'</b><small>'+esc(e.title)+' · '+(end?duration(end.durationMs):live?'<time data-since="'+e.time+'">'+duration(Date.now()-e.time)+'</time>':'Kesildi')+'</small>'+(e.from?.length?'<small>'+esc(e.from.map(names).join(', '))+' → '+esc(names(e.agent))+'</small>':'')+'</div>';
-  }).join('')+'</details>';
+    const tone=live?'is-live':(end?.outcome==='ok'?'is-done':(end?'is-cut':'is-cut'));
+    const durHtml=end?esc(duration(end.durationMs)):live?'<time data-since="'+e.time+'">'+duration(Date.now()-e.time)+'</time>':'Kesildi';
+    const fromText=e.from?.length?e.from.map(names).join(', ')+' → '+names(e.agent):'';
+    const eng=agentEngine(e.agent);
+    return '<li class="ni-flow-step ctx-branch '+tone+'">'
+      +'<span class="ni-flow-rail" aria-hidden="true"><i class="ni-flow-dot"></i></span>'
+      +'<div class="ni-flow-card-body">'
+        +'<div class="ni-flow-top">'
+          +'<span class="ni-flow-who">'+(eng?'<span class="ni-flow-mark">'+mark(eng)+'</span>':'')+'<b>'+esc(names(e.agent))+'</b></span>'
+          +'<span class="ni-flow-dur mono">'+durHtml+'</span>'
+        +'</div>'
+        +'<div class="ni-flow-stage">'+esc(e.title||'Görev turu')+'</div>'
+        +(fromText?'<div class="ni-flow-from" title="'+esc(fromText)+'">'+icon('corner-down-right')+'<span>'+esc(fromText)+'</span></div>':'')
+      +'</div></li>';
+  }).join('');
+  return '<section class="ni-section"><details class="ni-flow-panel ctx-trace" open>'
+    +'<summary title="'+esc(task.title)+'">'
+      +'<span class="ni-flow-head-left">'+icon('git-branch')+'<span class="ni-flow-head-title">Çalışma akışı</span><span class="ni-sec-cnt mono">'+starts.length+'</span></span>'
+      +'<span class="ni-flow-chev">'+icon('chevron-down')+'</span>'
+      +'<span class="ni-flow-task-sub">'+esc(task.title)+'</span>'
+    +'</summary>'
+    +'<ol class="ni-flow-list">'+rows+'</ol>'
+  +'</details></section>';
 }
 const VIEW_KEY='katman.activityView',SUMMARY_ROWS=5,DETAIL_ROWS=80;
 export const activityView=()=>localStorage.getItem(VIEW_KEY)==='detayli'?'detayli':'ozet';
@@ -331,23 +393,100 @@ function sessionWorkBanner(s,id){
   return '<div class="session-worktime-card'+(liveStart?' is-live':'')+'"><span class="swt-lbl">'+icon('clock')+'<span>Toplam çalışma</span></span><strong class="swt-val mono">'+timeHtml+'</strong><small class="swt-sub">'+tasks.length+' görev'+(liveStart?' · akıyor':'')+'</small></div>';
 }
 export function roster(s,id,expanded=new Set(),mode=activityView()){
-  const team=s.teams.find(t=>t.id===id),rows=mode==='detayli'?DETAIL_ROWS:SUMMARY_ROWS;
-  const quotaHtml=renderSessionQuotaCard((s.tasks||[]).filter(t=>t.target===id&&t.quotaReport).map(t=>t.quotaReport));
-  return sessionWorkBanner(s,id)+quotaHtml+(mode==='ozet'?progress(s,id):'')+(team?.members||[id]).map(key=>{
-    const agent=s.agents.find(a=>a.id===key);
-    if(!agent)return '';
-    const md=memberDisplay(s,agent,team);
-    const busy=s.busy[key],events=s.feed.filter(e=>e.agent===key);
-    const total=events.filter(e=>e.type==='turn-end').reduce((sum,e)=>sum+(e.durationMs||0),0);
-    const recent=events.filter(e=>!busy||e.task===busy.task).slice(-rows).reverse(),kind=busy&&s.live?.[key]?.kind;
-    const time=busy?'<time data-since="'+busy.since+'" data-total="'+total+'">'+duration(total+Date.now()-busy.since)+'</time>':duration(total);
-    const titleHtml=team
-      ?'<span class="member-stack"><small class="member-role-top">'+esc(md.roleTop)+'</small><b>'+esc(md.nameBottom)+'</b></span>'
-      :'<b>'+esc(md.independentLabel)+'</b>';
-    return '<details class="agent-activity" data-activity="'+esc(key)+'" '+(!team||expanded.has(key)?'open':'')+'><summary><i class="dot '+(busy?'warm':'off')+'"></i>'+titleHtml+(kind?'<span class="activity-kind">'+esc(kind)+'</span>':'')+'<small>'+time+'</small></summary><div class="agent-activity-log">'+
-      (busy?'<strong>'+esc(busy.activity||busy.stage)+'</strong>':'<strong>Boşta</strong>')+
-      (recent.map(e=>'<div><small>'+new Date(e.time).toLocaleTimeString('tr')+' · '+esc(e.title)+'</small>'+(e.detail&&mode==='detayli'?'<p>'+esc(e.detail)+'</p>':e.detail?'<p>'+esc(String(e.detail).slice(0,140))+'</p>':'')+'</div>').join('')||'<small>Henüz işlem kaydı yok.</small>')+'</div></details>';
-  }).join('');
+  const team=(s.teams||[]).find(t=>t.id===id),rows=mode==='detayli'?DETAIL_ROWS:SUMMARY_ROWS;
+  const person=!team?(s.agents||[]).find(a=>a.id===id):null;
+  const memberIds=team?.members||[id];
+  const members=memberIds.map(k=>(s.agents||[]).find(a=>a.id===k)).filter(Boolean);
+  const activeCount=members.filter(a=>s.busy?.[a.id]).length;
+  const tasks=(s.tasks||[]).filter(t=>t.target===id);
+  const metrics=tasks.flatMap(t=>t.metrics||[]);
+  const totalTokens=metrics.reduce((sum,m)=>sum+(Number(m.tokens)||0),0);
+  const totalCost=metrics.reduce((sum,m)=>sum+(typeof m.cost==='number'?m.cost:0),0);
+  const hasCost=metrics.some(m=>typeof m.cost==='number');
+  const completedMs=(s.feed||[]).filter(e=>e.type==='turn-end').reduce((sum,e)=>sum+Math.max(0,Number(e.durationMs)||0),0);
+  const activeSinces=memberIds.map(k=>Number(s.busy?.[k]?.since)||0).filter(Boolean);
+  const liveStart=activeSinces.length?Math.min(...activeSinces):0;
+  const totalMs=completedMs+(liveStart?Math.max(0,Date.now()-liveStart):0);
+  const workTimeHtml=liveStart
+    ?'<time data-since="'+liveStart+'" data-total="'+completedMs+'" data-compact-time="1">'+esc(compactDuration(totalMs))+'</time>'
+    :(completedMs>0?esc(compactDuration(completedMs)):'—');
+  const doneCount=tasks.filter(t=>t.status==='Bitti').length;
+  const runCount=tasks.filter(t=>['Yapılıyor','Kontrol'].includes(t.status)).length;
+  const waitCount=tasks.filter(t=>['Yapılacak','Beklemede'].includes(t.status)).length;
+  const edited=[...new Set(tasks.flatMap(t=>t.edited||[]))];
+  const quotaHtml=renderSessionQuotaCard(tasks.filter(t=>t.quotaReport).map(t=>t.quotaReport));
+
+  const heroTitle=team?team.name:(person?memberDisplay(s,person).independentLabel:'Oturum');
+  const personProvider=person?(registry[person.engine]||{name:person.engine,vendor:'CLI Motoru'}):null;
+  const heroSub=team?(members.length+' üye · '+(activeCount?activeCount+' aktif':'Hazır')):(person?(personProvider.name+(personProvider.vendor?' · '+personProvider.vendor:'')):'');
+  const heroIcon=team?'<span class="ni-team-emblem">'+icon('users-round')+'</span>':(person?avatar(person):'');
+  const statusPill='<span class="ni-status-pill '+(activeCount?'is-live':'is-ok')+'">'+(activeCount?'<i class="ni-live-dot"></i>'+activeCount+' çalışıyor':'Hazır')+'</span>';
+  const personAccess=person?.access||'full';
+  const accessMeta=personAccess==='read'?['is-read','Salt okunur']:personAccess==='write'?['is-write','Kodlama']:['is-full','Tam erişim'];
+  const primaryTile=team
+    ?'<div class="ni-stat-tile is-wide"><span class="ni-stat-lbl">Ekip Durumu</span><strong class="ni-stat-val">'+esc(doneCount+' bitti · '+runCount+' sürüyor'+(waitCount?' · '+waitCount+' bekliyor':''))+'</strong><small class="ni-stat-sub">'+esc([...new Set(members.map(m=>registry[m.engine]?.name||m.engine))].join(' · '))+'</small></div>'
+    :'<div class="ni-stat-tile is-wide"><span class="ni-stat-lbl">Model ve Efor</span><strong class="ni-stat-val" title="'+esc(person?.model||'Varsayılan')+'">'+esc(person?.model||'Varsayılan model')+'</strong><small class="ni-stat-sub">'+esc(effortLabel(person?.effort||''))+'</small></div>';
+  const secondTile=team
+    ?'<div class="ni-stat-tile"><span class="ni-stat-lbl">Görevler</span><strong class="ni-stat-val mono">'+tasks.length+'</strong><small class="ni-stat-sub">'+esc(doneCount+' tamamlandı')+'</small></div>'
+    :'<div class="ni-stat-tile"><span class="ni-stat-lbl">İzin Modu</span><strong class="ni-stat-val"><span class="ni-mode-tag '+accessMeta[0]+'">'+esc(accessMeta[1])+'</span></strong></div>';
+  const tokenTile='<div class="ni-stat-tile"><span class="ni-stat-lbl">Kullanım</span><strong class="ni-stat-val mono">'+esc(totalTokens?totalTokens.toLocaleString('tr-TR'):(doneCount?'Bilinmiyor':'—'))+'</strong><small class="ni-stat-sub mono">'+(hasCost?'$'+totalCost.toFixed(totalCost>=10?2:4):'token')+'</small></div>';
+  const workTile='<div class="ni-stat-tile is-wide ni-worktime-tile'+(liveStart?' is-live':'')+'"><span class="ni-stat-lbl">'+icon('clock')+'<span>Toplam çalışma süresi</span></span><strong class="ni-stat-val mono">'+workTimeHtml+'</strong><small class="ni-stat-sub">'+esc(tasks.length?tasks.length+' görev · '+(liveStart?'süre akıyor':'oturum başından beri'):'Henüz görev çalışmadı')+'</small></div>';
+
+  const lastNativeTask=[...tasks].reverse().find(t=>t.native?.key&&s.nativeSessions?.[t.native.key]);
+  const nativeSessionId=lastNativeTask?s.nativeSessions[lastNativeTask.native.key]:'';
+  const sessionRow=!team
+    ?'<div class="ni-session-row"><span class="ni-session-lbl">'+icon('hash')+'<span>Oturum</span></span><code class="ni-session-id mono" title="'+esc(nativeSessionId||'Yeni turda oluşur')+'">'+esc(nativeSessionId?nativeSessionId.slice(0,14)+'…':'Yeni turda oluşur')+'</code></div>'
+    :'';
+
+  let activitySec='';
+  if(team){
+    const memberCards=members.map(agent=>{
+      const key=agent.id;
+      const md=memberDisplay(s,agent,team);
+      const isLead=team.lead===key;
+      const busy=s.busy?.[key],events=(s.feed||[]).filter(e=>e.agent===key);
+      const total=events.filter(e=>e.type==='turn-end').reduce((sum,e)=>sum+(e.durationMs||0),0);
+      const recent=events.filter(e=>!busy||e.task===busy.task).slice(-rows).reverse(),kind=busy&&s.live?.[key]?.kind;
+      const time=busy?'<time data-since="'+busy.since+'" data-total="'+total+'">'+duration(total+Date.now()-busy.since)+'</time>':(total?duration(total):'—');
+      const livePreview=busy?String(busy.activity||busy.stage||'').slice(0,80):'';
+      const showLeadTag=isLead&&!/lider/i.test(md.roleTop);
+      return '<details class="agent-activity is-modern ni-member-card'+(busy?' is-busy':'')+'" data-activity="'+esc(key)+'" '+(expanded.has(key)?'open':'')+'>'
+        +'<summary class="ni-member-head">'
+          +'<span class="ni-member-mark'+(busy?' is-live':'')+'">'+mark(agent.engine)+'<i class="dot '+(busy?'warm':'off')+'"></i></span>'
+          +'<span class="ni-member-copy">'
+            +'<span class="ni-member-title"><b>'+esc(md.roleTop)+'</b>'+(showLeadTag?'<em class="ni-lead-tag">Lider</em>':'')+(kind?'<span class="activity-kind">'+esc(kind)+'</span>':'')+'</span>'
+            +'<span class="ni-member-sub" title="'+esc(md.nameBottom)+'">'+esc(md.nameBottom)+'</span>'
+          +'</span>'
+          +'<span class="ni-member-meta"><span class="ni-member-dur mono">'+time+'</span><span class="ni-member-chev">'+icon('chevron-down')+'</span></span>'
+          +(livePreview?'<span class="agent-live-sub">'+esc(livePreview)+'</span>':'')
+        +'</summary>'
+        +'<div class="agent-activity-log ni-member-body">'
+          +(busy?'<div class="ni-member-now"><i class="dot warm"></i><span>'+esc(busy.activity||busy.stage)+'</span></div>':'')
+          +renderStepTimeline(recent.slice(0,mode==='detayli'?16:6),mode)
+        +'</div></details>';
+    }).join('');
+    activitySec='<section class="ni-section"><header class="ni-sec-head"><h3>Ekip üyeleri</h3><span class="ni-sec-cnt mono">'+members.length+'</span></header><div class="ni-member-list">'+memberCards+'</div></section>';
+  }else if(person){
+    const key=person.id;
+    const busy=s.busy?.[key];
+    const events=(s.feed||[]).filter(e=>e.agent===key&&e.type!=='turn-start'&&e.type!=='turn-end');
+    const recent=events.filter(e=>!busy||e.task===busy.task).slice(-(mode==='detayli'?16:8)).reverse();
+    if(recent.length||busy){
+      activitySec='<section class="ni-section"><header class="ni-sec-head"><h3>Son adımlar</h3><span class="ni-sec-cnt mono">'+recent.length+'</span></header>'
+        +(busy?'<div class="ni-member-now"><i class="dot warm"></i><span>'+esc(busy.activity||busy.stage)+'</span></div>':'')
+        +renderStepTimeline(recent,mode)
+        +'</section>';
+    }
+  }
+
+  const filesSec=edited.length
+    ?'<section class="ni-section"><header class="ni-sec-head"><h3>Değişen dosyalar</h3><span class="ni-sec-cnt mono">'+edited.length+'</span></header><div class="normal-insp-files">'+edited.slice(0,12).map(f=>fileLink(f)).join('')+'</div></section>'
+    :'';
+
+  return '<div class="ni-panel">'
+    +'<section class="ni-section ni-hero-sec"><div class="ni-hero-head"><div class="ni-hero-id">'+heroIcon+'<div class="ni-hero-copy"><strong>'+esc(heroTitle)+'</strong><small>'+esc(heroSub)+'</small></div></div>'+statusPill+'</div><div class="ni-stat-grid">'+primaryTile+secondTile+tokenTile+workTile+'</div>'+quotaHtml+sessionRow+'</section>'
+    +(team?activitySec+filesSec:filesSec+activitySec)
+    +'</div>';
 }
 const compactDuration=ms=>{const sec=Math.max(0,Math.floor((ms||0)/1000));if(sec<60)return sec+' sn';const mins=Math.floor(sec/60);const remSec=String(sec%60).padStart(2,'0');if(mins<60)return mins+' dk '+remSec+' sn';const hrs=Math.floor(mins/60);return hrs+' sa '+String(mins%60).padStart(2,'0')+' dk '+remSec+' sn'};
 if(typeof document!=='undefined'&&typeof document.querySelectorAll==='function'){const t=setInterval(()=>document.querySelectorAll('time[data-since]').forEach(el=>{const ms=Date.now()-Number(el.dataset.since)+Number(el.dataset.total||0);el.textContent=el.dataset.compactTime?compactDuration(ms):duration(ms)}),1000);t.unref?.()}

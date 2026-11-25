@@ -198,6 +198,14 @@ function isTeamMember(s,agentId,teamId){
   return teamsOf(s,agentId).length>0;
 }
 
+// Single source of truth for the access an agent actually runs with in this project.
+// The stored `access` is a team-member setting: global agents are shared across projects and may be
+// solo here but a team member elsewhere, so it must not be overwritten. Solo agents run with full
+// access (like a plain CLI); team members use their configured access.
+function runAccess(s,agent){
+  return isTeamMember(s,agent?.id)?accessOf(agent):'full';
+}
+
 function effectiveRoleDefinition(s,agent,team=null){
   if(!agent)return '';
   const overrideRoleId=team?.roleOverrides?.[agent.id];
@@ -287,6 +295,7 @@ module.exports={
   suggestAgentName,
   teamsOf,
   isTeamMember,
+  runAccess,
   effectiveRoleDefinition,
   hydrate,
   agentProfile,

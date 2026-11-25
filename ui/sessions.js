@@ -36,6 +36,22 @@ export function manage(s,target,current,select){
 const SESSION_WARN_TOKENS=200000;
 export function totals(s){const rows=s.tasks.flatMap(t=>t.metrics||[]),known=rows.filter(v=>v.known),priced=rows.filter(v=>typeof v.cost==='number'),raw=known.reduce((n,v)=>n+v.tokens,0);return {raw,tokens:known.length?raw.toLocaleString('tr-TR'):'—',price:priced.length?'$'+priced.reduce((n,v)=>n+v.cost,0).toFixed(4)+(priced.length<rows.length?' (kısmi)':''):'Bildirilmiyor',rows}}
 export const overBudget=s=>totals(s).raw>=SESSION_WARN_TOKENS;
+const BUDGET_WARN_RATIO=0.8;
+// Takım oturumu bütçesi: motorun kullandığı aynı kaynak (team.limits + bu oturumdaki görev metrikleri). Sınır yoksa null.
+export function teamBudget(s,team,session=''){
+  const lim=team?.limits;if(!lim||(!lim.turns&&!lim.cost))return null;
+  const rows=s.tasks.filter(t=>t.target===team.id&&(t.session||'')===(session||'')).flatMap(t=>t.metrics||[]);
+  const turns=rows.length,priced=rows.filter(m=>typeof m.cost==='number'),cost=priced.reduce((n,m)=>n+m.cost,0);
+  const ratio=Math.max(lim.turns?turns/lim.turns:0,lim.cost?cost/lim.cost:0);
+  // Bazı CLI'lar maliyet bildirmez; o turlar bütçeye sayılamaz, kullanıcı bunu etikette görür.
+  const costKnown=priced.length===turns?'all':priced.length?'partial':'none';
+  return {turns,maxTurns:lim.turns||null,cost,maxCost:lim.cost||null,costKnown,ratio,warn:ratio>=BUDGET_WARN_RATIO,full:ratio>=1};
+}
+export function teamBudgetLabel(b){
+  if(!b)return '';
+  const money=!b.maxCost?'':b.costKnown==='none'?'Maliyet bilinmiyor · sınır $'+b.maxCost:'$'+b.cost.toFixed(2)+'/$'+b.maxCost+(b.costKnown==='partial'?' (kısmi)':'');
+  return [b.maxTurns?'Tur '+b.turns+'/'+b.maxTurns:'',money].filter(Boolean).join(' · ');
+}
 export function usage(view){const {tokens,price,rows,raw}=totals(view);const warn=raw>=SESSION_WARN_TOKENS?'<p class="form-error">Oturum '+SESSION_WARN_TOKENS.toLocaleString('tr-TR')+' token eşiğini aştı. Takım turlarında oturum defteri kullanılıyor; gerekirse yeni oturum açın.</p>':'';const start=view.messages[0]?.time;const elapsed=view.feed.filter(f=>f.type==='turn-end').reduce((n,v)=>n+(v.durationMs||0),0);
  const ids=new Set(view.tasks.flatMap(t=>view.teams.find(g=>g.id===t.target)?.members||[t.target]));const sources=[...new Set(view.agents.filter(a=>ids.has(a.id)).map(a=>a.engine))];const quota=sources.map(k=>{const e=view.engines[k],q=e?.quota;return '<div class="mem-card"><strong>'+esc(e?.name||k)+'</strong><small>'+([q?.primary,q?.secondary].filter(Boolean).map(v=>Math.round(v.windowDurationMins/60)+' saat · %'+Math.round(v.usedPercent)+' kullanıldı').join(' / ')||'Hesap kotası bildirilmedi.')+'</small></div>'}).join('');
  modal('Oturum kullanımı','<div class="fields"><h3>'+tokens+' token · '+price+'</h3><small>'+(start?'Başlangıç '+stamp(start)+' · ':'')+'Ajan çalışma süresi '+Math.round(elapsed/1000)+' sn</small>'+warn+quota+[...new Set(rows.map(r=>r.agent))].map(k=>{const a=view.agents.find(x=>x.id===k),u=totals({tasks:[{metrics:rows.filter(r=>r.agent===k)}]});return '<div class="mem-card"><strong>'+esc(a?.name)+'</strong><small>'+u.tokens+' token · '+u.price+'</small></div>'}).join('')+'</div>')}

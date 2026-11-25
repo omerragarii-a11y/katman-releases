@@ -1,4 +1,5 @@
 const test=require('node:test');
+const {TMP_PROJECT}=require('./tmp-project.cjs');
 const assert=require('node:assert/strict');
 const {Office,fresh}=require('../office.cjs');
 
@@ -32,7 +33,7 @@ test('issueBox yarıda kalan görevde devam düğmesi ve oturum ipucu çizer',as
 });
 
 test('start resume:true aynı yerel oturumu sürdürür ve görevi yeniden göndermez',async()=>{
-  const s=fresh(process.cwd());
+  const s=fresh(TMP_PROJECT);
   const a1=s.agents[0].id;
   const prompts=[];
   const office=new Office(s,()=>{},async(agent,prompt)=>{prompts.push({prompt,resumeId:agent.resumeId});return {text:'Tamam',sessionId:'sess-1'}});

@@ -13,18 +13,23 @@ const shortDur = ms => {
 };
 const normText = t => String(t || '').replace(/\s+/g, ' ').trim();
 
-// Ham olay akışını kronolojik [{ kind: 'steps', steps }, { kind: 'say', ... }] segmentlerine böler.
-export function buildInterleavedSegments(rawEvents = [], taskId = '', { finalText = '' } = {}) {
+// Ham olay akışını kronolojik [{ kind: 'steps', steps, agent }, { kind: 'say', ... }] segmentlerine böler.
+export function buildInterleavedSegments(rawEvents = [], taskId = '', { finalText = '', splitByAgent = false } = {}) {
   const own = (rawEvents || []).filter(e => !taskId || e.task === taskId);
   const segments = [];
   let bucket = [];
+  let bucketAgent = null;
   let lastSayNorm = '';
 
   const flushBucket = () => {
     if (!bucket.length) return;
     const steps = collectSteps(bucket, taskId || bucket[0]?.task || '');
-    if (steps.length) segments.push({ kind: 'steps', steps });
+    if (steps.length) {
+      const primaryAgent = bucketAgent || steps.find(st => st.agent)?.agent || null;
+      segments.push({ kind: 'steps', steps, ...(primaryAgent ? { agent: primaryAgent } : {}) });
+    }
     bucket = [];
+    bucketAgent = null;
   };
 
   for (const e of own) {
@@ -42,6 +47,10 @@ export function buildInterleavedSegments(rawEvents = [], taskId = '', { finalTex
         agent: e.agent || null
       });
     } else {
+      if (splitByAgent && e?.agent && bucketAgent && e.agent !== bucketAgent && (e.type === 'turn-start' || e.type === 'tool' || e.type === 'handoff')) {
+        flushBucket();
+      }
+      if (e?.agent && !bucketAgent) bucketAgent = e.agent;
       bucket.push(e);
     }
   }
@@ -61,11 +70,11 @@ export function buildInterleavedSegments(rawEvents = [], taskId = '', { finalTex
     }
   }
 
-  // Son say silindiyse yan yana kalan steps segmentlerini tek grupta birleştir.
+  // Son say silindiyse yan yana kalan aynı ajanlı steps segmentlerini tek grupta birleştir.
   const merged = [];
   for (const seg of segments) {
     const prev = merged.at(-1);
-    if (seg.kind === 'steps' && prev?.kind === 'steps') {
+    if (seg.kind === 'steps' && prev?.kind === 'steps' && (!splitByAgent || prev.agent === seg.agent)) {
       prev.steps = [...prev.steps, ...seg.steps];
     } else {
       merged.push(seg);
@@ -73,7 +82,35 @@ export function buildInterleavedSegments(rawEvents = [], taskId = '', { finalTex
   }
 
   const hasNarration = merged.some(x => x.kind === 'say');
-  return { hasNarration, segments: merged };
+  const split = merged.flatMap(seg => seg.kind !== 'steps'
+    ? [seg]
+    : splitLongStepRun(seg.steps).map(steps => ({ ...seg, steps })));
+  return { hasNarration, segments: split };
+}
+
+// Ajan ara not yazmadan uzun süre araç çağırdığında tek dev grup oluşmasın diye
+// adımları evrelere (inceleme / düzenleme / doğrulama) göre böler.
+// Karar yalnızca önceki adımlara bakar; akış uzadıkça önceki grup sınırları değişmez.
+const AUTO_GROUP_TARGET = 8;
+const AUTO_GROUP_MAX = 14;
+const PHASE_OF_KIND = { arama: 'inceleme', okuma: 'inceleme', komut: 'inceleme', düzenleme: 'düzenleme', test: 'doğrulama', geçti: 'doğrulama', kaldı: 'doğrulama' };
+export function splitLongStepRun(steps = []) {
+  if (steps.length <= AUTO_GROUP_TARGET) return [steps];
+  const chunks = [];
+  let cur = [];
+  let curPhase = '';
+  for (const st of steps) {
+    const phase = PHASE_OF_KIND[st.kind] || '';
+    const phaseSwitch = Boolean(phase && curPhase && phase !== curPhase);
+    if (cur.length >= AUTO_GROUP_MAX || (cur.length >= AUTO_GROUP_TARGET && phaseSwitch)) {
+      chunks.push(cur);
+      cur = [];
+    }
+    cur.push(st);
+    if (phase) curPhase = phase;
+  }
+  if (cur.length) chunks.push(cur);
+  return chunks;
 }
 
 // Bir adım grubu için kompakt, insan okunur Türkçe özet üretir (ör. "3 dosya okundu, 2 dosya düzenlendi +95 -13 · 24 sn").
@@ -106,8 +143,9 @@ export function summarizeStepGroup(steps = []) {
   return { summary: parts.join(', '), hasError: errorCount > 0, errorCount, count: steps.length, add, del, durationLabel };
 }
 
-export function renderRichStepRows(steps, project = '', liveDiff = null) {
-  return steps.map(st => {
+export function renderRichStepRows(steps, project = '', liveDiff = null, { liveLast = false } = {}) {
+  return steps.map((st, idx) => {
+    const isLive = Boolean(liveLast && idx === steps.length - 1);
     const [ico] = STEP_META[st.kind] || STEP_META.diğer;
     const isFileStep = st.type === 'tool' && (st.kind === 'düzenleme' || st.kind === 'okuma');
     const rawWhat = st.type === 'tool' ? st.target : (st.title || st.rest || '');
@@ -133,7 +171,8 @@ export function renderRichStepRows(steps, project = '', liveDiff = null) {
       ? `<span class="step-diff">${diff.add ? `<span class="diff-add">+${diff.add}</span>` : ''}${diff.del ? ` <span class="diff-del">−${diff.del}</span>` : ''}</span>`
       : '';
     const detail = st.rest && st.rest !== rawWhat ? st.rest : '';
-    return `<li class="trace-step trace-${esc(st.kind)}"><span class="trace-step-ico">${icon(ico)}</span><div class="trace-step-body"><div class="trace-step-line"><span class="trace-step-lbl">${statusHtml(st)}</span>${targetHtml}${diffHtml}${st.count > 1 ? `<small class="trace-step-cnt">×${st.count}</small>` : ''}<time>${stampClock(st.time)}</time></div>${detail ? `<details class="trace-step-detail"><summary>${icon('chevron-right')}Ayrıntı</summary><pre class="trace-term-pre">${esc(detail.slice(0, 1200))}</pre></details>` : ''}</div></li>`;
+    const dots = st.kind === 'devir' && isLive ? '<span class="handoff-dots" aria-hidden="true"><i></i><i></i><i></i></span>' : '';
+    return `<li class="trace-step trace-${esc(st.kind)}${isLive ? ' is-live' : ''}"><span class="trace-step-ico">${icon(ico)}</span><div class="trace-step-body"><div class="trace-step-line"><span class="trace-step-lbl">${statusHtml(st, { live: isLive })}</span>${targetHtml}${diffHtml}${dots}${st.count > 1 ? `<small class="trace-step-cnt">×${st.count}</small>` : ''}<time>${stampClock(st.time)}</time></div>${detail ? `<details class="trace-step-detail"><summary>${icon('chevron-right')}Ayrıntı</summary><pre class="trace-term-pre">${esc(detail.slice(0, 1200))}</pre></details>` : ''}</div></li>`;
   }).join('');
 }
 
@@ -157,8 +196,12 @@ export function renderInterleavedTimelineHtml(segments, {
   liveDiff = null,
   idPrefix = 'il',
   openGroups = false,
+  openLastGroup = false,
+  liveLastGroup = false,
   skipTrailingSteps = false,
   authorFor = null,
+  stepAuthorFor = null,
+  liveVerifyHtml = '',
   formatText = defaultFormatNarration
 } = {}) {
   if (!Array.isArray(segments) || !segments.length) return '';
@@ -167,22 +210,37 @@ export function renderInterleavedTimelineHtml(segments, {
     : segments;
   if (!list.length) return '';
   const items = list.map((seg, idx) => {
+    const isLast = idx === list.length - 1;
     if (seg.kind === 'steps') {
       const info = summarizeStepGroup(seg.steps);
       const gid = `${idPrefix}-g-${idx}`;
+      const isLive = Boolean(liveLastGroup && isLast);
+      const isOpen = Boolean(openGroups || (openLastGroup && isLast) || isLive);
       const diffPill = (info.add || info.del)
         ? `<span class="il-step-diff">${info.add ? `<span class="diff-add">+${info.add}</span>` : ''}${info.del ? ` <span class="diff-del">−${info.del}</span>` : ''}</span>`
         : '';
-      return `<details class="il-step-group${info.hasError ? ' has-error' : ''}" data-trace-id="${esc(gid)}"${openGroups ? ' open' : ''}>
+      const stepAuth = typeof stepAuthorFor === 'function' ? stepAuthorFor(seg) : null;
+      const authorChip = stepAuth?.name
+        ? `<span class="il-step-author">${stepAuth.glyph || ''}<b>${esc(stepAuth.name)}</b></span>`
+        : '';
+      const livePill = isLive ? `<span class="il-live-pill"><i></i>sürüyor</span>` : '';
+      const olderCount = isLive && seg.steps.length > 8 ? seg.steps.length - 6 : 0;
+      const bodyHtml = olderCount > 0
+        ? `<details class="step-older il-older" data-trace-id="${esc(gid)}-old"><summary>${olderCount} önceki adım</summary><ol class="trace-timeline">${renderRichStepRows(seg.steps.slice(0, olderCount), project, liveDiff)}</ol></details><ol class="trace-timeline">${renderRichStepRows(seg.steps.slice(olderCount), project, liveDiff, { liveLast: isLive })}</ol>`
+        : `<ol class="trace-timeline">${renderRichStepRows(seg.steps, project, liveDiff, { liveLast: isLive })}</ol>`;
+      return `<details class="il-step-group${info.hasError ? ' has-error' : ''}${isLive ? ' is-live' : ''}" data-trace-id="${esc(gid)}"${isOpen ? ' open' : ''}>
         <summary>
+          ${authorChip}
           <span class="il-step-sum">${esc(info.summary)}</span>
           ${diffPill}
           ${info.hasError ? `<span class="il-step-err">${info.errorCount} sorun</span>` : ''}
           ${info.durationLabel ? `<span class="il-step-dur">${esc(info.durationLabel)}</span>` : ''}
+          ${livePill}
+          ${isLive && liveVerifyHtml ? liveVerifyHtml : ''}
           <span class="il-step-cnt">${info.count} adım</span>
           <span class="il-step-chev">${icon('chevron-right')}</span>
         </summary>
-        <div class="il-step-body"><ol class="trace-timeline">${renderRichStepRows(seg.steps, project, liveDiff)}</ol></div>
+        <div class="il-step-body">${bodyHtml}</div>
       </details>`;
     }
     const auth = typeof authorFor === 'function' ? authorFor(seg) : null;

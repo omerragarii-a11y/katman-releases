@@ -18,13 +18,14 @@ export function normalChatTurns(messages=[]){
   for(let i=0;i<messages.length;i++){
     const m=messages[i];
     if(!m||m.role!=='user')continue;
-    let reply=null;
+    let reply=null,replyIdx=-1;
     for(let j=i+1;j<messages.length;j++){
       if(messages[j]?.role==='user')break;
-      if(messages[j]?.role==='assistant')reply=messages[j];
+      if(messages[j]?.role==='assistant'){reply=messages[j];replyIdx=j}
     }
     turns.push({
       id:'turn-'+String(m.id||i),
+      replyId:reply&&!reply.running?'reply-'+String(reply.id||replyIdx):'',
       prompt:cleanSnippet(m.text||'Ekli dosya',130),
       reply:reply?.running?'Yanıt hazırlanıyor…':cleanSnippet(reply?.text||reply?.error||'',190),
       time:m.time||reply?.time||0
@@ -40,10 +41,10 @@ export function agentChatTurns(messages=[],tasks=[]){
   for(let i=0;i<messages.length;i++){
     const m=messages[i];
     if(!m||m.who!=='user')continue;
-    let reply=null;
+    let reply=null,replyIdx=-1;
     for(let j=i+1;j<messages.length;j++){
       if(messages[j]?.who==='user')break;
-      if(messages[j]?.who&&messages[j].who!=='user')reply=messages[j];
+      if(messages[j]?.who&&messages[j].who!=='user'){reply=messages[j];replyIdx=j}
     }
     const taskObj=m.task?taskMap.get(m.task):null;
     const rawPrompt=taskObj&&m.text===taskObj.title+'\n'+taskObj.description&&taskObj.description.startsWith(taskObj.title)
@@ -51,6 +52,7 @@ export function agentChatTurns(messages=[],tasks=[]){
       :m.text;
     turns.push({
       id:'turn-'+String(m.id||m.task||i),
+      replyId:reply?'reply-'+String(reply.id||reply.time||replyIdx):'',
       prompt:cleanSnippet(rawPrompt||taskObj?.title||'Görev',130),
       reply:cleanSnippet(reply?.text||taskObj?.error||(taskObj?.status==='Yapılıyor'?'Çalışıyor…':''),190),
       time:m.time||taskObj?.created||0
@@ -62,8 +64,16 @@ export function agentChatTurns(messages=[],tasks=[]){
 export function turnRailHtml(turns=[]){
   if(!Array.isArray(turns)||turns.length<2)return '';
   const total=turns.length;
-  const dots=turns.map((t,idx)=>`<button type="button" class="turn-rail-dot${idx===total-1?' is-active':''}" data-turn-jump="${esc(t.id)}" data-turn-index="${idx+1}" data-turn-total="${total}" data-turn-prompt="${esc(t.prompt)}" data-turn-reply="${esc(t.reply||'Yanıt bekleniyor…')}" data-turn-time="${esc(clockTime(t.time))}" aria-label="${idx+1} / ${total}: ${esc(t.prompt.slice(0,60))}"></button>`).join('');
-  return `<nav class="turn-rail" id="turnRail" aria-label="Görev geçmişi gezinme">${dots}<div class="turn-rail-popover" id="turnRailPop" role="tooltip" hidden><strong class="turn-rail-pop-title"></strong><p class="turn-rail-pop-reply"></p><footer class="turn-rail-pop-foot"><span class="turn-rail-pop-idx"></span><time class="turn-rail-pop-time"></time></footer></div></nav>`;
+  const lastIdx=total-1;
+  const rows=turns.map((t,idx)=>{
+    const common=`data-turn-index="${idx+1}" data-turn-total="${total}" data-turn-time="${esc(clockTime(t.time))}"`;
+    const taskDot=`<button type="button" class="turn-rail-dot${idx===lastIdx&&!t.replyId?' is-active':''}" data-turn-kind="task" data-turn-jump="${esc(t.id)}" ${common} data-turn-prompt="${esc(t.prompt)}" data-turn-reply="${esc(t.reply||'Yanıt bekleniyor…')}" aria-label="Görev ${idx+1} / ${total}: ${esc(t.prompt.slice(0,60))}"></button>`;
+    const reportDot=t.replyId
+      ?`<button type="button" class="turn-rail-dot is-report${idx===lastIdx?' is-active':''}" data-turn-kind="report" data-turn-jump="${esc(t.replyId)}" ${common} data-turn-prompt="${esc(t.reply||'Rapor')}" data-turn-reply="${esc('Görev: '+t.prompt)}" aria-label="Rapor ${idx+1} / ${total}: ${esc((t.reply||'').slice(0,60))}"></button>`
+      :'<span class="turn-rail-spacer" aria-hidden="true"></span>';
+    return `<div class="turn-rail-row">${reportDot}${taskDot}</div>`;
+  }).join('');
+  return `<nav class="turn-rail" id="turnRail" aria-label="Görev ve rapor geçmişi gezinme">${rows}<div class="turn-rail-popover" id="turnRailPop" role="tooltip" hidden><span class="turn-rail-pop-kind"></span><strong class="turn-rail-pop-title"></strong><p class="turn-rail-pop-reply"></p><footer class="turn-rail-pop-foot"><span class="turn-rail-pop-idx"></span><time class="turn-rail-pop-time"></time></footer></div></nav>`;
 }
 
 export function bindTurnRail(logEl,railEl){
@@ -76,6 +86,9 @@ export function bindTurnRail(logEl,railEl){
   const showPop=dot=>{
     if(!pop||!dot)return;
     clearTimeout(hideTimer);
+    const isReport=dot.dataset.turnKind==='report';
+    pop.classList.toggle('is-report',isReport);
+    pop.querySelector('.turn-rail-pop-kind').textContent=isReport?'Yapay zekâ raporu':'Görev';
     pop.querySelector('.turn-rail-pop-title').textContent=dot.dataset.turnPrompt||'';
     pop.querySelector('.turn-rail-pop-reply').textContent=dot.dataset.turnReply||'';
     pop.querySelector('.turn-rail-pop-idx').textContent=`${dot.dataset.turnIndex} / ${dot.dataset.turnTotal}`;

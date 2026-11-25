@@ -70,9 +70,12 @@ function rowHtml(s,row,current,seen,ui){
   const meta=[targetLabel,row.updated?stamp(row.updated):'Henüz mesaj yok'].map(esc).join(' · ');
   const checked=ui.selectMode&&ui.selected?.has(row.key);
   const checkBox=ui.selectMode?`<label class="record-check session-row-check" title="Toplu silme için seç"><input type="checkbox" class="session-bulk-cb" value="${esc(row.key)}" ${checked?'checked':''} aria-label="${esc(row.name)} seç"></label>`:'';
+  const liveLine=row.status==='running'&&row.liveText
+    ?`<span class="session-live-line" title="${esc(row.liveText)}"><i class="session-live-dot" aria-hidden="true"></i><span>${esc(row.liveText)}</span></span>`
+    :'';
   const main=ui.editing===row.key
     ?`<form class="session-rename" ${rowAttrs(row)}><input name="name" value="${esc(row.name)}" maxlength="80" aria-label="Oturum adı" required><button type="submit" class="mini primary">Kaydet</button></form>`
-    :`<button type="button" class="session-open" data-action="openSession" ${rowAttrs(row)}${active?' aria-current="true"':''}><span class="session-avatar-wrap">${face}<span class="session-dot status-${row.status}" title="${esc(STATUS_LABELS[row.status])}"></span></span><span class="session-text"><strong>${row.pinned?icon('pin'):''}<span class="session-title-clip">${esc(row.name)}</span>${typeTag}</strong><small>${meta}</small></span>${unread?`<span class="session-badge badge-${unread}">${BADGE_LABELS[unread]}</span>`:''}</button>`;
+    :`<button type="button" class="session-open" data-action="openSession" ${rowAttrs(row)}${active?' aria-current="true"':''}><span class="session-avatar-wrap">${face}<span class="session-dot status-${row.status}" title="${esc(STATUS_LABELS[row.status])}"></span></span><span class="session-text"><strong>${row.pinned?icon('pin'):''}<span class="session-title-clip">${esc(row.name)}</span>${typeTag}</strong><small>${meta}</small>${liveLine}</span>${unread?`<span class="session-badge badge-${unread}">${BADGE_LABELS[unread]}</span>`:''}</button>`;
   return `<div class="session-row${active?' active':''}${checked?' is-selected':''}${isNormal?' is-normal-row':''}" role="listitem">${checkBox}${main}${ui.editing===row.key||ui.selectMode?'':rowActions(row,ui)}</div>`;
 }
 

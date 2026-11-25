@@ -163,13 +163,14 @@ test('v1.5.3 Akıllı Asistan arayüzü iki uyandırma ifadesini, mikrofon seçi
   assert.match(html, /data-asst-ext-app-form/);
   assert.match(html, /Ekranı Kilitleme/);
 
-  // Sürüm 1.5.3 tutarlılığı
+  // Sürüm tutarlılığı: installer ve arayüz etiketi package.json ile aynı olmalı
   const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'package.json'), 'utf8'));
-  assert.equal(pkg.version, '1.5.3');
+  assert.match(pkg.version, /^\d+\.\d+\.\d+$/);
+  const ver = pkg.version.replace(/\./g, '\\.');
   const iss = fs.readFileSync(path.resolve(__dirname, '..', 'installer.iss'), 'utf8');
-  assert.match(iss, /#define MyAppVersion "1\.5\.3"/);
+  assert.match(iss, new RegExp('#define MyAppVersion "' + ver + '"'));
   const idx = fs.readFileSync(path.resolve(__dirname, '..', 'ui', 'index.html'), 'utf8');
-  assert.match(idx, /v1\.5\.3/);
+  assert.match(idx, new RegExp('v' + ver + '\\b'));
 
   // 3B Sanal El hız önayarları ve CSS görünürlüğü
   const handMod = await loadEsm('ui/assistant-hand.js');

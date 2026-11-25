@@ -1,4 +1,5 @@
 const test = require('node:test');
+const {TMP_PROJECT}=require('./tmp-project.cjs');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -44,7 +45,7 @@ test('buildInterleavedSegments: adım grupları ile ara konuşmaları sırayla b
 });
 
 test('NormalChatManager: onActivity({ say }) adımı kronolojik sırayla reply.steps içine kaydedilir', async () => {
-  const state = { project: process.cwd(), normalChats: [] };
+  const state = { project: TMP_PROJECT, normalChats: [] };
   const mgr = new NormalChatManager(
     () => state,
     () => {},
@@ -84,14 +85,14 @@ test('normalSummaryLiveHtml ve summaryLiveHtml: ara konuşma varken canlı akı�
       ]
     }]
   };
-  const nHtml = normalSummaryLiveHtml({ project: process.cwd() }, nChat);
+  const nHtml = normalSummaryLiveHtml({ project: TMP_PROJECT }, nChat);
   assert.match(nHtml, /il-say-block/);
   assert.match(nHtml, /Kodlamayı bitirdim, teste geçiyorum\./);
   assert.match(nHtml, /il-step-group/);
   assert.match(nHtml, /summary-live-row/);
 
   const agentState = {
-    project: process.cwd(),
+    project: TMP_PROJECT,
     running: ['t1'],
     busy: { a1: { stage: 'Uyguluyor', task: 't1', since: Date.now() - 3000 } },
     live: { a1: { kind: 'komut', text: 'Bash · npm test', time: Date.now() - 1000, task: 't1' } },
@@ -174,7 +175,7 @@ test('engine: edit_file/replace_file_content yazıyor sayılır; TaskCreate/Task
 });
 
 test('NormalChatManager.sendNow: çalışan işlemi durdurup yeni mesajı anında başlatır', async () => {
-  const state = { project: process.cwd(), normalChats: [] };
+  const state = { project: TMP_PROJECT, normalChats: [] };
   const prompts = [];
   let releaseFirst;
   let call = 0;
@@ -231,7 +232,7 @@ test('NormalChatManager bgWait + bgAction(stop) + bgTaskCardHtml + sendButton(bu
   assert.match(card, /BUILD RUNNING/);
 
   // Model arka planda bıraktığında bgWait açılır, stop denince iptal mesajıyla devam eder
-  const state = { project: process.cwd(), normalChats: [] };
+  const state = { project: TMP_PROJECT, normalChats: [] };
   const seenPrompts = [];
   let n = 0;
   const mgr = new NormalChatManager(
@@ -465,4 +466,113 @@ test('Oturum kota tüketimi: Normal CLI ve Ekip/Bireysel Durum panelinde 5 saatl
   }, 't1', new Set(), 'ozet');
   assert.match(teamHtml, /Oturum kota tüketimi/);
   assert.match(teamHtml, /\+%15/);
+  assert.match(teamHtml, /ni-panel/);
+  assert.match(teamHtml, /ni-stat-grid/);
+});
+
+test('liveTimelineHtml: ekip modunda ajan değişiminde ayrı il-step-group ve ara rapor üretir, basılmış üye raporunun eski adımlarını tekrar etmez', async () => {
+  const { liveTimelineHtml } = await loadStepCards();
+  const now = Date.now();
+  const s = {
+    project: TMP_PROJECT,
+    running: ['t1'],
+    busy: { qa: { stage: 'Test ediyor', task: 't1', since: now - 2000 } },
+    live: {},
+    roles: [{ id: 'lead', name: 'Takım lideri' }, { id: 'dev', name: 'Geliştirici' }, { id: 'qa', name: 'Kalite uzmanı' }],
+    agents: [
+      { id: 'lead', name: 'Ada', role: 'lead', engine: 'claude', color: '#86efac' },
+      { id: 'dev', name: 'Mert', role: 'dev', engine: 'gemini', color: '#93c5fd' },
+      { id: 'qa', name: 'Lina', role: 'qa', engine: 'codex', color: '#fde047' }
+    ],
+    teams: [{ id: 'team1', name: 'Stüdyo', lead: 'lead', members: ['lead', 'dev', 'qa'] }],
+    tasks: [{ id: 't1', target: 'team1', session: '', title: 'Toplu silme', status: 'Yapılıyor', created: now - 20000 }],
+    messages: [
+      { id: 'm-dev', target: 'team1', session: '', task: 't1', who: 'dev', text: 'Üye raporu: 2 dosya güncellendi.', time: now - 10000 }
+    ],
+    feed: [
+      // Eski üye raporundan önceki adımlar (canlı kutuda tekrarlanmamalı)
+      { id: 'old1', task: 't1', agent: 'dev', type: 'tool', kind: 'yazıyor', detail: 'Edit · eski-dosya.js (+10 -2)', time: now - 15000 },
+      // Yeni faz: Kalite uzmanı çalışıyor + ara güncelleme veriyor
+      { id: 'n1', task: 't1', agent: 'qa', type: 'tool', kind: 'okuyor', detail: 'Read · ui/app.js', time: now - 8000 },
+      { id: 'n2', task: 't1', agent: 'qa', type: 'say', detail: 'Toplu silme akışını inceledim, şimdi testleri çalıştırıyorum.', time: now - 5000 },
+      { id: 'n3', task: 't1', agent: 'qa', type: 'tool', kind: 'test', detail: 'Bash · npm test', time: now - 2000 }
+    ]
+  };
+  const html = liveTimelineHtml(s, 'team1', '');
+  assert.match(html, /class="il-stream"/);
+  assert.match(html, /il-step-group/);
+  assert.match(html, /il-step-group[^"]*is-live/);
+  assert.match(html, /il-say-block/);
+  assert.match(html, /şimdi testleri çalıştırıyorum/);
+  assert.match(html, /Kalite uzmanı/);
+  assert.doesNotMatch(html, /eski-dosya\.js/, 'Zaten üye raporuna basılmış eski adımlar canlı akışta yinelenmemeli');
+});
+
+test('composerLiveStripHtml ve sessionRows: ekip ve bireysel çalışırken aktif ajanı ve durumunu gösterir', async () => {
+  const { composerLiveStripHtml } = await import(pathToFileURL(path.join(__dirname, '..', 'ui', 'chat-view.js')).href);
+  const { sessionRows } = await import(pathToFileURL(path.join(__dirname, '..', 'ui', 'session-list.js')).href);
+
+  const s = {
+    teams: [{ id: 't1', name: 'Çekirdek', lead: 'a1', members: ['a1', 'a2'], memberRoles: { a1: 'lead', a2: 'dev' } }],
+    roles: [{ id: 'lead', name: 'Takım Lideri' }, { id: 'dev', name: 'Geliştirici' }],
+    agents: [
+      { id: 'a1', name: 'Ada', engine: 'claude', role: 'lead', enabled: true },
+      { id: 'a2', name: 'Mert', engine: 'codex', role: 'dev', enabled: true },
+      { id: 'solo1', name: 'Ege', engine: 'gemini', role: 'dev', enabled: true }
+    ],
+    sessions: [],
+    tasks: [
+      { id: 'tk1', target: 't1', session: '', status: 'Yapılıyor', created: Date.now() },
+      { id: 'tk2', target: 'solo1', session: '', status: 'Yapılıyor', created: Date.now() }
+    ],
+    messages: [],
+    decisions: [],
+    running: ['tk1', 'tk2'],
+    busy: {
+      a2: { task: 'tk1', stage: 'Görevi yürütüyor', since: Date.now() - 5000 },
+      solo1: { task: 'tk2', stage: 'Görevi yürütüyor', since: Date.now() - 3000 }
+    },
+    live: {
+      a2: { kind: 'yazıyor', text: 'Edit · ui/app.js (+10 -2)' },
+      solo1: { kind: 'okuyor', text: 'Read · office.cjs' }
+    }
+  };
+
+  const teamStrip = composerLiveStripHtml(s, 't1', '');
+  assert.match(teamStrip, /Şu an çalışıyor/);
+  assert.match(teamStrip, /Geliştirici/);
+  assert.match(teamStrip, /Kod düzenliyor/);
+  assert.match(teamStrip, /app\.js/);
+
+  const soloStrip = composerLiveStripHtml(s, 'solo1', '');
+  assert.match(soloStrip, /Ege/);
+  assert.match(soloStrip, /Dosya okuyor/);
+  assert.match(soloStrip, /office\.cjs/);
+
+  const teamRows = sessionRows(s, 'team');
+  assert.equal(teamRows[0].status, 'running');
+  assert.equal(teamRows[0].liveText, 'Geliştirici · Kod düzenliyor');
+
+  const soloRows = sessionRows(s, 'individual');
+  assert.equal(soloRows[0].liveText, 'Ege · Dosya okuyor');
+});
+
+test('buildInterleavedSegments: ara not olmadan uzun adım akışını evrelere böler, sınırlar akış uzadıkça kaymaz', async () => {
+  const { buildInterleavedSegments } = await loadInterleaved();
+  const ev = (i, kind, file) => ({ id: 'x' + i, task: 't9', type: 'tool', kind, detail: (kind === 'yazıyor' ? 'Edit · ' : 'Read · ') + file, time: 1000 + i });
+  const events = [];
+  for (let i = 0; i < 10; i++) events.push(ev(i, 'okuyor', `r${i}.js`));
+  for (let i = 10; i < 14; i++) events.push(ev(i, 'yazıyor', `w${i}.js`));
+  const first = buildInterleavedSegments(events, 't9').segments;
+  assert.equal(first.length, 2);
+  assert.deepEqual(first.map(sg => sg.steps.length), [10, 4]);
+  assert.ok(first[1].steps.every(st => st.kind === 'düzenleme'));
+
+  const longer = buildInterleavedSegments([...events, ...Array.from({ length: 20 }, (_, k) => ev(20 + k, 'okuyor', `z${k}.js`))], 't9').segments;
+  assert.equal(longer[0].steps.length, 10);
+  assert.deepEqual(longer[0].steps.map(st => st.id), first[0].steps.map(st => st.id));
+  assert.ok(longer.every(sg => sg.steps.length <= 14));
+
+  const short = buildInterleavedSegments(events.slice(0, 8), 't9').segments;
+  assert.equal(short.length, 1);
 });

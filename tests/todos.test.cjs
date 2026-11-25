@@ -1,4 +1,5 @@
 const test=require('node:test');
+const {TMP_PROJECT}=require('./tmp-project.cjs');
 const assert=require('node:assert/strict');
 const {decode}=require('../engine.cjs');
 const {Office,fresh}=require('../office.cjs');
@@ -27,12 +28,14 @@ test('Liste 30 maddeyle ve 240 karakterle sınırlanır',()=>{
 
 test('Ajan çalışırken gelen liste göreve yazılır ve her güncellemede yenilenir',async()=>{
   const lists=[[{text:'Bir',status:'in_progress'}],[{text:'Bir',status:'completed'},{text:'İki',status:'in_progress'}]];
-  const office=new Office(fresh(process.cwd()),()=>{},async(agent,prompt,project,signal,onActivity)=>{for(const todos of lists)onActivity({todos});onActivity('Read · a.js');return {text:'Tamam'}});
+  let midRunItems=null;
+  const office=new Office(fresh(TMP_PROJECT),()=>{},async(agent,prompt,project,signal,onActivity)=>{for(const todos of lists)onActivity({todos});midRunItems=structuredClone(saved.todos.items);onActivity('Read · a.js');return {text:'Tamam'}});
   const agent=office.s.agents[0].id;
   const saved={id:'t1',title:'İş',description:'İş',files:[],status:'Yapılacak'};
   office.s.tasks.push(saved);
   await office.start(saved,agent);
-  assert.deepEqual(saved.todos.items,lists[1],'son liste eskisinin yerini alır');
+  assert.deepEqual(midRunItems,lists[1],'çalışırken son liste eskisinin yerini alır');
+  assert.deepEqual(saved.todos.items,[{text:'Bir',status:'completed'},{text:'İki',status:'unverified'}],'tur kapanınca doğrulanamayan in_progress dönmeye devam etmez');
   assert.equal(saved.todos.agent,agent);
   const tools=office.s.feed.filter(e=>e.type==='tool').map(e=>String(e.detail));
   assert.deepEqual(tools,['Read · a.js'],'liste olayı araç satırı sanılmaz');
@@ -90,7 +93,7 @@ test('Antigravity (gemini), Codex plan, Claude activeForm ve OpenCode canlı to-
 });
 
 test('Ekip modunda liderin planı canlı yapılacaklar listesini otomatik oluşturur ve adımları günceller',async()=>{
-  const s=fresh(process.cwd());
+  const s=fresh(TMP_PROJECT);
   const team=s.teams[0];
   const leadId=team.lead;
   const workerId=team.members.find(id=>id!==leadId);
@@ -296,4 +299,43 @@ test('To-do listesi mesaj akışı yerine sabit chat-fixed-docks alanında (bgTa
   assert.match(ncLiveFixed,/CLI canlı 1/);
   assert.match(ncLiveFixed,/0\/2 adım/);
   assert.match(ncLiveFixed,/class="bg-dock"/);
+});
+
+test('Ekip listesi hata veren işi, ona bağlı işleri ve revizyon sayısını gösterir',async()=>{
+  const s=fresh(TMP_PROJECT),[lead,dev,,analyst]=s.agents,office=new Office(s,()=>{},async()=>({text:''}));
+  const task={id:'t1',title:'x'};
+  const jobs=[{id:'a',agent:dev.id,task:'Kodu yaz',after:[]},{id:'b',agent:analyst.id,task:'Test et',after:['a']},{id:'c',agent:analyst.id,task:'Raporla',after:['b']},{id:'d',agent:dev.id,task:'Belge',after:[]}];
+  office.syncTeamTodos(lead.id,task,jobs,{doneIds:new Set(['d']),failed:new Map([['a','çöktü']]),revisions:new Map([['d',2]])},s.agents);
+  assert.deepEqual(task.todos.items.slice(0,4).map(x=>x.status),['failed','blocked','blocked','completed']);
+  assert.equal(task.todos.items[3].revision,2);
+  assert.equal(task.todos.items[0].revision,undefined);
+  const {todoRowHtml,todoProgress}=await load();
+  assert.match(todoRowHtml(task.todos.items[3]),/todo-rev[\s\S]*Revizyon 2/);
+  assert.match(todoRowHtml(task.todos.items[0]),/todo-failed[\s\S]*title="Hata"/);
+  assert.match(todoRowHtml(task.todos.items[1]),/todo-blocked/);
+  assert.deepEqual(todoProgress(task.todos.items),{done:1,total:5});
+});
+
+test('Ekip listesi maddeleri sorumlu ajanın id değerini taşır; aynı adlı ajanlar karışmaz',()=>{
+  const s=fresh(TMP_PROJECT),[lead,dev,,analyst]=s.agents,office=new Office(s,()=>{},async()=>({text:''}));
+  analyst.name=dev.name;
+  const task={id:'t1',title:'x'};
+  const jobs=[{id:'a',agent:dev.id,task:'Kodu yaz',after:[]},{id:'b',agent:analyst.id,task:'Test et',after:[]}];
+  office.syncTeamTodos(lead.id,task,jobs,{activeIds:new Set(['b'])},s.agents);
+  assert.deepEqual(task.todos.items.map(x=>x.assigneeId),[dev.id,analyst.id,lead.id]);
+  assert.equal(task.todos.items[1].assignee,dev.name);
+});
+
+test('Ekip çalışırken iş satırları Durdur / Yeniden başlat / Atla düğmelerini gösterir',async()=>{
+  const {todoDockHtml}=await load();
+  const items=[{text:'Kodu yaz',status:'in_progress',job:'j1'},{text:'Test et',status:'pending',job:'j2'},{text:'Plan',status:'completed',job:'j0'},{text:'Serbest',status:'pending'}];
+  const live=todoDockHtml({items,running:true,noteTask:'t1'});
+  assert.equal((live.match(/data-action="jobControl"/g)||[]).length,4);
+  assert.match(live,/data-job="j1" data-op="stop"/);
+  assert.match(live,/data-job="j1" data-op="retry"/);
+  assert.match(live,/data-job="j2" data-op="skip"/);
+  assert.doesNotMatch(live,/data-job="j2" data-op="stop"/);
+  assert.doesNotMatch(live,/data-job="j0"/);
+  assert.doesNotMatch(todoDockHtml({items,running:false,noteTask:'t1'}),/jobControl/);
+  assert.doesNotMatch(todoDockHtml({items,running:true,noteTask:''}),/jobControl/);
 });

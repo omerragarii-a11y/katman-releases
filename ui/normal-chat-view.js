@@ -1,19 +1,19 @@
 // Ajan ve takımlardan tamamen bağımsız Normal CLI Sohbeti görünümü (Kavrix SWAP esintili, Katman tasarım diliyle bütünleşik).
-import {btn,esc,icon,idAttr,mark,registry,stamp,modelsForEngine,effortLabel,teamOf} from './shared.js';
-import {activityView,messageContext,messageImages} from './composer.js';
-import {normalQuotaBox} from './resume.js';
-import {normalQueueList} from './queue.js';
-import {computeContextSnapshot,contextInspectorHtml,inspectorTabBar,warmthAlertHtml} from './context-inspector.js';
-import {countDisabledTools} from './chat-tools-modal.js';
-import {normalChatTurns,turnRailHtml} from './turn-rail.js';
-import {collectSteps,parseTool,STEP_META,diffFor,fileExtBadgeHtml} from './step-cards.js';
-import {shortFileHint,statusFor,statusGlyphHtml,statusHtml} from './live-status.js';
-import {renderTaskStepsPill,deriveAutoTodos,todoDockHtml,resolveNormalTodoDock} from './todos.js';
-import {renderTurnQuotaPill,renderSessionQuotaCard} from './quota-report.js';
-import {verifyBadge} from './verify.js';
-import {fileLink,projectRel} from './file-link.js';
-import {liveDiff,changesDockHtml,collectSessionChanges,formatRichReport,extractSummary} from './chat-view.js';
-import {buildInterleavedSegments,renderInterleavedTimelineHtml,renderRichStepRows,bgTaskCardHtml} from './interleaved-stream.js';
+import { btn, esc, icon, idAttr, mark, registry, stamp, modelsForEngine, effortLabel, teamOf } from './shared.js';
+import { activityView, messageContext, messageImages } from './composer.js';
+import { normalQuotaBox } from './resume.js';
+import { normalQueueList } from './queue.js';
+import { computeContextSnapshot, contextInspectorHtml, inspectorTabBar, warmthAlertHtml } from './context-inspector.js';
+import { countDisabledTools } from './chat-tools-modal.js';
+import { normalChatTurns, turnRailHtml } from './turn-rail.js';
+import { collectSteps, parseTool, STEP_META, diffFor, fileExtBadgeHtml } from './step-cards.js';
+import { shortFileHint, statusFor, statusGlyphHtml, statusHtml } from './live-status.js';
+import { renderTaskStepsPill, deriveAutoTodos, todoDockHtml, resolveNormalTodoDock } from './todos.js';
+import { renderTurnQuotaPill, renderSessionQuotaCard } from './quota-report.js';
+import { verifyBadge } from './verify.js';
+import { fileLink, projectRel } from './file-link.js';
+import { liveDiff, changesDockHtml, collectSessionChanges, formatRichReport, extractSummary } from './chat-view.js';
+import { buildInterleavedSegments, renderInterleavedTimelineHtml, renderRichStepRows, bgTaskCardHtml } from './interleaved-stream.js';
 
 const stampClock = t => new Date(t).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const duration = ms => {
@@ -41,45 +41,17 @@ const NORMAL_STARTERS = [
 
 function renderNormalTrace(s, m, providerName, isDetailed) {
   const feed = (m.steps || []).map(st => ({ ...st, task: m.id }));
-  const { hasNarration, segments } = buildInterleavedSegments(feed, m.id, { finalText: m.text || '' });
-  if (hasNarration) {
-    const eng = m.engine || '';
-    return renderInterleavedTimelineHtml(segments, {
-      project: s.project,
-      idPrefix: 'ntr-' + m.id,
-      openGroups: isDetailed,
-      authorFor: () => ({ glyph: eng ? `<span class="il-say-glyph is-cli">${mark(eng)}</span>` : '', name: providerName, tag: 'CLI' }),
-      formatText: formatRichReport
-    });
-  }
-  const steps = collectSteps(feed, m.id);
-  if (!steps.length) return '';
-  const counts = { okuma: 0, arama: 0, düzenleme: 0, düşünme: 0, test: 0, komut: 0 };
-  for (const st of steps) if (st.kind in counts) counts[st.kind]++;
-  const statPills = [
-    counts.okuma && `${counts.okuma} okuma`,
-    counts.arama && `${counts.arama} tarama`,
-    counts.düzenleme && `${counts.düzenleme} düzenleme`,
-    counts.düşünme && `${counts.düşünme} düşünme`,
-    counts.test && `${counts.test} test`,
-    counts.komut && `${counts.komut} komut`
-  ].filter(Boolean);
-  const lastStep = steps.at(-1);
-  const warnStep = steps.findLast(st => st.kind === 'hata' || st.kind === 'kaldı');
-  const previewStep = warnStep || lastStep;
-  const previewText = previewStep ? (previewStep.target || previewStep.rest || previewStep.title || '') : '';
-  const rows = renderRichStepRows(steps, s.project, s.liveDiff);
-  return `<details class="msg-trace-card${isDetailed ? ' is-detailed' : ''}" data-trace-id="ntr-${esc(m.id)}"${isDetailed ? ' open' : ''}>
-    <summary>
-      <span class="trace-chev">${icon('chevron-right')}</span>
-      <span class="trace-badge-ico">${icon('terminal')}</span>
-      <strong class="trace-agent">${esc(providerName)}</strong>
-      <span class="trace-count">${steps.length} adım</span>
-      ${isDetailed ? `<span class="trace-stats">${statPills.map(p => `<span class="trace-stat-pill">${esc(p)}</span>`).join('')}</span>` : `<span class="trace-preview">${esc(previewText.slice(0, 110))}</span>`}
-      <time class="trace-time">${stampClock(lastStep.time)}</time>
-    </summary>
-    <div class="trace-body"><ol class="trace-timeline">${rows}</ol></div>
-  </details>`;
+  const { segments } = buildInterleavedSegments(feed, m.id, { finalText: m.text || '' });
+  if (!segments.length) return '';
+  const eng = m.engine || '';
+  return renderInterleavedTimelineHtml(segments, {
+    project: s.project,
+    liveDiff: s.liveDiff || null,
+    idPrefix: 'ntr-' + m.id,
+    openGroups: isDetailed,
+    authorFor: () => ({ glyph: eng ? `<span class="il-say-glyph is-cli">${mark(eng)}</span>` : '', name: providerName, tag: 'CLI' }),
+    formatText: formatRichReport
+  });
 }
 
 export function normalStepsHtml(s, chat) {
@@ -89,53 +61,22 @@ export function normalStepsHtml(s, chat) {
   const feed = (liveMsg.steps || []).map(st => ({ ...st, task: liveMsg.id }));
   const eng = liveMsg.engine || chat.engine;
   const provider = registry[eng]?.name || chat.engine;
-  const { hasNarration, segments } = buildInterleavedSegments(feed, liveMsg.id);
-  const interleavedHtml = hasNarration
-    ? renderInterleavedTimelineHtml(segments, {
+  const { segments } = buildInterleavedSegments(feed, liveMsg.id);
+  if (segments.length) {
+    return renderInterleavedTimelineHtml(segments, {
       project: s.project,
+      liveDiff: s.liveDiff || null,
       idPrefix: 'nlv-' + liveMsg.id,
       openGroups: false,
-      skipTrailingSteps: true,
+      openLastGroup: true,
+      liveLastGroup: true,
       authorFor: () => ({ glyph: `<span class="il-say-glyph is-cli">${mark(eng)}</span>`, name: provider, tag: 'CLI' }),
       formatText: formatRichReport
-    })
-    : '';
-  const trailingSteps = hasNarration
-    ? (segments.at(-1)?.kind === 'steps' ? segments.at(-1).steps : [])
-    : collectSteps(feed, liveMsg.id);
-  const steps = trailingSteps;
-  const recent = steps.slice(-3), older = steps.slice(0, -3);
-  const row = (st, open, live) => {
-    const [ico] = STEP_META[st.kind] || STEP_META.diğer;
-    const isFileStep = st.type === 'tool' && (st.kind === 'düzenleme' || st.kind === 'okuma');
-    let what = st.type === 'tool' ? st.target : st.rest || st.title;
-    if (st.type === 'cli' && st.title === 'Araç başarısız' && typeof what === 'string') {
-      what = what.replace(/^Araç başarısız:\s*/i, '').replace(/^Exit code\s+(-?\d+)/i, 'Çıkış kodu $1');
-    }
-    const cleanPath = st.basePath || st.target;
-    const rel = isFileStep && projectRel(cleanPath, s.project);
-    const disp = (rel || cleanPath || what) + (isFileStep ? (st.lineRange || '') : '');
-    const ext = isFileStep ? fileExtBadgeHtml(cleanPath) : '';
-    const target = isFileStep
-      ? ext + (rel ? fileLink(rel, String(disp).slice(0, 150)) : `<code class="step-target">${esc(String(disp).slice(0, 150))}</code>`)
-      : (what ? `<code class="step-target" title="${esc(String(what))}">${esc(String(what).slice(0, 160))}</code>` : '');
-    const diff = st.inlineDiff || (st.kind === 'düzenleme' && diffFor(cleanPath, s.liveDiff));
-    const diffHtml = diff && !diff.binary && (diff.add || diff.del)
-      ? `<span class="step-diff">${diff.add ? `<span class="diff-add">+${diff.add}</span>` : ''}${diff.del ? ` <span class="diff-del">−${diff.del}</span>` : ''}</span>`
-      : '';
-    const more = open && st.rest && what !== st.rest ? `<pre class="step-detail">${esc(st.rest.slice(0, 600))}</pre>` : '';
-    return `<li class="step-card step-${esc(st.kind)}${live ? ' is-live' : ''}">${icon(ico)}<div class="step-main"><div class="step-line"><b>${esc(provider)}</b><span class="step-label">${statusHtml(st, { live })}</span>${target}${diffHtml}${st.count > 1 ? `<small class="step-count">×${st.count}</small>` : ''}<time>${stamp(st.time)}</time></div>${more}</div></li>`;
-  };
+    });
+  }
   const statusText = liveMsg.liveStatus?.text || 'Yanıt hazırlanıyor';
   const since = liveMsg.liveStatus?.since || liveMsg.time || Date.now();
-  const allSteps = collectSteps(feed, liveMsg.id);
-  const totalSteps = allSteps.length;
-  const body = (older.length ? `<details class="step-older"><summary>${older.length} önceki adım</summary><ol class="step-list">${older.map(st => row(st, false, false)).join('')}</ol></details>` : '')
-    + (recent.length ? `<ol class="step-list">${recent.map((st, i) => row(st, true, i === recent.length - 1)).join('')}</ol>` : '');
-  return `${interleavedHtml}<section class="step-cards is-running normal-live-card" aria-label="CLI çalışma adımları" aria-live="polite">
-    <header><span>${icon('terminal')}${esc(provider)} · ${esc(statusText.slice(0, 80))}</span><small><time data-since="${since}">${duration(Date.now() - since)}</time> · ${totalSteps} adım</small></header>
-    ${body}
-  </section>`;
+  return `<div class="il-stream"><details class="il-step-group is-live" data-trace-id="nlv-${esc(liveMsg.id)}-init" open><summary><span class="il-step-sum">${esc(provider)} · ${esc(statusText.slice(0, 80))}</span><span class="il-live-pill"><i></i>sürüyor</span><span class="il-step-dur"><time data-since="${since}">${duration(Date.now() - since)}</time></span></summary></details></div>`;
 }
 
 // Özet modda Normal CLI için sade canlı durum satırı (sağlayıcı + saat + animasyon + kısa durum + süre).
@@ -234,12 +175,19 @@ export function normalInspectorHtml(s, chat) {
   const recentSteps = (lastReply?.steps || []).slice(-10).reverse();
   const modeEntry = CLI_MODE_META.find(([k]) => k === chat.cliMode) || CLI_MODE_META[1];
   const modeTone = chat.cliMode === 'full' ? 'is-full' : chat.cliMode === 'read' ? 'is-read' : 'is-write';
-  const authLabel = running ? 'Çalışıyor' : (info?.installed ? (info.auth || 'Bağlı') : 'Kontrol et');
-  const authTone = running ? 'is-live' : (info?.installed ? 'is-ok' : 'is-warn');
   const modelName = modelObj?.name || chat.model || 'Varsayılan';
   const effortText = effortLabel(chat.effort);
-  const tokenText = tokens ? tokens.toLocaleString('tr-TR') : '—';
+  const tokenText = tokens ? tokens.toLocaleString('tr-TR') : (msgs.some(m => m.role === 'assistant' && !m.running) ? 'Bilinmiyor' : '—');
   const costText = hasCost ? '$' + cost.toFixed(cost >= 10 ? 2 : 4) : '—';
+  const hasWorkdirWait = (chat.queue || []).some(q => q.waitInfo?.reason === 'workdir-busy');
+  const liveStateLabel = running ? 'Çalışıyor'
+    : chat.compaction?.state === 'running' ? 'Sıkıştırılıyor'
+      : chat.quotaWait ? 'Kota bekliyor'
+        : hasWorkdirWait ? 'Yazma kilidi bekliyor'
+          : lastReply?.error ? (/durduruldu/i.test(lastReply.error) ? 'Durduruldu' : 'Yarım kaldı')
+            : (lastReply && !lastReply.running ? 'Tamamlandı' : 'Hazır');
+  const authLabel = running ? 'Çalışıyor' : (liveStateLabel !== 'Hazır' && liveStateLabel !== 'Tamamlandı' ? liveStateLabel : (info?.installed ? (info.auth || 'Bağlı') : 'Kontrol et'));
+  const authTone = running || chat.compaction?.state === 'running' ? 'is-live' : (chat.quotaWait || hasWorkdirWait || lastReply?.error ? 'is-warn' : (info?.installed ? 'is-ok' : 'is-warn'));
   const assistantMsgs = msgs.filter(m => m.role === 'assistant');
   const completedWorkMs = assistantMsgs.filter(m => !m.running).reduce((sum, m) => sum + Math.max(0, Number(m.durationMs) || 0), 0);
   const liveReply = running ? assistantMsgs.findLast(m => m.running) : null;
@@ -402,7 +350,7 @@ export function normalChatView(s, chat, draft, ctx, directory) {
     const traceHtml = renderNormalTrace(s, m, turnProvider, isDetailed);
     const doneTodoItems = m.todos?.items?.length
       ? m.todos.items
-      : deriveAutoTodos(collectSteps((m.steps || []).map(st => ({ ...st, task: m.id })), m.id), { running: false });
+      : (!m.error ? deriveAutoTodos(collectSteps((m.steps || []).map(st => ({ ...st, task: m.id })), m.id), { running: false }) : []);
     const turnStepsHtml = doneTodoItems.length
       ? renderTaskStepsPill({ items: doneTodoItems, durationMs: m.durationMs || 0, id: 'nts-' + m.id })
       : '';
@@ -431,7 +379,7 @@ export function normalChatView(s, chat, draft, ctx, directory) {
     const metaTag = [m.model || '', m.effort || '', m.durationMs ? duration(m.durationMs) : ''].filter(Boolean).join(' · ');
     return `<div class="agent-turn is-normal-turn">
       ${traceHtml}
-      <article class="conversation-message is-agent is-normal-msg">
+      <article class="conversation-message is-agent is-normal-msg" data-turn-anchor="${esc('reply-' + String(m.id || msgIdx))}">
         <div class="message-avatar is-normal-avatar">${mark(m.engine || chat.engine)}</div>
         <div class="message-content">
           <div class="message-text report-card${isDetailed ? ' is-detailed' : ''}">
@@ -448,7 +396,7 @@ export function normalChatView(s, chat, draft, ctx, directory) {
           </div>
           ${turnChangesHtml}
           ${turnMetaBarHtml}
-          ${m.text ? `<div class="reply-tools">${btn('normalReplyCopy', 'Kopyala', 'copy', 'mini', 'data-id="' + esc(chat.id) + '" data-message="' + esc(m.id) + '"')}${btn('normalChatFork', 'Buradan çatalla', 'git-branch', 'mini', 'data-id="' + esc(chat.id) + '" data-message="' + esc(m.id) + '"')}</div>` : ''}
+          ${m.text ? `<div class="reply-tools">${btn('normalReplyCopy', 'Kopyala', 'copy', 'mini', 'data-id="' + esc(chat.id) + '" data-message="' + esc(m.id) + '"')}${btn('normalChatFork', 'Buradan çatalla', 'git-branch', 'mini', 'data-id="' + esc(chat.id) + '" data-message="' + esc(m.id) + '"')}${btn('normalReplyMemory', 'Hafızaya ekle', 'brain', 'mini', 'data-id="' + esc(chat.id) + '" data-message="' + esc(m.id) + '"')}</div>` : ''}
         </div>
       </article>
     </div>`;
@@ -517,7 +465,7 @@ export function normalChatView(s, chat, draft, ctx, directory) {
             ${btn('normalChatWorktree', chat.worktree ? 'Yalıtılmış ⑂' : 'Yalıt', 'git-branch', 'mini' + (chat.worktree ? ' is-active-wt' : ''), idAttr(chat.id) + ' title="Bu CLI sohbetini ayrı git çalışma ağacında yürüt"')}
             ${btn('normalChatInstruction', chat.instruction ? 'Talimat ✓' : 'Talimat', 'scroll-text', 'mini' + (chat.instruction ? ' is-active-inst' : ''), idAttr(chat.id) + ' title="Bu CLI sohbetine sabit talimat ekle"')}
             ${btn('normalChatTools', disabledToolsCount ? 'Araçlar · ' + disabledToolsCount + ' kapalı' : 'Araçlar', 'wrench', 'mini' + (disabledToolsCount ? ' is-active-tools' : ''), idAttr(chat.id) + ' title="Bu CLI oturumu için MCP sunucuları, beceriler ve eklentileri aç/kapat"')}
-            <span class="normal-usage-pill" title="Bu CLI oturumundaki toplam kullanım">${icon('gauge')}${totalTokens ? totalTokens.toLocaleString('tr-TR') + ' token' : '—'}${hasCost ? ' · $' + totalCost.toFixed(3) : ''}</span>
+            <span class="normal-usage-pill" title="Bu CLI oturumundaki toplam kullanım">${icon('gauge')}${totalTokens ? totalTokens.toLocaleString('tr-TR') + ' token' : (msgs.some(m => m.role === 'assistant' && !m.running) ? 'Token bilinmiyor' : '—')}${hasCost ? ' · $' + totalCost.toFixed(3) : ''}</span>
           </div>
           ${running ? btn('normalChatStop', 'Durdur', 'square', 'mini danger', idAttr(chat.id)) : ''}
           <div class="chat-toolbar-icons">
@@ -532,6 +480,7 @@ export function normalChatView(s, chat, draft, ctx, directory) {
           <div class="conversation-thread ${isDetailed ? 'is-detailed-mode' : 'is-summary-mode'}">
             ${viewBar}
             ${history || welcome}
+            ${(chat.messages || []).some(m => m.memoryPending) ? btn('memoryInbox', 'Hafızaya eklensin mi? Önerileri incele', 'brain', 'chat-question') : ''}
             <div id="normalSummaryLive">${normalSummaryLiveHtml(s, chat)}</div>
             <div id="normalSteps">${normalStepsHtml(s, chat)}</div>
             <div id="chatChangesDock">${changesDockHtml(s, { running, items: liveChangeItems, open: ctx?.changesOpen !== false, scopeLabel: 'Aktif görev', id: 'live', compact: true })}</div>

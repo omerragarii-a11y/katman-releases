@@ -1,4 +1,5 @@
 const test=require('node:test');
+const {TMP_PROJECT}=require('./tmp-project.cjs');
 const assert=require('node:assert/strict');
 const {Office,fresh,validatePlan,parseHandoff}=require('../office.cjs');
 const task=()=>({id:'card',title:'Test teslimi',description:'',files:[],status:'Yapılacak'});
@@ -6,7 +7,7 @@ const delay=ms=>new Promise(r=>setTimeout(r,ms));
 const {approvePlans}=require('./plan-helper.cjs');
 
 test('Yazma etkinliği canlı diff tetikler, okuma tetiklemez',()=>{
-  const office=new Office(fresh(process.cwd()),()=>{});
+  const office=new Office(fresh(TMP_PROJECT),()=>{});
   let writes=0;office.onWrite=()=>writes++;
   const agent=office.s.agents[0].id;
   office.activity(agent,'card','Read src/a.js');
@@ -16,7 +17,7 @@ test('Yazma etkinliği canlı diff tetikler, okuma tetiklemez',()=>{
   clearTimeout(office.liveTimer);
 });
 test('Bağımsız işler paralel yürür, QA geri gönderir ve lider gerçek çıktılarla kapatır',async()=>{
-  const s=fresh(process.cwd()),[lead,dev,qa,analyst]=s.agents,team=s.teams[0],t=task();
+  const s=fresh(TMP_PROJECT),[lead,dev,qa,analyst]=s.agents,team=s.teams[0],t=task();
   const jobs=[{id:'a',agent:dev.id,task:'work A',after:[]},{id:'b',agent:analyst.id,task:'work B',after:[]},{id:'q',agent:qa.id,task:'test',after:['a','b']}];
   let parallel=0,peak=0,qaCalls=0;const turns=[];
   const office=new Office(s,()=>{},async(a,p)=>{
@@ -35,18 +36,18 @@ test('Takım dışı katılımcı ve döngü reddedilir',()=>{
   assert.throws(()=>validatePlan([{id:'a',agent:'x',task:'t',after:['a']}],new Set(['x'])));
 });
 test('Ajan sorusunu yanıtlayınca çalışma devam eder ve aynı ajan çift atanamaz',async()=>{
-  const s=fresh(process.cwd()),t=task(),a=s.agents[0];let count=0;
+  const s=fresh(TMP_PROJECT),t=task(),a=s.agents[0];let count=0;
   const office=new Office(s,()=>{},async(agent,p)=>{if(count++)assert.match(p,/mavi/);return {text:count===1?'{"question":"Hangi renk?"}':'Tamam'}});
   const pending=office.start(t,a.id);await delay(1);assert.throws(()=>office.start({...task(),id:'other'},a.id));office.answer(s.decisions[0].id,'mavi');await pending;assert.equal(t.status,'Bitti');assert.equal(s.decisions[0].status,'Yanıtlandı');
 });
 test('Başarısız motor rapor oluşturmaz ve durdurulan soru kapanır',async()=>{
-  const s=fresh(process.cwd()),t=task(),a=s.agents[0];
+  const s=fresh(TMP_PROJECT),t=task(),a=s.agents[0];
   const office=new Office(s,()=>{},async()=>{throw Error('Oturum gerekli')});await office.start(t,a.id);assert.equal(t.status,'Beklemede');assert.match(t.error,/Oturum/);assert.equal(s.reports.length,0);
   office.runner=async()=>({text:'{"question":"Onay?"}'});const pending=office.start(t,a.id);await delay(1);office.runs.get(t.id).ctl.abort();await pending;assert.equal(s.decisions[0].status,'İptal edildi');assert.equal(office.busy.size,0);
 });
 
 test('@Üye etiketi yalnız o üyeyi bağımsız çalıştırır, lider planlamaz',async()=>{
-  const s=fresh(process.cwd()),team=s.teams[0],member=team.members.find(m=>m!==team.lead),turns=[];
+  const s=fresh(TMP_PROJECT),team=s.teams[0],member=team.members.find(m=>m!==team.lead),turns=[];
   const office=new Office(s,()=>{},async(a,p)=>{turns.push([a.id,p]);return {text:'Üye yanıtı'}});
   const t={...task(),id:'mention',mention:member};
   await office.start(t,team.id);
@@ -57,7 +58,7 @@ test('@Üye etiketi yalnız o üyeyi bağımsız çalıştırır, lider planlama
   assert.equal(s.reports.at(-1).text,'Üye yanıtı');
 });
 test('Etiketlenen üye varsayılan olarak devretmez; soloConsult açıkken izinli kişiye devreder',async()=>{
-  const s=fresh(process.cwd()),team=s.teams[0],[a,b]=team.members.filter(m=>m!==team.lead).map(id=>s.agents.find(x=>x.id===id)),turns=[];
+  const s=fresh(TMP_PROJECT),team=s.teams[0],[a,b]=team.members.filter(m=>m!==team.lead).map(id=>s.agents.find(x=>x.id===id)),turns=[];
   const office=new Office(s,()=>{},async(agent,p)=>{turns.push([agent.id,p]);return {text:agent.id===a.id?'Bitti.\nDevir: @'+b.name+' - testleri koş':'Testler geçti'}});
   const soloDefault={...task(),id:'mention-solo-default',mention:a.id};
   await office.start(soloDefault,team.id);
@@ -76,7 +77,7 @@ test('Etiketlenen üye varsayılan olarak devretmez; soloConsult açıkken izinl
   assert.equal(blocked.status,'Bitti');
 });
 test('Devir döngüsü sınırla kesilir, takım dışı etiket reddedilir',async()=>{
-  const s=fresh(process.cwd()),team=s.teams[0],[a,b]=team.members.filter(m=>m!==team.lead).map(id=>s.agents.find(x=>x.id===id));let n=0;
+  const s=fresh(TMP_PROJECT),team=s.teams[0],[a,b]=team.members.filter(m=>m!==team.lead).map(id=>s.agents.find(x=>x.id===id));let n=0;
   const office=new Office(s,()=>{},async agent=>{n++;return {text:'Devir: @'+(agent.id===a.id?b.name:a.name)}});
   await office.start({...task(),id:'loop',mention:a.id,soloConsult:true},team.id);
   assert.equal(n,4);
@@ -91,7 +92,7 @@ test('parseHandoff ad, kimlik ve notu çözer; bilinmeyen adı yok sayar',()=>{
   assert.equal(parseHandoff('devir yok',members),null);
 });
 test('Otomatik devir kapalıyken yalnız lider çalışır ve görev izni uygulanır',async()=>{
-  const s=fresh(process.cwd()),team=s.teams[0],turns=[];
+  const s=fresh(TMP_PROJECT),team=s.teams[0],turns=[];
   const office=new Office(s,()=>{},async agent=>{turns.push([agent.id,agent.access]);return {text:'Tamamlandı'}});
   const first={...task(),id:'without-handoff',autoHandoff:false,approval:'write'};
   await office.start(first,team.id);
@@ -103,7 +104,7 @@ test('Otomatik devir kapalıyken yalnız lider çalışır ve görev izni uygula
 });
 
 test('Lider teslim dersleri rapora Ders satırı olarak eklenir, plan turu hafıza notlarına uyar',async()=>{
-  const s=fresh(process.cwd()),[lead,dev]=s.agents,team=s.teams[0],t={...task(),id:'ders-'+Math.random()};let planPrompt='';
+  const s=fresh(TMP_PROJECT),[lead,dev]=s.agents,team=s.teams[0],t={...task(),id:'ders-'+Math.random()};let planPrompt='';
   const office=new Office(s,()=>{},async(a,p)=>{
     if(p.includes('Create a small executable plan')){planPrompt=p;return {text:JSON.stringify({plan:'P',jobs:[{id:'a',agent:dev.id,task:'iş',after:[]}]})}}
     if(a.id===lead.id){assert.match(p,/"lessons"/);return {text:JSON.stringify({approved:true,report:'Rapor',lessons:['Önce testi yaz','']})}}
@@ -115,7 +116,7 @@ test('Lider teslim dersleri rapora Ders satırı olarak eklenir, plan turu hafı
 });
 
 const autoApproveRun=async leadReply=>{
-  const s=fresh(process.cwd()),[lead,dev]=s.agents,team=s.teams[0],t={...task(),id:'auto-'+Math.random(),autoApprove:true};let asked=0,devPrompt='';
+  const s=fresh(TMP_PROJECT),[lead,dev]=s.agents,team=s.teams[0],t={...task(),id:'auto-'+Math.random(),autoApprove:true};let asked=0,devPrompt='';
   const office=new Office(s,()=>{},async(a,p)=>{
     if(p.includes('A team member asks a question')){assert.equal(a.id,lead.id);assert.equal(a.write,false);return {text:leadReply}}
     if(p.includes('Create a small executable plan'))return {text:JSON.stringify({plan:'P',jobs:[{id:'a',agent:dev.id,task:'iş',after:[]}]})};
@@ -137,8 +138,46 @@ for(const [name,reply] of [['kritik soru',JSON.stringify({answer:'sil',critical:
     assert.ok(d);assert.equal(d.by,undefined);r.office.answer(d.id,'8080');await r.run;
     assert.equal(r.t.status,'Bitti');assert.match(r.devPrompt(),/Kullanıcı yanıtı: 8080/);
   });
+const delegateRun=async(forcedReply,questionMinutes=0)=>{
+  const s=fresh(TMP_PROJECT),[lead,dev]=s.agents,team=s.teams[0],t={...task(),id:'deleg-'+Math.random()};let asked=0,devPrompt='';
+  team.limits={...(team.limits||{}),questionMinutes};
+  const office=new Office(s,()=>{},async(a,p)=>{
+    if(p.includes('user explicitly delegated')){assert.equal(a.id,lead.id);return {text:forcedReply}}
+    if(p.includes('Create a small executable plan'))return {text:JSON.stringify({plan:'P',jobs:[{id:'a',agent:dev.id,task:'iş',after:[]}]})};
+    if(a.id===lead.id)return {text:JSON.stringify({approved:true,report:'Rapor'})};
+    if(!asked++)return {text:'{"question":"Hangi veritabanı?\\n1) Postgres\\n2) SQLite"}'};
+    devPrompt=p;return {text:'yapıldı'};
+  });
+  approvePlans(office);const run=office.start(t,team.id);let d;
+  for(let i=0;i<200&&!d;i++){d=s.decisions.find(x=>x.status==='Yanıt bekleniyor'&&/veritabanı/.test(x.title));if(!d)await delay(2)}
+  return {s,t,office,run,d,devPrompt:()=>devPrompt};
+};
+test('Soru: seçenekler ve bağlam çıkarılır, kullanıcı lidere devredebilir',async()=>{
+  const r=await delegateRun(JSON.stringify({answer:'SQLite kullan',critical:true}));
+  assert.deepEqual(r.d.options,['Postgres','SQLite']);assert.equal(r.d.canDelegate,true);assert.match(r.d.context,/İş a/);
+  await r.office.delegateQuestion(r.d.id);await r.run;
+  assert.equal(r.d.status,'Yanıtlandı');assert.equal(r.d.by,'lead');assert.equal(r.t.status,'Bitti');assert.match(r.devPrompt(),/SQLite kullan/);
+});
+test('Soru: lider karar veremezse soru kullanıcıda kalır',async()=>{
+  const r=await delegateRun('anlamadım');
+  await assert.rejects(r.office.delegateQuestion(r.d.id),/yanıtı sen ver/);
+  assert.equal(r.d.status,'Yanıt bekleniyor');r.office.answer(r.d.id,'Postgres');await r.run;
+  assert.equal(r.t.status,'Bitti');assert.match(r.devPrompt(),/Postgres/);
+});
+test('Soru: süre dolunca yanıtsız soru otomatik lidere gider',async()=>{
+  const r=await delegateRun(JSON.stringify({answer:'SQLite kullan',critical:true}),0.001);
+  assert.ok(r.d.autoDelegateAt>r.d.time);
+  await r.run;
+  assert.equal(r.d.status,'Yanıtlandı');assert.equal(r.d.by,'lead');assert.equal(r.t.status,'Bitti');assert.match(r.devPrompt(),/SQLite kullan/);
+  assert.ok(r.s.feed.some(e=>/Süre doldu/.test(e.text||e.title||'')));
+});
+test('Soru: süre kapalıyken (0) otomatik devir olmaz',async()=>{
+  const r=await delegateRun('x',0);
+  assert.equal(r.d.autoDelegateAt,undefined);await delay(30);assert.equal(r.d.status,'Yanıt bekleniyor');
+  r.office.answer(r.d.id,'Postgres');await r.run;assert.equal(r.t.status,'Bitti');
+});
 test('Oto onay kapalıyken soru lidere gitmez',async()=>{
-  const s=fresh(process.cwd()),team=s.teams[0];let leadAsked=false;
+  const s=fresh(TMP_PROJECT),team=s.teams[0];let leadAsked=false;
   const office=new Office(s,()=>{},async(a,p)=>{if(p.includes('A team member asks'))leadAsked=true;return {text:'{"question":"X?"}'}});
   const t={...task(),id:'no-auto',autoHandoff:false};const run=office.start(t,team.id);await delay(5);
   assert.equal(leadAsked,false);assert.equal(s.decisions.at(-1).status,'Yanıt bekleniyor');office.runs.get(t.id).ctl.abort();await run;
@@ -158,14 +197,14 @@ const planOffice=(s,prompts,turns=[])=>{
 };
 
 test('Plan modu kapalıyken lider planı onay beklemeden dağıtır',async()=>{
-  const s=fresh(process.cwd()),t={...task(),id:'gate-off'},prompts=[],turns=[];
+  const s=fresh(TMP_PROJECT),t={...task(),id:'gate-off'},prompts=[],turns=[];
   await planOffice(s,prompts,turns).start(t,s.teams[0].id);
   assert.equal(t.status,'Bitti');assert.equal(s.decisions.filter(d=>d.kind==='plan').length,0);
   assert.equal(turns.length,1);assert.doesNotMatch(prompts[0],/PLAN MODE/);
 });
 
 test('Plan modu açıkken lider salt okunur ayrıntılı plan yapar, onaydan sonra üye yazma izniyle uygular',async()=>{
-  const s=fresh(process.cwd()),[lead,dev]=s.agents,t={...task(),id:'gate-write',plan:true,approval:'write'},access=[];
+  const s=fresh(TMP_PROJECT),[lead,dev]=s.agents,t={...task(),id:'gate-write',plan:true,approval:'write'},access=[];
   const office=new Office(s,()=>{},async(a,p)=>{
     access.push([a.id,a.access,a.write,/PLAN MODE/.test(p)]);
     if(p.includes('Create a small executable plan'))return {text:JSON.stringify({plan:'P',jobs:[{id:'a',agent:dev.id,task:'uygula',after:[]}]})};
@@ -182,7 +221,7 @@ test('Plan modu açıkken lider salt okunur ayrıntılı plan yapar, onaydan son
 });
 
 test('Plan onaylanmadan hiçbir iş başlamaz, onaylanınca plan aynen yürür',async()=>{
-  const s=fresh(process.cwd()),t={...task(),id:'gate-approve',plan:true},prompts=[],turns=[];
+  const s=fresh(TMP_PROJECT),t={...task(),id:'gate-approve',plan:true},prompts=[],turns=[];
   const office=planOffice(s,prompts,turns);
   const pending=office.start(t,s.teams[0].id);
   const d=await pendingPlan(s);
@@ -193,7 +232,7 @@ test('Plan onaylanmadan hiçbir iş başlamaz, onaylanınca plan aynen yürür',
 });
 
 test('Reddedilen plan notla lidere döner, düzenleme doğrulanır',async()=>{
-  const s=fresh(process.cwd()),analyst=s.agents[3],t={...task(),id:'gate-edit',plan:true},prompts=[],turns=[];
+  const s=fresh(TMP_PROJECT),analyst=s.agents[3],t={...task(),id:'gate-edit',plan:true},prompts=[],turns=[];
   const office=planOffice(s,prompts,turns);
   const pending=office.start(t,s.teams[0].id);
   let d=await pendingPlan(s);
@@ -210,7 +249,7 @@ test('Reddedilen plan notla lidere döner, düzenleme doğrulanır',async()=>{
 });
 
 test('Plan onayı beklerken durdurulan görev iptal edilir',async()=>{
-  const s=fresh(process.cwd()),t={...task(),id:'gate-stop',plan:true},prompts=[];
+  const s=fresh(TMP_PROJECT),t={...task(),id:'gate-stop',plan:true},prompts=[];
   const office=planOffice(s,prompts);
   const pending=office.start(t,s.teams[0].id);
   const d=await pendingPlan(s);
@@ -219,7 +258,7 @@ test('Plan onayı beklerken durdurulan görev iptal edilir',async()=>{
 });
 
 test('Plan en fazla 3 revizyondan sonra reddedilirse görev durur',async()=>{
-  const s=fresh(process.cwd()),t={...task(),id:'gate-limit',plan:true},prompts=[];
+  const s=fresh(TMP_PROJECT),t={...task(),id:'gate-limit',plan:true},prompts=[];
   const office=planOffice(s,prompts);
   const pending=office.start(t,s.teams[0].id);
   for(let i=0;i<4;i++)office.planReview((await pendingPlan(s)).id,'reject',undefined,'olmadı');
@@ -236,7 +275,7 @@ test('Oturum defteri bütçeyi aşınca eski bitmiş görevleri özetler ve kır
 });
 
 test('Canlı aktivite ajan durumunu tutar, state push 250 ms ile sınırlanır ve tur bitince temizlenir',async()=>{
-  const s=fresh(process.cwd()),a=s.agents[0];let calls=0,seen;
+  const s=fresh(TMP_PROJECT),a=s.agents[0];let calls=0,seen;
   const office=new Office(s,()=>calls++,async(agent,p,proj,signal,act)=>{
     const before=calls;
     act('Read · a.js');act('Edit · a.js');act('Bash · npm test');
@@ -252,7 +291,7 @@ test('Canlı aktivite ajan durumunu tutar, state push 250 ms ile sınırlanır v
 });
 
 test('Bireysel tur takım rolü olmadan düz CLI ajanı gibi istem alır; ekip turu rolü korur',async()=>{
-  const s=fresh(process.cwd());const lead=s.agents.find(a=>a.role==='lead');const prompts=[];
+  const s=fresh(TMP_PROJECT);const lead=s.agents.find(a=>a.role==='lead');const prompts=[];
   const o=new Office(s,()=>{},async(agent,prompt)=>{prompts.push(prompt);return {text:'Selam'}});
   const signal=new AbortController().signal;
   const solo={id:'s1',title:'selam',description:'selam',files:[],target:lead.id,status:'Çalışıyor'};s.tasks.push(solo);
@@ -265,7 +304,7 @@ test('Bireysel tur takım rolü olmadan düz CLI ajanı gibi istem alır; ekip t
 });
 
 test('Bağlam taşarsa yerel oturum düşürülür ve tur bir kez yeniden denenir',async()=>{
-  const s=fresh(process.cwd());const a=s.agents[1];let calls=0;const seen=[],prompts=[];
+  const s=fresh(TMP_PROJECT);const a=s.agents[1];let calls=0;const seen=[],prompts=[];
   const o=new Office(s,()=>{},async(agent,prompt)=>{calls++;seen.push(agent.resumeId);prompts.push(prompt);if(calls===1)return {text:'İlk',sessionId:'old'};if(calls===2)throw Error('prompt is too long');return {text:'Tamam',sessionId:'new'}});
   const t={id:'t1',title:'İş',description:'d',files:[],target:a.id,status:'Çalışıyor'};s.tasks.push(t);
   const signal=new AbortController().signal;
@@ -273,10 +312,10 @@ test('Bağlam taşarsa yerel oturum düşürülür ve tur bir kez yeniden deneni
   const out=await o.turn(a,t,'yeni girdi','Görevi yürütüyor',signal,a.id);
   assert.equal(out,'Tamam');assert.equal(calls,3);assert.deepEqual(seen,[undefined,'old',undefined]);
   assert.match(prompts[2],/yeni girdi/);assert.equal(Object.values(s.nativeSessions).includes('new'),true);
-  await assert.rejects(()=>new Office(fresh(process.cwd()),()=>{},async()=>{throw Error('prompt is too long')}).turn(a,t,'x','Görevi yürütüyor',signal,a.id));
+  await assert.rejects(()=>new Office(fresh(TMP_PROJECT),()=>{},async()=>{throw Error('prompt is too long')}).turn(a,t,'x','Görevi yürütüyor',signal,a.id));
 });
 test('Bireysel sohbette yanıtlayıcı ajan değişir, oturum ve geçmiş sahibinde kalır',async()=>{
-  const s=fresh(process.cwd()),[owner,guest]=s.agents;
+  const s=fresh(TMP_PROJECT),[owner,guest]=s.agents;
   const calls=[];const office=new Office(s,()=>{},async(a,p)=>{calls.push([a.id,p]);return {text:a.id===owner.id?'ILK YANIT':'KONUK YANIT'}});
   await office.start({...task(),id:'t1',title:'ilk soru',session:'S1'},owner.id);
   await office.start({...task(),id:'t2',title:'ikinci soru',session:'S1',responder:guest.id},owner.id);
@@ -284,4 +323,17 @@ test('Bireysel sohbette yanıtlayıcı ajan değişir, oturum ve geçmiş sahibi
   const msgs=s.messages.filter(m=>m.target===owner.id);assert.ok(msgs.some(m=>m.who===guest.id&&m.text.includes('KONUK YANIT')));
   assert.ok(s.tasks.every(t=>t.target===owner.id));
   guest.enabled=false;assert.throws(()=>office.start({...task(),id:'t3',title:'x',session:'S1',responder:guest.id},owner.id),/kapalı/);
+});
+test('Etkin yetki tek kaynaktan: bağımsız ajan tam yetki, takım üyesi kendi ayarıyla çalışır',async()=>{
+  const {runAccess}=require('../profiles.cjs');
+  const s=fresh(TMP_PROJECT),team=s.teams[0],[,,member,solo]=s.agents,turns=[];
+  team.members=team.members.filter(x=>x!==solo.id);
+  solo.access='read';solo.write=false;member.access='read';member.write=false;
+  assert.equal(runAccess(s,solo),'full');
+  assert.equal(runAccess(s,member),'read');
+  assert.equal(solo.access,'read','kayıtlı takım ayarı ezilmez (global ajan başka projede takımda olabilir)');
+  const office=new Office(s,()=>{},async agent=>{turns.push([agent.id,agent.access,agent.write]);return {text:'Tamamlandı'}});
+  await office.start({...task(),id:'solo-access'},solo.id);
+  await office.start({...task(),id:'member-access'},member.id);
+  assert.deepEqual(turns,[[solo.id,'full',true],[member.id,'read',false]]);
 });

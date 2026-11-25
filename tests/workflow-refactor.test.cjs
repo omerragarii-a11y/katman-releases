@@ -1,4 +1,5 @@
 const test=require('node:test');
+const {TMP_PROJECT}=require('./tmp-project.cjs');
 const assert=require('node:assert/strict');
 const {roleTemplates,wordCount,suggestAgentName,teamsOf,isTeamMember,effectiveRoleDefinition,agentProfile,hydrate}=require('../profiles.cjs');
 const {Office,fresh,buildSoloHandoffPackage}=require('../office.cjs');
@@ -23,7 +24,7 @@ test('suggestAgentName benzersiz isim önerir ve agentProfile mevcut access bilg
   const n1=suggestAgentName('lead',[],0);
   const n2=suggestAgentName('lead',[n1],0);
   assert.notEqual(n1,n2);
-  const s=fresh(process.cwd());
+  const s=fresh(TMP_PROJECT);
   const existing={id:'a1',name:'Ömer',role:'dev',access:'full',write:true,floor:1,engine:'codex',look:0,color:'#dc845c',disabled:[]};
   s.agents.push(existing);
   const updated=agentProfile(s,{id:'a1',name:'Ömer',role:'dev',description:'Özel not',roleDefinition:'Kendi rol metnim'},existing);
@@ -33,7 +34,7 @@ test('suggestAgentName benzersiz isim önerir ve agentProfile mevcut access bilg
 });
 
 test('Takım üyeliği ve bağımsız ajan ayrımı gerçek üyeliği izler',async()=>{
-  const s=fresh(process.cwd());
+  const s=fresh(TMP_PROJECT);
   const solo=agentProfile(s,{role:'dev',description:'Bağımsız not',roleDefinition:'Sadece bağımsız geliştirici olarak çalış.'},{id:'solo-omer',name:'Ömer',role:'dev',engine:'codex',floor:1,enabled:true,disabled:[]});
   s.agents.push(solo);
   assert.equal(isTeamMember(s,solo.id),false);
@@ -51,7 +52,7 @@ test('Takım üyeliği ve bağımsız ajan ayrımı gerçek üyeliği izler',asy
 });
 
 test('Takım içi tek ajan çalışması varsayılan bağımsızdır ve lidere tam devir paketi aktarılır',async()=>{
-  const s=fresh(process.cwd());
+  const s=fresh(TMP_PROJECT);
   const team=s.teams[0];
   const dev=s.agents.find(a=>a.id!==team.lead&&a.role==='dev');
   const qa=s.agents.find(a=>a.id!==team.lead&&a.role==='qa');
@@ -96,7 +97,7 @@ test('Takım içi tek ajan çalışması varsayılan bağımsızdır ve lidere t
 });
 
 test('NormalChatManager ajan/takım olmadan bağımsız CLI oturumu yürütür, model/efor değiştirir, kuyruk ve çatal destekler',async()=>{
-  const s=fresh(process.cwd());
+  const s=fresh(TMP_PROJECT);
   s.normalChats=[];
   const seen=[];
   const mgr=new NormalChatManager(()=>s,()=>{},async(agent,prompt,proj,signal,onActivity)=>{
@@ -170,7 +171,7 @@ test('UI yardımcıları (memberDisplay, sessionRows, çapraz ofis odaları) kur
   const {officeRooms,architecture,DESKS_SOLO}=await import('../ui/scene.js');
   assert.deepEqual(CHAT_MODES,['normal','individual','team']);
 
-  const s=fresh(process.cwd());
+  const s=fresh(TMP_PROJECT);
   const team=s.teams[0];
   const lead=s.agents.find(a=>a.id===team.lead);
   const solo=agentProfile(s,{role:'dev'},{id:'solo-1',name:'Ömer',role:'dev',engine:'codex',floor:1,enabled:true,disabled:[]});

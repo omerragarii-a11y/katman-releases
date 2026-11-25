@@ -1,4 +1,5 @@
 const test=require('node:test');
+const {TMP_PROJECT}=require('./tmp-project.cjs');
 const assert=require('node:assert/strict');
 const {testResult}=require('../engine.cjs');
 const {Office,fresh}=require('../office.cjs');
@@ -36,7 +37,7 @@ test('OpenCode tamamlanan bash çağrısının çıkışını okur',()=>{
 });
 
 test('verify son sonucu görevde tutar ve akışa adım ekler',()=>{
-  const office=new Office(fresh(process.cwd()),()=>{},async()=>({text:''}));
+  const office=new Office(fresh(TMP_PROJECT),()=>{},async()=>({text:''}));
   const task={id:'k1',status:'Yapılıyor'};office.s.tasks.push(task);
   office.verify('a1',task,{passed:false,command:'npm test'});
   assert.equal(task.verification.status,'failed');

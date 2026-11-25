@@ -4,9 +4,9 @@ import { notebook } from './notebook.js';
 import { applyPanels, flipPanel, panelOpen } from './panels.js';
 const NARROW_CHAT = 950; // chat.css @container eşiğiyle aynı
 import { bindContext, contextFor, chatContext, roster, trace, hydrateMessageImages, setActivityView } from './composer.js';
-import { memoryWindow, saveReply } from './memory.js';
+import { memoryWindow, saveReply, saveReportToMemory } from './memory.js';
 import { scope, manage, usage } from './sessions.js';
-import { chatView, liveDiff, changesDockHtml, collectSessionChanges } from './chat-view.js';
+import { chatView, composerLiveStripHtml, liveDiff, changesDockHtml, collectSessionChanges, formatRichReport } from './chat-view.js';
 import { normalChatView, normalStepsHtml, normalSummaryLiveHtml, normalInspectorHtml } from './normal-chat-view.js';
 import { sessionDirectory } from './session-directory.js';
 import { CHAT_MODES, NORMAL_TARGET, sessionKey, sessionRows, visibleRows, modeOf } from './session-list.js';
@@ -18,7 +18,7 @@ import { chatSettings } from './chat-settings.js';
 import { bindMentions, mentionTarget } from './mention.js';
 import { bindCommands, parseCommand, helpText } from './commands.js';
 import { applyMemberFilter } from './member-filter.js';
-import { stepCards, summaryLiveHtml, collectSteps } from './step-cards.js';
+import { stepCards, liveTimelineHtml, summaryLiveHtml, collectSteps } from './step-cards.js';
 import { bgTasksDockHtml } from './interleaved-stream.js';
 import { renderLiveSessionsPanel, renderOfficeFlowHtml, resetLiveCarouselState } from './office-live.js';
 import { initGlobalImageCopy } from './image-copy.js';
@@ -79,10 +79,30 @@ names.about = 'Hakkında';
 names.projects = 'Projeleri yönet';
 let s, page = 'office', floor = 1, mode = 'iso', scene, sceneKey = '', agentTab = 'people', mgmtQuery = '', chatId = '', selectedNormalId = '', timer, frame = 0, treeRel = '', filePreview = '', repoInfo, gitPreview = '', fileReq = 0, gitReq = 0, project = '', lastChat = '', lastNormalStruct = '', feedSeen = Number(localStorage.getItem('seen') || 0);
 let gitTab = 'changes', boardQuery = '', boardTarget = '', justDroppedId = '', recordsQuery = '', decisionFilter = 'all', pendingTermSession = '';
+const boardUi = { selectMode: false, selected: new Set() };
+function resetBoardSelection() { boardUi.selectMode = false; boardUi.selected.clear(); }
 let outdoorVisible = localStorage.getItem('campus-outside') !== 'off', campusWeather = localStorage.getItem('campus-weather') === 'rain' ? 'rain' : 'clear';
 let selectedTeam = '', focusedAgent = '';
 const draft = new Map(); const thumbCache = new Map(); const pendingThumbs = new Set();
 const getAgent = k => s.agents.find(a => a.id === k) || terminalAgentsOf(s).find(a => a.id === k);
+// Takım kartında o an çalışan tüm üyeler: lider listesindeki "Çalışıyor" maddelerinin sorumluları.
+const TEAM_ACTIVE_AVATARS = 3;
+const teamActiveHtml = (t, isRunning) => {
+  if (!isRunning) return '';
+  // Ajan id'siyle eşleşir; aynı adlı iki ajan karışmaz. assigneeId'siz eski kayıtlar adla eşleşir.
+  const seen = new Map();
+  for (const x of (t.todos?.items || [])) {
+    if (x.status !== 'in_progress' || !(x.assigneeId || x.assignee)) continue;
+    const agent = (x.assigneeId && s.agents.find(a => a.id === x.assigneeId)) || (!x.assigneeId ? s.agents.find(a => a.name === x.assignee) : null);
+    const key = agent?.id || x.assigneeId || 'name:' + x.assignee;
+    if (!seen.has(key)) seen.set(key, { agent, name: agent?.name || x.assignee || '' });
+  }
+  const active = [...seen.values()];
+  if (!active.length) return '';
+  const shown = active.filter(x => x.agent).slice(0, TEAM_ACTIVE_AVATARS);
+  const extra = active.length - shown.length;
+  return `<span class="taskcard-active" title="Şu an çalışan: ${esc(active.map(x => x.name).join(', '))}">${shown.map(x => avatar(x.agent)).join('')}${extra > 0 ? `<em>+${extra}</em>` : ''}</span>`;
+};
 const targetName = k => getAgent(k)?.name || s.teams.find(t => t.id === k)?.name || 'Atanmamış';
 const roleName = k => s.roles.find(r => r.id === k)?.name || 'Uzman';
 const toast = m => { clearTimeout(timer); $('#toast').textContent = m; timer = setTimeout(() => $('#toast').textContent = '', 4400) };
@@ -188,12 +208,12 @@ function go(p) {
   if (p === 'teams') { agentTab = 'teams'; p = 'agents' }
   if (!names[p]) return;
   if (page === 'chat' && $('#chatInput')) draft.set(chatKey(), $('#chatInput').value);
-  if (page !== p) { focusedAgent = ''; scene?.dispose(); scene = null; sceneKey = ''; resetLiveCarouselState(); }
+  if (page !== p) { resetBoardSelection(); focusedAgent = ''; scene?.dispose(); scene = null; sceneKey = ''; resetLiveCarouselState(); }
   page = p; render(true);
 }
 function apply(state) {
   if (!state?.agents) return;
-  if (project && state.project !== project) { endTermUI(); resetLiveCarouselState(); floor = 1; focusedAgent = ''; scene?.view(mode); chatId = ''; selectedNormalId = ''; lastNormalStruct = ''; soloMembers.clear(); soloConsultMap.clear(); treeRel = ''; gitTab = 'changes'; repoInfo = null; filePreview = ''; gitPreview = ''; draft.clear(); sceneKey = ''; if (page === 'files') setTimeout(() => loadTree('')); if (page === 'git') setTimeout(loadRepo) }
+  if (project && state.project !== project) { resetBoardSelection(); endTermUI(); resetLiveCarouselState(); floor = 1; focusedAgent = ''; scene?.view(mode); chatId = ''; selectedNormalId = ''; lastNormalStruct = ''; soloMembers.clear(); soloConsultMap.clear(); treeRel = ''; gitTab = 'changes'; repoInfo = null; filePreview = ''; gitPreview = ''; draft.clear(); sceneKey = ''; if (page === 'files') setTimeout(() => loadTree('')); if (page === 'git') setTimeout(loadRepo) }
   project = state.project; s = state; floor = Math.min(floor, s.floors.length) || 1;
   terminalWorkspace.setState(s);
   if (chatId === NORMAL_TARGET) {
@@ -565,14 +585,14 @@ const LANE_META = {
   'Bitti': { ico: 'circle-check', empty: 'Tamamlanan kart yok', hint: 'Biten görevler burada arşivlenir' },
   'Beklemede': { ico: 'circle-pause', empty: 'Bekleyen kart yok', hint: 'Duraklatılan işler buraya alınır' }
 };
-function board() {
-  const searchFocused = document.activeElement?.id === 'boardSearch';
-  const caret = searchFocused ? document.activeElement.selectionStart : 0;
-  const scrollMap = new Map([...document.querySelectorAll('.lane[data-lane] .lane-body')].map(el => [el.closest('[data-lane]').dataset.lane, el.scrollTop]));
+function isBoardTaskRunning(t) {
+  if (!t || !s) return false;
+  return (s.running || []).includes(t.id) || Boolean(t.normalChatId && (s.normalChatRunning || []).includes(t.normalChatId) && (s.normalChats || []).find(c => c.id === t.normalChatId)?.messages?.some(m => m.running && m.kanbanTaskId === t.id));
+}
+function visibleBoardTasks() {
   const q = boardQuery.trim().toLocaleLowerCase('tr');
-  const allTasks = s.tasks || [];
-  const isTaskRunning = t => s.running.includes(t.id) || Boolean(t.normalChatId && (s.normalChatRunning || []).includes(t.normalChatId) && (s.normalChats || []).find(c => c.id === t.normalChatId)?.messages?.some(m => m.running && m.kanbanTaskId === t.id));
-  const filtered = allTasks.filter(t => {
+  const allTasks = s?.tasks || [];
+  return allTasks.filter(t => {
     if (boardTarget === '__unassigned__' && (t.target || t.normalChatId)) return false;
     if (boardTarget && boardTarget !== '__unassigned__' && t.target !== boardTarget) return false;
     if (!q) return true;
@@ -580,11 +600,61 @@ function board() {
     const hay = [t.title, t.description, targetName(t.target), nc?.title || '', ...(t.files || []).map(f => f.name)].join(' ').toLocaleLowerCase('tr');
     return hay.includes(q);
   });
-  const runningCount = allTasks.filter(isTaskRunning).length;
+}
+function openBoardBulkDeleteModal() {
+  const visibleIds = new Set(visibleBoardTasks().map(t => t.id));
+  for (const id of [...boardUi.selected]) if (!visibleIds.has(id)) boardUi.selected.delete(id);
+  const ids = [...boardUi.selected];
+  if (!ids.length) return;
+  const tasksById = new Map((s?.tasks || []).map(t => [t.id, t]));
+  const runningSelected = ids.filter(id => { const t = tasksById.get(id); return t && isBoardTaskRunning(t); });
+  const deletableCount = ids.filter(id => { const t = tasksById.get(id); return t && !isBoardTaskRunning(t); }).length;
+  modal(
+    'Kartlar silinsin mi?',
+    `<div class="bodytext">${ids.length} kart silinsin mi? Çalışan kartlar atlanır. Sohbet ve rapor kayıtları korunur.</div>`,
+    btn('close', 'Vazgeç') + `<button type="submit" class="danger">${icon('trash-2')}Seçilenleri sil (${ids.length})</button>`,
+    async () => {
+      try {
+        apply(await api('deleteTasks', { ids }));
+        resetBoardSelection();
+        if (page === 'tasks') board();
+        if (runningSelected.length && deletableCount > 0) {
+          toast(`${deletableCount} kart silindi, ${runningSelected.length} çalışan kart atlandı.`);
+        } else if (runningSelected.length) {
+          toast(`${runningSelected.length} çalışan kart atlandı.`);
+        } else {
+          toast(`${deletableCount} kart silindi.`);
+        }
+      } catch (err) {
+        toast(errorMsg(err));
+      }
+    },
+    { glyph: 'trash-2' }
+  );
+}
+function board() {
+  const searchFocused = document.activeElement?.id === 'boardSearch';
+  const caret = searchFocused ? document.activeElement.selectionStart : 0;
+  const scrollMap = new Map([...document.querySelectorAll('.lane[data-lane] .lane-body')].map(el => [el.closest('[data-lane]').dataset.lane, el.scrollTop]));
+  const q = boardQuery.trim().toLocaleLowerCase('tr');
+  const allTasks = s.tasks || [];
+  const filtered = visibleBoardTasks();
+  const visibleIds = new Set(filtered.map(t => t.id));
+  for (const id of [...boardUi.selected]) if (!visibleIds.has(id)) boardUi.selected.delete(id);
+  const runningCount = allTasks.filter(isBoardTaskRunning).length;
+  const selectedCount = boardUi.selected.size;
   const assigneeOpts = '<option value="">Tüm atamalar</option><option value="__unassigned__"' + (boardTarget === '__unassigned__' ? ' selected' : '') + '>Atanmamış</option>' +
     (s.teams.length ? '<optgroup label="Takımlar">' + s.teams.map(t => option(t.id, t.name, boardTarget)).join('') + '</optgroup>' : '') +
     (s.agents.length ? '<optgroup label="Ajanlar">' + s.agents.map(a => option(a.id, a.name, boardTarget)).join('') + '</optgroup>' : '');
-  const bar = `<div class="board-bar">
+  const bulkControls = boardUi.selectMode
+    ? `<div class="board-bulk-bar" role="toolbar" aria-label="Toplu seçim araçları">
+        ${btn('boardSelectAll', 'Tümünü seç', 'check-check', 'mini board-bulk-btn', filtered.length ? '' : 'disabled')}
+        ${btn('boardClearSelection', 'Seçimi kaldır', 'square', 'mini board-bulk-btn', selectedCount ? '' : 'disabled')}
+        ${btn('boardDeleteSelected', `Seçilenleri sil (${selectedCount})`, 'trash-2', 'mini danger board-bulk-del', selectedCount ? '' : 'disabled')}
+        ${btn('boardSelectClose', 'Kapat', 'x', 'mini board-bulk-btn')}
+      </div>`
+    : btn('boardSelectMode', 'Seçim modu', 'check-square', 'board-select-btn');
+  const bar = `<div class="board-bar${boardUi.selectMode ? ' is-select-mode' : ''}">
     <div class="board-bar-left">
       <div class="board-search">${icon('search')}<input id="boardSearch" type="search" placeholder="Kartlarda ara…" value="${esc(boardQuery)}" aria-label="Kartlarda ara">${boardQuery ? btn('boardClearSearch', '', 'x', 'board-search-clear', 'aria-label="Aramayı temizle"') : ''}</div>
       <select id="boardTargetFilter" class="board-filter" aria-label="Atamaya göre filtrele">${assigneeOpts}</select>
@@ -593,12 +663,12 @@ function board() {
         ${runningCount ? '<span class="board-stat-pill is-live"><i class="dot"></i>' + runningCount + ' çalışıyor</span>' : ''}
       </div>
     </div>
-    <div class="board-bar-right">${btn('task', 'Yeni kart', 'plus', 'primary board-new-btn')}</div>
+    <div class="board-bar-right">${bulkControls}${btn('task', 'Yeni kart', 'plus', 'primary board-new-btn')}</div>
   </div>`;
   const renderCard = t => {
     const nc = t.normalChatId ? (s.normalChats || []).find(c => c.id === t.normalChatId) : null;
-    const isNormalRunning = Boolean(nc && (s.normalChatRunning || []).includes(nc.id) && (nc.messages || []).some(m => m.running && m.kanbanTaskId === t.id));
-    const isRunning = s.running.includes(t.id) || isNormalRunning;
+    const isRunning = isBoardTaskRunning(t);
+    const isSelected = boardUi.selected.has(t.id);
     const images = (t.files || []).filter(f => /\.(png|webp|jpe?g|gif)$/i.test(f.name));
     const photo = images[0];
     const titleStr = String(t.title || '').trim();
@@ -608,15 +678,16 @@ function board() {
     const assigneeHtml = agent
       ? `<span class="taskcard-assignee">${avatar(agent)}<span class="taskcard-assignee-name">${esc(agent.name)}</span></span>`
       : team
-        ? `<span class="taskcard-assignee"><span class="taskcard-assignee-ico">${icon('users')}</span><span class="taskcard-assignee-name">${esc(team.name)}</span></span>`
+        ? `<span class="taskcard-assignee"><span class="taskcard-assignee-ico">${icon('users')}</span><span class="taskcard-assignee-name">${esc(team.name)}</span>${teamActiveHtml(t, isRunning)}</span>`
         : nc
           ? `<span class="taskcard-assignee is-normal">${mark(nc.engine || 'claude')}<span class="taskcard-assignee-name">${esc(nc.title || 'Normal CLI')}</span></span>`
           : `<span class="taskcard-assignee is-unassigned"><span class="taskcard-assignee-name">Hedef yok</span></span>`;
-    const todoHtml = t.todos?.items?.length ? (() => { const { done, total } = todoProgress(t.todos.items); const pct = total ? Math.round(done / total * 100) : 0; return `<div class="taskcard-todos"><span class="taskcard-todos-bar"><i style="width:${pct}%"></i></span><span>${done}/${total}</span></div>` })() : '';
+    const todoHtml = t.todos?.items?.length ? (() => { const { done, total } = todoProgress(t.todos.items); const pct = total ? Math.round(done / total * 100) : 0; const failedCount = t.todos.items.filter(x => x.status === 'failed').length; return `<div class="taskcard-todos"><span class="taskcard-todos-bar"><i style="width:${pct}%"></i></span><span>${done}/${total}</span>${failedCount ? `<span class="taskcard-todos-fail" title="Hata veren iş sayısı">${icon('circle-alert')}${failedCount}</span>` : ''}</div>` })() : '';
     const fileCount = t.files?.length || 0, folderCount = t.folders?.length || 0;
     const mdName = t.markdownPath ? String(t.markdownPath).split(/[\\/]/).pop() : '';
     const tTime = t.created ? new Date(t.created).toLocaleDateString('tr-TR', { day: '2-digit', month: 'short' }) : '';
-    return `<button type="button" class="taskcard${isRunning ? ' is-running' : ''}${justDroppedId === t.id ? ' is-dropped' : ''}" data-action="task" ${idAttr(t.id)} draggable="${!isRunning}">
+    return `<button type="button" class="taskcard${isRunning ? ' is-running' : ''}${justDroppedId === t.id ? ' is-dropped' : ''}${isSelected ? ' is-selected' : ''}" data-action="task" ${idAttr(t.id)} aria-selected="${isSelected ? 'true' : 'false'}" draggable="${!isRunning}">
+      ${boardUi.selectMode ? `<span class="taskcard-check${isSelected ? ' is-checked' : ''}" aria-hidden="true">${isSelected ? icon('check') : ''}</span>` : ''}
       ${photo ? `<div class="taskcard-cover" hidden><img class="preview-img" data-thumb="${esc(photo.path)}" alt="${esc(photo.name)}">${images.length > 1 ? '<span class="taskcard-cover-count">' + icon('image') + images.length + '</span>' : ''}</div>` : ''}
       <div class="taskcard-head"><span class="taskcard-title">${esc(titleStr || 'Başlıksız görev')}</span>${isRunning ? '<span class="taskcard-live"><i class="dot"></i>Çalışıyor</span>' : ''}</div>
       ${showDesc ? '<span class="taskcard-desc">' + esc(descStr.slice(0, 140)) + '</span>' : ''}
@@ -641,7 +712,7 @@ function board() {
       </div>
     </section>`;
   }).join('');
-  $('#main').innerHTML = bar + '<div class="lanegrid">' + lanes + '</div>';
+  $('#main').innerHTML = bar + `<div class="lanegrid${boardUi.selectMode ? ' is-select-mode' : ''}">` + lanes + '</div>';
   justDroppedId = '';
   for (const [laneName, y] of scrollMap) { const b = document.querySelector(`.lane[data-lane="${laneName}"] .lane-body`); if (b) b.scrollTop = y }
   const searchEl = $('#boardSearch');
@@ -861,11 +932,17 @@ function openSessionDeleteModal(rowsToDelete, { all = false } = {}) {
     } catch (err) { toast(errorMsg(err)) }
   };
 }
+let lastDirectoryHtml = '';
 function refreshDirectory() {
   const old = $('#chatDirectory'); if (!old) return;
+  const nextHtml = directoryHtml();
+  if (nextHtml === lastDirectoryHtml && old.dataset.rendered === '1') return;
+  lastDirectoryHtml = nextHtml;
   const search = document.activeElement?.id === 'sessionSearch', caret = search ? document.activeElement.selectionStart : 0, menu = old.querySelector('.session-new')?.open, scroll = old.querySelector('.session-list')?.scrollTop || 0;
-  old.outerHTML = directoryHtml();
-  const dir = $('#chatDirectory'); if (menu) dir.querySelector('.session-new').open = true; dir.querySelector('.session-list').scrollTop = scroll;
+  old.outerHTML = nextHtml;
+  const dir = $('#chatDirectory'); if (!dir) return;
+  dir.dataset.rendered = '1';
+  if (menu) dir.querySelector('.session-new').open = true; dir.querySelector('.session-list').scrollTop = scroll;
   if (search) { const input = dir.querySelector('#sessionSearch'); input.focus(); input.setSelectionRange(caret, caret) }
   bindDirectory();
 }
@@ -1128,7 +1205,7 @@ function renderNormalChat(force) {
   const running = !!nc && (s.normalChatRunning || []).includes(nc.id);
   const doneMsgs = nc ? (nc.messages || []).filter(m => !m.running) : [];
   const liveMsg = nc ? (nc.messages || []).findLast(m => m.role === 'assistant' && m.running) : null;
-  const structKey = JSON.stringify([nc?.id || '', nc?.title, nc?.engine, nc?.model, nc?.effort, nc?.fast, nc?.webMode, nc?.cliMode, nc?.instruction, nc?.disabled || [], nc?.worktree, running, nc?.quotaWait?.until || 0, !!nc?.quotaWait?.checking, nc?.quotaWait?.tries || 0, nc?.bgWait?.since || 0, nc?.bgWait?.tries || 0, doneMsgs.length, doneMsgs.at(-1)?.id, doneMsgs.at(-1)?.text?.length, doneMsgs.at(-1)?.error, doneMsgs.at(-1)?.edited?.length || 0, (doneMsgs.at(-1)?.sessionChanges || []).map(c => `${c.name}:${c.add}:${c.del}`), (nc?.queue || []).map(q => q.id), list.length, Object.entries(s.engines || {}).map(([k, v]) => [k, v?.installed, v?.models?.length, v?.mcp?.length, v?.skills?.length, v?.plugins?.length])]);
+  const structKey = JSON.stringify([nc?.id || '', nc?.title, nc?.engine, nc?.model, nc?.effort, nc?.fast, nc?.webMode, nc?.cliMode, nc?.instruction, nc?.disabled || [], nc?.worktree, running, nc?.quotaWait?.until || 0, !!nc?.quotaWait?.checking, nc?.quotaWait?.tries || 0, nc?.bgWait?.since || 0, nc?.bgWait?.tries || 0, (nc?.messages || []).some(m => m.memoryPending), doneMsgs.length, doneMsgs.at(-1)?.id, doneMsgs.at(-1)?.text?.length, doneMsgs.at(-1)?.error, doneMsgs.at(-1)?.edited?.length || 0, (doneMsgs.at(-1)?.sessionChanges || []).map(c => `${c.name}:${c.add}:${c.del}`), (nc?.queue || []).map(q => [q.id, q.waitInfo?.holderRunId || '', (q.waitInfo?.files || []).join(',')]), list.length, Object.entries(s.engines || {}).map(([k, v]) => [k, v?.installed, v?.models?.length, v?.mcp?.length, v?.skills?.length, v?.plugins?.length])]);
   const memFootprintKey = Object.entries(s.engines || {}).map(([k, v]) => [k, (v?.footprint?.memoryFiles || []).reduce((a, f) => a + (f.bytes || 0), 0), v?.footprint?.skillsHeaderTokens || 0]);
   const liveKey = JSON.stringify([structKey, memFootprintKey, liveMsg?.steps?.length, liveMsg?.liveStatus?.text, liveMsg?.liveFocus?.text, liveMsg?.context?.updatedAt, nc?.lastContext?.updatedAt, nc?.compaction?.state, nc?.compaction?.count, nc?.compaction?.time, nc?.activeBg?.id, nc?.activeBg?.status, nc?.activeBg?.output?.length, (liveMsg?.todos?.items || []).map(t => [t.text, t.status]), (nc?.messages || []).map(m => [m.edited?.length, m.sessionChanges]), s.liveDiff?.time]);
   if (!force && lastNormalStruct === structKey && $('#normalComposer') && $('#normalComposer').dataset.normalId === (nc?.id || '')) {
@@ -1240,12 +1317,12 @@ function chat(force) {
   const lockedSolo = team ? soloMembers.get(key) || '' : '';
   const consultOn = team ? Boolean(soloConsultMap.get(key)) : false;
   const memFootprintKey = Object.entries(s.engines || {}).map(([ek, v]) => [ek, (v?.footprint?.memoryFiles || []).reduce((a, f) => a + (f.bytes || 0), 0), v?.footprint?.skillsHeaderTokens || 0]);
-  const k = JSON.stringify([chatId, session, lockedSolo, consultOn, memFootprintKey, s.sessions, view.feed.at(-1)?.id, view.reports.some(r => r.memoryPending), msgs.length, s.running, s.busy, s.decisions.map(d => d.status), s.reports.length, view.tasks.filter(t => t.target === chatId && (t.session || '') === (session || '') && !(view.running || []).includes(t.id)).slice(-3).map(t => [t.id, t.edited?.length || 0, (t.sessionChanges || []).map(c => `${c.name}:${c.add}:${c.del}`)]), s.tasks.filter(t => t.quotaWait || t.queued).map(t => [t.id, t.quotaWait?.until, !!t.quotaWait?.checking, t.quotaWait?.tries, t.queued, t.status]), s.agents.map(a => [a.name, a.model, a.engine, a.effort, a.enabled, a.disabled || [], a.look, a.color, a.gender, a.details]), s.teams]);
+  const k = JSON.stringify([chatId, session, lockedSolo, consultOn, memFootprintKey, s.sessions, view.feed.at(-1)?.id, view.reports.some(r => r.memoryPending), msgs.length, s.running, s.busy, s.decisions.map(d => d.status), s.reports.length, view.tasks.filter(t => t.target === chatId && (t.session || '') === (session || '') && !(view.running || []).includes(t.id)).slice(-3).map(t => [t.id, t.edited?.length || 0, (t.sessionChanges || []).map(c => `${c.name}:${c.add}:${c.del}`)]), s.tasks.filter(t => t.quotaWait || t.queued).map(t => [t.id, t.quotaWait?.until, !!t.quotaWait?.checking, t.quotaWait?.tries, t.queued, t.waitInfo?.holderRunId || '', (t.waitInfo?.files || []).join(','), t.status]), s.agents.map(a => [a.name, a.model, a.engine, a.effort, a.enabled, a.disabled || [], a.look, a.color, a.gender, a.details]), s.teams]);
   const activeTask = view.tasks.find(t => (view.running || []).includes(t.id) && t.target === chatId && (t.session || '') === (session || '')) || null;
   const activeTaskItems = activeTask ? collectSessionChanges([activeTask], view.project) : [];
   const isChatRunning = Boolean(busyRun(view, chatId) || Object.keys(view.busy || {}).length);
   const inspMember = team ? inspectorMembers.get(key) || '' : '';
-  if (!force && lastChat === k && $('#chatInput')) { const opened = $('#ctxTrace details')?.open; $('#ctxTrace').innerHTML = trace(view, chatId); if (opened === false && $('#ctxTrace details')) $('#ctxTrace details').open = false; $('#ctxRoster').innerHTML = roster(view, chatId, expanded); if ($('#ctxDiff')) $('#ctxDiff').innerHTML = liveDiff(view, Object.keys(view.busy || {}).length, activeTaskItems); if (inspectorTab === 'context' && $('#ctxContextPanel')) updateContextPanePreservingScroll($('#ctxContextPanel'), contextInspectorHtml(view, { mode: team ? 'team' : 'individual', target: chatId, session, selectedMember: inspMember })); const pctEl = $('#chatInspector .insp-tab-pct'); if (pctEl) pctEl.textContent = computeContextSnapshot(view, { mode: team ? 'team' : 'individual', target: chatId, session, selectedMember: inspMember }).usedPct + '%'; if ($('#chatChangesDock')) $('#chatChangesDock').innerHTML = changesDockHtml(view, { running: isChatRunning, items: activeTaskItems, open: changesDockOpen, scopeLabel: 'Aktif görev', id: 'live', compact: true }); refreshTodoDock({ view, target: chatId, session }); refreshBgDock({ activeTask }); if ($('#chatSummaryLive')) { const so = openTraceIds($('#chatSummaryLive')); $('#chatSummaryLive').innerHTML = summaryLiveHtml(view, chatId, session); restoreTraceIds($('#chatSummaryLive'), so); } if ($('#chatSteps')) { const so = stepsOpen(); const to = openTraceIds($('#chatSteps')); $('#chatSteps').innerHTML = stepCards(view, chatId, session); restoreSteps(so); restoreTraceIds($('#chatSteps'), to); } if ($('#chatQueue')) { $('#chatQueue').innerHTML = queueList(view, chatId, session, { open: queueDockOpen }); hydrateMessageImages($('#chatQueue')) } const sendWrap = $('.send-btn-group') || $('.conversation-send'); if (sendWrap) sendWrap.outerHTML = sendButton(!!busyRun(view, chatId), chatId); refreshDirectory(); return; }
+  if (!force && lastChat === k && $('#chatInput')) { const opened = $('#ctxTrace details')?.open; $('#ctxTrace').innerHTML = trace(view, chatId); if (opened === false && $('#ctxTrace details')) $('#ctxTrace details').open = false; $('#ctxRoster').innerHTML = roster(view, chatId, expanded); if ($('#ctxDiff')) $('#ctxDiff').innerHTML = liveDiff(view, Object.keys(view.busy || {}).length, activeTaskItems); if (inspectorTab === 'context' && $('#ctxContextPanel')) updateContextPanePreservingScroll($('#ctxContextPanel'), contextInspectorHtml(view, { mode: team ? 'team' : 'individual', target: chatId, session, selectedMember: inspMember })); const pctEl = $('#chatInspector .insp-tab-pct'); if (pctEl) pctEl.textContent = computeContextSnapshot(view, { mode: team ? 'team' : 'individual', target: chatId, session, selectedMember: inspMember }).usedPct + '%'; if ($('#chatChangesDock')) $('#chatChangesDock').innerHTML = changesDockHtml(view, { running: isChatRunning, items: activeTaskItems, open: changesDockOpen, scopeLabel: 'Aktif görev', id: 'live', compact: true }); const stripEl = $('#composerLiveStrip'); if (stripEl) { const nextStrip = composerLiveStripHtml(view, chatId, session); if (stripEl.innerHTML !== nextStrip) { stripEl.innerHTML = nextStrip; stripEl.classList.toggle('is-active', Boolean(nextStrip)); } } refreshTodoDock({ view, target: chatId, session }); refreshBgDock({ activeTask }); if ($('#chatSummaryLive')) { const so = openTraceIds($('#chatSummaryLive')); $('#chatSummaryLive').innerHTML = summaryLiveHtml(view, chatId, session); restoreTraceIds($('#chatSummaryLive'), so); } if ($('#chatSteps')) { const so = stepsOpen(); const to = openTraceIds($('#chatSteps')); $('#chatSteps').innerHTML = liveTimelineHtml(view, chatId, session, { formatText: formatRichReport }); restoreSteps(so); restoreTraceIds($('#chatSteps'), to); } if ($('#chatQueue')) { $('#chatQueue').innerHTML = queueList(view, chatId, session, { open: queueDockOpen }); hydrateMessageImages($('#chatQueue')) } const sendWrap = $('.send-btn-group') || $('.conversation-send'); if (sendWrap) sendWrap.outerHTML = sendButton(!!busyRun(view, chatId), chatId); refreshDirectory(); return; }
   const old = $('#chatInput'); if (old && old.dataset.key === key) draft.set(key, old.value);
   const oldLog = $('#chatLog'), wasBottom = !oldLog || oldLog.scrollHeight - oldLog.scrollTop - oldLog.clientHeight < 45, oldY = oldLog?.scrollTop || 0, focused = old && document.activeElement === old;
   lastChat = k; lastNormalStruct = ''; const so = stepsOpen();
@@ -2621,10 +2698,27 @@ async function dispatch(action, d) {
   if (action === 'chooseFloor') { focusedAgent = ''; scene?.view(mode); floor = Number(id); $('#modal').close(); return office() }
   if (action === 'removeFloor') { const n = Number(id), people = s.agents.filter(a => a.floor === n); modal('Kat silinsin mi?', esc(s.floors[n - 1]) + ' ofisten kaldırılacak.' + (people.length ? '<label class="field">Bu kattaki ajanları taşı<select name="to" required>' + s.floors.flatMap((v, i) => i + 1 !== n && s.agents.filter(a => a.floor === i + 1).length + people.length <= 40 ? [option(i + 1, v)] : []).join('') + '</select></label>' : ''), '<button class="danger" type="submit">Katı sil</button>', async f => { apply(await api('removeFloor', { floor: n, to: Number(f.get('to')) })) }); return }
   if (action === 'close') return $('#modal').close();
+  if (action === 'jobControl') {
+    const ask = { stop: ' işi durdurulsun mu? Lider kurtarma turunda karar verir.', retry: ' işi baştan yeniden başlatılsın mı?', skip: ' işi atlansın mı? Ekip bu iş olmadan devam eder.' }[d.op];
+    if (!ask || !confirm(d.job + ask)) return;
+    apply(await api('jobControl', { task: id, job: d.job, action: d.op })); toast('İşleme alındı: ' + d.job); return;
+  }
   if (action === 'planApprove') { const d = s.decisions.find(x => x.id === id && x.kind === 'plan' && x.status === 'Onay bekliyor'); if (d) apply(await api('planReview', { decision: d.id, task: d.task, action: 'approve' })); return }
-  if (['agent', 'role', 'team', 'floor', 'task', 'report', 'answer', 'plan', 'planReject'].includes(action)) return forms(action, s, id, floor, { after: () => { floor = s.floors.length + 1 } });
+  if (['agent', 'role', 'team', 'floor', 'task', 'report', 'answer', 'plan', 'planReject', 'leaderNote'].includes(action)) return forms(action, s, id, floor, { after: () => { floor = s.floors.length + 1 } });
   if (action === 'taskInLane') return forms('task', s, null, floor, { status: d.status });
   if (action === 'boardClearSearch') { boardQuery = ''; board(); $('#boardSearch')?.focus(); return }
+  if (action === 'boardSelectMode') { boardUi.selectMode = true; board(); return }
+  if (action === 'boardSelectClose') { resetBoardSelection(); board(); return }
+  if (action === 'boardSelectAll') {
+    const items = visibleBoardTasks();
+    boardUi.selected.clear();
+    for (const t of items) boardUi.selected.add(t.id);
+    if (items.length) boardUi.selectMode = true;
+    board();
+    return;
+  }
+  if (action === 'boardClearSelection') { boardUi.selected.clear(); board(); return }
+  if (action === 'boardDeleteSelected') { openBoardBulkDeleteModal(); return }
   if (action === 'assignedTask') { if (s.teams.find(t => t.id === id)?.workspace) apply(await api('openTeamProject', { id })); return forms('task', s, null, floor, { target: id }) }
   if (action === 'inspect') return inspectAgent(id);
   if (action === 'notifications') return notifications();
@@ -2935,6 +3029,10 @@ async function dispatch(action, d) {
     if (!m?.text) return;
     await navigator.clipboard.writeText(m.text); return toast('Yanıt kopyalandı.');
   }
+  if (action === 'normalReplyMemory') {
+    try { return await saveReportToMemory(s, { mode: 'normal', chatId: id, messageId: d.message }, toast) }
+    catch (err) { return toast(errorMsg(err)) }
+  }
   if (action === 'resetOffice') { focusedAgent = ''; if (mode === 'fps') mode = 'iso'; scene?.view(mode); $('.scene-wrap')?.classList.toggle('is-fps', false); return office() }
   if (action === 'iso' || action === 'top' || action === 'fps') {
     focusedAgent = '';
@@ -2955,7 +3053,7 @@ async function dispatch(action, d) {
   if (action === 'memoryInbox') return memoryWindow(s, 'pending');
   if (action === 'notebook') return notebook(s);
   if (action === 'memory') return memoryWindow(s);
-  if (action === 'replyCopy' || action === 'replyMemory') { const m = s.messages.find(v => v.id === id); if (!m) return; if (action === 'replyMemory') return saveReply(s, id); await navigator.clipboard.writeText(m.text); return toast('Yanıt kopyalandı.') }
+  if (action === 'replyCopy' || action === 'replyMemory') { const m = s.messages.find(v => v.id === id); if (!m) return; if (action === 'replyMemory') { try { return await saveReportToMemory(s, { mode: 'chat', messageId: id }, toast) } catch (err) { return toast(errorMsg(err)) } } await navigator.clipboard.writeText(m.text); return toast('Yanıt kopyalandı.') }
   if (action === 'sessions' && !chatId) return toast('Önce bir ajan veya takım oluştur.');
   if (action === 'sessions') return manage(s, chatId, sessionId(), async (next, deleted) => {
     const input = $('#chatInput');
@@ -3091,6 +3189,12 @@ async function dispatch(action, d) {
   if (action === 'replaySplash') { replaySplash(); return }
   if (action === 'assistantMiniOpen') { return assistantCtrl.openMiniMascot() }
 }
+document.addEventListener('change', async e => {
+  const el = e.target?.closest?.('[data-ccp]');
+  if (!el) return;
+  try { s = await api('compactionCheckpoint', { [el.dataset.ccp]: String(el.value || '').trim().slice(0, 120) }); render(); toast('Sıkıştırma hafıza ayarı kaydedildi.') }
+  catch (err) { toast(String(err?.message || err)) }
+});
 document.addEventListener('click', async e => {
   for (const pop of document.querySelectorAll('details[open].composer-permissions,details[open].chat-agent-pick,details[open].chat-recipient,details[open].team-target-pick,details[open].normal-model-picker,details[open].normal-cli-mode,details[open].session-new,details[open].term-profile-pop,#chatContext details[open]')) {
     if (!pop.contains(e.target)) pop.open = false;
@@ -3107,11 +3211,52 @@ document.addEventListener('click', async e => {
   }
   const b = e.target.closest('[data-action],[data-page]'); if (!b || b.disabled) return;
   b.closest('details.chat-agent-pick,details.team-target-pick,details.session-new,details.term-profile-pop')?.removeAttribute('open');
+  if (b.dataset.action === 'task' && b.classList.contains('taskcard') && b.dataset.id) {
+    if (boardUi.selectMode) {
+      e.preventDefault();
+      if (boardUi.selected.has(b.dataset.id)) boardUi.selected.delete(b.dataset.id);
+      else boardUi.selected.add(b.dataset.id);
+      board();
+      return;
+    }
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      boardUi.selectMode = true;
+      boardUi.selected.add(b.dataset.id);
+      board();
+      return;
+    }
+  }
   try { if (b.dataset.page) return go(b.dataset.page); await dispatch(b.dataset.action, b.dataset) } catch (err) { toast(errorMsg(err)) }
 });
 document.addEventListener('keydown', e => {
-  if (e.key !== 'Escape') return;
-  for (const pop of document.querySelectorAll('details[open].composer-permissions,details[open].chat-agent-pick,details[open].chat-recipient,details[open].team-target-pick,details[open].normal-model-picker,details[open].normal-cli-mode,details[open].session-new,#chatContext details[open]')) pop.open = false;
+  if (e.key === 'Escape') {
+    for (const pop of document.querySelectorAll('details[open].composer-permissions,details[open].chat-agent-pick,details[open].chat-recipient,details[open].team-target-pick,details[open].normal-model-picker,details[open].normal-cli-mode,details[open].session-new,#chatContext details[open]')) pop.open = false;
+  }
+  if (page !== 'tasks' || $('#modal')?.open) return;
+  const target = e.target;
+  const inEditable = Boolean(target && (target.matches?.('input, textarea, select') || target.isContentEditable || target.closest?.('[contenteditable="true"], [contenteditable=""]')));
+  if (inEditable) return;
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'a') {
+    e.preventDefault();
+    const items = visibleBoardTasks();
+    boardUi.selected.clear();
+    if (!items.length) { board(); return; }
+    boardUi.selectMode = true;
+    for (const t of items) boardUi.selected.add(t.id);
+    board();
+    return;
+  }
+  if (e.key === 'Escape' && (boardUi.selectMode || boardUi.selected.size)) {
+    e.preventDefault();
+    resetBoardSelection();
+    board();
+    return;
+  }
+  if (e.key === 'Delete' && boardUi.selected.size) {
+    e.preventDefault();
+    openBoardBulkDeleteModal();
+  }
 });
 document.addEventListener('dragstart', e => {
   const c = e.target.closest('.taskcard');

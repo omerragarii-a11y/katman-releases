@@ -276,3 +276,11 @@ test('bulkIndex seçili araçları otomatik bağlayıp proje kökünde toplu ind
   process.env.PATH=oldPath;
  }
 });
+
+test('pip PATH listesi junction/symlink klasörleri atlar (WinError 448)',()=>{
+  const base=tmp('katman-pip-'),real=path.join(base,'real'),link=path.join(base,'link'),missing=path.join(base,'yok');
+  fs.mkdirSync(real);
+  fs.symlinkSync(real,link,isWin?'junction':'dir');
+  const out=tools.pipPath([real,link,'',missing].join(path.delimiter)).split(path.delimiter);
+  assert.deepEqual(out,[real,missing]);
+});

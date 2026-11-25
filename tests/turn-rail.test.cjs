@@ -84,4 +84,25 @@ test('Normal CLI, Bireysel ve Ekip görünümlerinde nokta şeridi ve hedef çap
   assert.match(nHtml, /id="turnRail"/);
   assert.match(nHtml, /data-turn-anchor="turn-nm1"/);
   assert.match(nHtml, /data-turn-anchor="turn-nm3"/);
+
+  // Yapay zeka raporlarına da gidilebilmeli: rapor işareti ile rapor kartı çapası eşleşir.
+  assert.match(cHtml, /data-turn-kind="report" data-turn-jump="reply-cm2"/);
+  assert.match(cHtml, /data-turn-anchor="reply-cm4"/);
+  assert.match(nHtml, /data-turn-kind="report" data-turn-jump="reply-nm4"/);
+  assert.match(nHtml, /data-turn-anchor="reply-nm2"/);
+});
+
+test('Yanıtı süren veya olmayan turda rapor işareti yerine boşluk konur', async () => {
+  const { normalChatTurns, turnRailHtml } = await loadRail();
+  const turns = normalChatTurns([
+    { id: 'a', role: 'user', text: 'Bir' },
+    { id: 'b', role: 'assistant', text: 'Tamam' },
+    { id: 'c', role: 'user', text: 'İki' },
+    { id: 'd', role: 'assistant', text: '', running: true }
+  ]);
+  assert.equal(turns[0].replyId, 'reply-b');
+  assert.equal(turns[1].replyId, '');
+  const html = turnRailHtml(turns);
+  assert.equal((html.match(/is-report/g) || []).length, 1);
+  assert.match(html, /turn-rail-spacer/);
 });

@@ -287,6 +287,69 @@ export function collectLiveSessions(s, now = Date.now()) {
     });
   }
 
+  // 5) Ortak klasör yazma kilidi bekleyen oturumlar (Normal CLI, Bireysel, Ekip)
+  for (const task of tasks) {
+    if (!task.queued || task.waitInfo?.reason !== 'workdir-busy') continue;
+    const team = teamById.get(task.target) || null;
+    const soloAgent = !team ? (agentById.get(task.target) || null) : null;
+    if (!team && !soloAgent) continue;
+    const mode = team ? 'team' : 'individual';
+    const sessionId = task.session || '';
+    const key = `${mode}:${task.target}:${sessionId}`;
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    const primary = team ? (agentById.get(task.soloAgent || task.mention || team.lead) || null) : soloAgent;
+    const w = task.waitInfo;
+    const holder = [w.holderSession || 'Başka oturum', w.files?.length ? w.files.slice(0, 2).join(', ') : ''].filter(Boolean).join(' · ');
+    items.push({
+      key,
+      mode,
+      ...MODE_META[mode],
+      target: task.target,
+      sessionId,
+      sessionName: sessionTitleFor(s, task.target, sessionId, task),
+      subtitle: 'Bekliyor · ' + holder,
+      taskTitle: task.title || '',
+      primaryAgent: primary,
+      activeAgents: primary ? [primary] : [],
+      activeCount: 1,
+      engine: primary?.engine || '',
+      status: { id: 'wait', text: 'Yazma kilidi bekleniyor', icon: 'lock', anim: 'none' },
+      fileHint: w.files?.[0] || '',
+      since: Number(task.queued) || now,
+      waiting: true,
+      action: 'openSession'
+    });
+  }
+  for (const chat of s.normalChats || []) {
+    const waitingItem = (chat.queue || []).find(q => q.waitInfo?.reason === 'workdir-busy');
+    if (!waitingItem) continue;
+    const key = `normal:${chat.id}`;
+    if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    const w = waitingItem.waitInfo;
+    const holder = [w.holderSession || 'Başka oturum', w.files?.length ? w.files.slice(0, 2).join(', ') : ''].filter(Boolean).join(' · ');
+    items.push({
+      key,
+      mode: 'normal',
+      ...MODE_META.normal,
+      target: NORMAL_TARGET,
+      sessionId: chat.id,
+      sessionName: chat.title || 'Yeni sohbet',
+      subtitle: 'Bekliyor · ' + holder,
+      taskTitle: '',
+      primaryAgent: null,
+      activeAgents: [],
+      activeCount: 1,
+      engine: chat.engine || 'codex',
+      status: { id: 'wait', text: 'Yazma kilidi bekleniyor', icon: 'lock', anim: 'none' },
+      fileHint: w.files?.[0] || '',
+      since: Number(waitingItem.time) || now,
+      waiting: true,
+      action: 'openSession'
+    });
+  }
+
   // Kararlı sıralama: başlangıç zamanı artan, eşitse key ile deterministik (yeni oturum gelince kartlar zıplamaz).
   return items.sort((a, b) => (a.since - b.since) || a.key.localeCompare(b.key));
 }

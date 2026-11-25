@@ -6,7 +6,7 @@ const path=require('node:path');
 const root=path.join(__dirname,'..');
 const packaged=()=>{
   const src=fs.readFileSync(path.join(root,'package.cjs'),'utf8');
-  const list=src.match(/for\(const f of \[([^\]]+)\]\)copy/);
+  const list=src.match(/for\s*\(\s*const f of\s*\[([^\]]+)\]\s*\)\s*copy\(/);
   assert.ok(list,'package.cjs dosya listesi bulunamadı');
   return new Set([...list[1].matchAll(/'([^']+)'/g)].map(m=>m[1]));
 };

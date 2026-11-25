@@ -194,6 +194,8 @@ body.dir-closed.insp-closed .application .conversation-grid{grid-template-column
 .queue-list ol{list-style:none;margin:0;padding:0;display:grid;gap:4px}
 .queue-item{display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:8px;background:var(--panel);font-size:12.5px}
 .queue-item .ico{opacity:.6;flex-shrink:0}
+.queue-wait-reason{display:flex;align-items:center;gap:5px;margin-top:3px;font-size:11px;color:var(--warn,#eab308);opacity:.92}
+.queue-wait-reason .ico{width:12px;height:12px;opacity:.9}
 .queue-pos{min-width:18px;height:18px;border-radius:9px;background:var(--line);display:inline-grid;place-items:center;font-size:11px;flex-shrink:0}
 .queue-text{flex:1;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink)}
 @keyframes queue-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
@@ -211,3 +213,8 @@ body.dir-closed.insp-closed .application .conversation-grid{grid-template-column
 .quota-count{font-variant-numeric:tabular-nums;font-weight:600;padding:3px 8px;border-radius:999px;background:#3a2f15;border:1px solid #8a6d2b;color:#ffd77a;white-space:nowrap}
 .work-resume.ghost{background:transparent;border-color:#5b5040;color:#d8cbb0}
 .work-resume.ghost:hover{background:#332a1a}
+/* Takım bütçe göstergesi (tur / maliyet sınırı) */
+.chat-budget-pill{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap;border:1px solid #4a4236;color:#d8cbb0;background:#2a241b}
+.chat-budget-pill .ico{width:13px;height:13px}
+.chat-budget-pill.is-warn{background:#3a2f15;border-color:#8a6d2b;color:#ffd77a}
+.chat-budget-pill.is-full{background:#3a1b18;border-color:#9a3c33;color:#ffb3a8}

@@ -149,6 +149,61 @@ main.is-board{
 .board-new-btn:active{transform:translateY(0) scale(.98)}
 .board-new-btn .ico{width:15px;height:15px}
 
+/* Toplu seçim modu araç çubuğu */
+.board-select-btn{
+  height:36px;
+  padding:0 12px;
+  border-radius:10px;
+  background:#1c221d;
+  border:1px solid #303a32;
+  color:#cfd9ca;
+  font-size:12.5px;
+  font-weight:560;
+  transition:border-color .16s,background .16s,color .16s;
+}
+.board-select-btn:hover{
+  border-color:color-mix(in srgb,var(--lime) 48%,#48574a);
+  background:#222b23;
+  color:var(--ink);
+}
+.board-select-btn .ico{width:14px;height:14px}
+
+.board-bulk-bar{
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  padding:3px 6px;
+  border-radius:10px;
+  background:#1a221b;
+  border:1px solid color-mix(in srgb,var(--lime) 34%,#303a32);
+  box-shadow:0 4px 14px rgba(4,8,5,.25);
+}
+.board-bulk-btn{
+  height:28px;
+  padding:0 9px;
+  border-radius:7px;
+  background:#222b23;
+  border:1px solid #334035;
+  color:#d7e2d2;
+  font-size:12px;
+}
+.board-bulk-btn:hover:not(:disabled){
+  background:#29352b;
+  border-color:#4b5e4e;
+  color:var(--ink);
+}
+.board-bulk-del{
+  height:28px;
+  padding:0 10px;
+  border-radius:7px;
+  font-size:12px;
+  font-weight:600;
+}
+.board-bulk-bar button:disabled{
+  opacity:.42;
+  cursor:not-allowed;
+}
+
 /* ==========================================================================
    Kanban Sütun Izgarası
    ========================================================================== */
@@ -398,6 +453,50 @@ main.is-board .lane .taskcard.is-dropped{
   animation:card-land .32s cubic-bezier(.16,1,.3,1);
 }
 
+/* Toplu seçim: seçili kart vurgusu ve köşe seçim kutusu */
+main.is-board .lanegrid.is-select-mode .taskcard-head{
+  padding-right:26px;
+}
+main.is-board .lane .taskcard.is-selected{
+  border-color:color-mix(in srgb,var(--lime) 74%,#5a7342);
+  background:linear-gradient(160deg,color-mix(in srgb,var(--lime) 12%,#242c25) 0%,color-mix(in srgb,var(--lime) 6%,#1e241f) 100%);
+  box-shadow:0 0 0 1px color-mix(in srgb,var(--lime) 38%,transparent),0 8px 22px rgba(4,8,5,.34);
+}
+main.is-board .lane .taskcard.is-selected::before{
+  opacity:1;
+  background:var(--lime);
+  top:0;
+  bottom:0;
+}
+.taskcard-check{
+  position:absolute;
+  top:9px;
+  right:9px;
+  z-index:3;
+  width:18px;
+  height:18px;
+  border-radius:6px;
+  display:grid;
+  place-items:center;
+  background:rgba(20,26,21,.86);
+  border:1.5px solid #4d5f50;
+  color:#131a12;
+  pointer-events:none;
+  transition:background .14s ease,border-color .14s ease,transform .14s ease;
+}
+.taskcard:hover .taskcard-check{
+  border-color:color-mix(in srgb,var(--lime) 68%,#6a7f6d);
+}
+.taskcard-check.is-checked{
+  background:var(--lime);
+  border-color:var(--lime);
+  box-shadow:0 2px 8px color-mix(in srgb,var(--lime) 36%,transparent);
+}
+.taskcard-check .ico{
+  width:12px;
+  height:12px;
+}
+
 /* Kart görsel kapağı */
 .taskcard-cover{
   position:relative;
@@ -572,6 +671,13 @@ main.is-board .lane .taskcard.is-dropped{
   flex-shrink:0;
 }
 .taskcard-assignee-ico .ico{width:11px;height:11px}
+/* Takım kartında aynı anda çalışan üyeler: üst üste binen küçük avatarlar */
+.taskcard-active{display:inline-flex;align-items:center;flex-shrink:0;margin-left:2px}
+.taskcard-active .avatar{width:17px;height:17px;margin-left:-5px;box-shadow:0 0 0 1.5px #2a332b,0 0 0 2.5px rgba(210,244,122,.55)}
+.taskcard-active .avatar:first-child{margin-left:0}
+.taskcard-active em{font-style:normal;font-family:var(--mono);font-size:10px;color:#b8c6b4;margin-left:3px}
+.taskcard-todos-fail{display:inline-flex;align-items:center;gap:2px;color:#ef7d68;font-family:var(--mono)}
+.taskcard-todos-fail .ico{width:11px;height:11px}
 .taskcard-assignee-name{
   overflow:hidden;
   text-overflow:ellipsis;

@@ -1,4 +1,5 @@
 const test = require('node:test');
+const {TMP_PROJECT}=require('./tmp-project.cjs');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -9,7 +10,7 @@ async function loadKanbanDest() {
 }
 
 test('NormalChatManager: send preserves kanbanTaskId on reply and triggers onTurnStart / onTurnEnd', async () => {
-  const state = { project: process.cwd(), normalChats: [] };
+  const state = { project: TMP_PROJECT, normalChats: [] };
   let startTaskId = '';
   let endTaskId = '';
   let endError = 'unset';
@@ -34,7 +35,7 @@ test('NormalChatManager: send preserves kanbanTaskId on reply and triggers onTur
 });
 
 test('NormalChatManager: queued Kanban task keeps kanbanTaskId when drained', async () => {
-  const state = { project: process.cwd(), normalChats: [] };
+  const state = { project: TMP_PROJECT, normalChats: [] };
   let releaseFirst;
   const startedIds = [];
   const endedIds = [];

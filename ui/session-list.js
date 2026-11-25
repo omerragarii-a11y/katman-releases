@@ -26,13 +26,55 @@ function statusOf(s,tasks){
   return last.status==='Bitti'?'done':'idle';
 }
 
+const LIVE_KIND_SHORT={
+  'yazıyor':'Kod düzenliyor',
+  'düzenleme':'Kod düzenliyor',
+  'okuyor':'Dosya okuyor',
+  'okuma':'Dosya okuyor',
+  'arama':'Arıyor',
+  'komut':'Komut çalıştırıyor',
+  'test':'Test çalıştırıyor',
+  'düşünüyor':'Düşünüyor',
+  'düşünme':'Düşünüyor',
+  'plan':'Plan hazırlıyor',
+  'web':'Web arıyor'
+};
+
+function liveSummaryFor(s,target,tasks){
+  const taskIds=new Set(tasks.map(t=>t.id));
+  const active=Object.entries(s.busy||{}).filter(([,b])=>b&&taskIds.has(b.task));
+  if(!active.length)return '';
+  const team=(s.teams||[]).find(t=>t.id===target);
+  const labelOf=agentId=>{
+    const a=(s.agents||[]).find(x=>x.id===agentId);
+    if(!a)return 'Ajan';
+    if(team){
+      const roleId=team.memberRoles?.[a.id]||a.role;
+      const role=(s.roles||[]).find(r=>r.id===roleId);
+      return role?.name||a.name;
+    }
+    return a.name;
+  };
+  if(active.length===1){
+    const [agentId,b]=active[0];
+    const live=s.live?.[agentId];
+    const act=String(live?.focus||'').trim()||LIVE_KIND_SHORT[live?.kind]||String(b.stage||'Çalışıyor').trim();
+    return `${labelOf(agentId)} · ${act.slice(0,36)}`;
+  }
+  const names=active.slice(0,2).map(([id])=>labelOf(id)).join(', ');
+  const extra=active.length>2?` +${active.length-2}`:'';
+  return `${names}${extra} · çalışıyor`;
+}
+
 function rowFor(s,target,entry,targetName,extra={}){
   const id=entry?.id||'';
   const tasks=s.tasks.filter(t=>t.target===target&&(t.session||'')===id);
   const messages=s.messages.filter(m=>m.target===target&&sessionOf(s,m)===id);
   const updated=Math.max(0,...messages.map(m=>m.time||0),...tasks.map(t=>t.created||0));
+  const status=statusOf(s,tasks);
+  const liveText=status==='running'?liveSummaryFor(s,target,tasks):'';
   return {key:sessionKey(target,id),target,id,name:entry?.name||GENERAL_NAME,targetName,pinned:!!entry?.pinned,
-    status:statusOf(s,tasks),updated,count:messages.length,stored:!!entry,...extra};
+    status,liveText,updated,count:messages.length,stored:!!entry,...extra};
 }
 
 function normalRows(s){
@@ -40,6 +82,9 @@ function normalRows(s){
   return (s?.normalChats||[]).map(c=>{
     const last=(c.messages||[]).at(-1);
     const status=running.has(c.id)||last?.running?'running':last?.error?'error':last?.role==='assistant'?'done':'idle';
+    const liveText=status==='running'
+      ?(String(last?.liveFocus?.text||'').trim()||LIVE_KIND_SHORT[last?.liveStatus?.kind]||'Çalışıyor').slice(0,40)
+      :'';
     const provider=ENGINE_LABELS[c.engine]||c.engine||'CLI';
     const targetName=provider+(c.model?' · '+c.model:'');
     return {
@@ -54,6 +99,7 @@ function normalRows(s){
       effort:c.effort||'',
       pinned:!!c.pinned,
       status,
+      liveText,
       updated:Number(c.updatedAt)||Number(c.createdAt)||0,
       count:(c.messages||[]).length,
       stored:true

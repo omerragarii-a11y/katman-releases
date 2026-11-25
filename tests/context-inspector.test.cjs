@@ -287,3 +287,18 @@ test('computeCacheWarmth sıcaklık eşiklerini doğru hesaplar ve tekil/ekip mo
   const css = fs.readFileSync(path.resolve(__dirname, '../ui/chat-studio.css'), 'utf8');
   assert.match(css, /main\.is-chat\s+\.chat-inspector\s*>\s*\.insp-pane[\s\S]*overflow-y:\s*auto/);
 });
+
+test('Bağlam denetçisi yetkiyi çalışma zamanıyla aynı kuralla gösterir (bağımsız ajan tam erişim)', async () => {
+  const { computeContextSnapshot } = await loadCtx();
+  const state = {
+    project: 'C:\proj\katman', projects: [], engines: {}, roles: [],
+    agents: [
+      { id: 'solo', name: 'Solo', engine: 'claude', access: 'read' },
+      { id: 'm1', name: 'Üye', engine: 'claude', access: 'read' }
+    ],
+    teams: [{ id: 't1', name: 'Ekip', lead: 'm1', members: ['m1'] }],
+    sessions: [], messages: [], feed: [], busy: {}, running: []
+  };
+  assert.equal(computeContextSnapshot(state, { mode: 'agent', target: 'solo' }).accessLabel, 'Tam erişim');
+  assert.equal(computeContextSnapshot(state, { mode: 'team', target: 't1' }).accessLabel, 'Salt okunur');
+});

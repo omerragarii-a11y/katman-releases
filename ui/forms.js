@@ -55,6 +55,13 @@ function planRejectForm(s,id){
   const body=`<div class="bodytext">${esc(d.title)}</div>${label('Lidere not (neyi değiştirsin?)',area('note','','rows="3" maxlength="4000" autofocus placeholder="Boş bırakırsan lider planı yeniden düşünür"'))}`;
   return modal('Planı reddet',body,`<button class="danger" type="submit">${icon('x')}Reddet ve yeniden planlat</button>`,f=>api('planReview',{decision:d.id,task:d.task,action:'reject',note:String(f.get('note')||'')}),{glyph:'list-x'});
 }
+function leaderNoteForm(s,id){
+  const task=s.tasks.find(t=>t.id===id);
+  if(!task?.teamRun||!(s.running||[]).includes(id))return modal('Lidere not','<div class="bodytext">Bu görevde çalışan bir ekip yok.</div>',btn('close','Kapat'));
+  const sent=(task.teamRun.userNotes||[]).map(n=>`<li>${esc(n)}</li>`).join('');
+  const body=`<div class="bodytext">Ekip durmadan devam eder. Not, sıradaki işlerin talimatına ve liderin son incelemesine eklenir; şu an çalışan iş notu görmez.</div>${sent?`<div class="bodytext"><b>Gönderilen notlar</b><ul>${sent}</ul></div>`:''}${label('Not',area('text','','rows="3" maxlength="1000" required autofocus placeholder="Örn: API yanıtlarında Türkçe hata mesajı kullanın"'))}`;
+  return modal('Lidere not',body,`<button type="submit">${icon('send')}Notu ilet</button>`,f=>api('leaderNote',{task:id,text:String(f.get('text')||'')}),{glyph:'message-square-plus'});
+}
 function planForm(s,id){
   const d=s.decisions.find(x=>x.id===id&&x.kind==='plan'&&x.status==='Onay bekliyor');
   if(!d)return modal('Plan','<div class="bodytext">Bu plan artık onay beklemiyor.</div>',btn('close','Kapat'));
@@ -66,6 +73,24 @@ function planForm(s,id){
   const foot=`<button type="submit" value="reject" formnovalidate>${icon('x')}Reddet</button><button type="submit" value="edit">${icon('pencil')}Düzenlemeyle onayla</button><button class="primary" type="submit" value="approve">${icon('check')}Onayla</button>`;
   const jobsOf=f=>d.jobs.map((_,i)=>({id:f.get('id'+i),agent:f.get('agent'+i),task:String(f.get('task'+i)||'').trim(),after:String(f.get('after'+i)||'').split(',').map(x=>x.trim()).filter(Boolean)}));
   return modal('Plan onayı',body,foot,(f,action)=>api('planReview',{decision:d.id,task:d.task,action:action||'approve',jobs:action==='edit'?jobsOf(f):undefined,note:action==='reject'?String(f.get('note')||''):undefined}),{glyph:'list-checks'});
+}
+// Ajan sorusu: bağlam, hazır seçenekler (tek tık yanıt) ve takımda "Lider karar versin".
+function answerForm(s,id){
+  const d=s.decisions.find(x=>x.id===id&&x.status==='Yanıt bekleniyor');
+  if(!d)return modal('Ajanın sorusu','<div class="bodytext">Bu soru artık yanıt beklemiyor.</div>',btn('close','Kapat'));
+  const opts=Array.isArray(d.options)?d.options:[];
+  const asker=s.agents.find(a=>a.id===d.agent)?.name||'Ajan';
+  const choices=opts.length?`<div class="answer-options" role="group" aria-label="Hazır yanıtlar">${opts.map((o,i)=>`<button type="submit" class="answer-option" value="opt:${i}" formnovalidate>${esc(o)}</button>`).join('')}</div>`:'';
+  const left=d.autoDelegateAt?Math.max(1,Math.ceil((d.autoDelegateAt-Date.now())/60000)):0;
+  const autoNote=left?`<small>Yanıt gelmezse yaklaşık ${left} dk sonra lider karar verecek.</small>`:'';
+  const body=`<div class="fields"><small>${esc(asker)} soruyor · ${stamp(d.time)}${d.context?' · '+esc(d.context):''}</small><div class="bodytext">${esc(d.title)}</div>${autoNote}${choices}${label('Ya da kendi yanıtın',area('text','','rows="3" maxlength="10000" autofocus'))}</div>`;
+  const foot=(d.canDelegate?`<button type="submit" value="delegate" formnovalidate>${icon('crown')}Lider karar versin</button>`:'')+saveButton('Yanıtla ve devam et');
+  return modal('Ajanın sorusu',body,foot,(f,value)=>{
+    if(value==='delegate')return api('delegateQuestion',{id});
+    const text=value?.startsWith('opt:')?opts[Number(value.slice(4))]:String(f.get('text')||'').trim();
+    if(!text)throw Error('Bir seçenek seç ya da yanıtını yaz.');
+    return api('answer',{id,text});
+  },{glyph:'message-circle-question'});
 }
 const saveButton=(text='Kaydet')=>`<button class="primary" type="submit">${icon('check')}${text}</button>`;
 export const targets=(s,id)=>'<option value="">Atama seç</option><optgroup label="Takımlar">'+s.teams.map(t=>option(t.id,t.name,id)).join('')+'</optgroup><optgroup label="Bağımsız ajanlar">'+s.agents.filter(a=>(!teamOf(s,a.id)||a.id===id)&&(a.enabled||a.id===id)).map(a=>option(a.id,memberDisplay(s,a).independentLabel,id)).join('')+'</optgroup>';
@@ -1224,13 +1249,13 @@ export function forms(action,s,id,floor,extra={}){
     modal(t.id?'Takımı düzenle':'Mevcut ajanlarla takım kur',`<div class="fields">${label('Takım adı',input('name',t.name,'required autofocus placeholder="Takımın adı"'))}${label('Takım açıklaması',area('description',t.description,'rows="2" maxlength="4000" placeholder="Ekibin çalışma amacı"'))}
       <div class="two-fields">${label('Kapsam',select('scope',option('project','Bu proje',t.scope||'project')+option('global','Global · Tüm projeler',t.scope)))}${label('Ofis katı',select('teamFloor',s.floors.map((name,i)=>option(i+1,name,t.floor||s.agents.find(a=>a.id===t.lead)?.floor||floor||1)).join('')))}</div>
       <div class="two-fields">${label('Takım projesi',select('teamProject',option('','Aktif proje',t.workspace)+(s.projects||[]).map(p=>option(p.id,p.name,t.workspace)).join('')))}${label('Takım lideri',select('lead',s.agents.map(a=>option(a.id,memberDisplay(s,a).independentLabel,t.lead)).join('')))}</div>
-      <details class="caps"><summary>Yönlendirme ve bütçe</summary><div class="fields"><div class="two-fields">${label('En fazla görev adımı',input('steps',t.limits?.steps??12,'type="number" min="1" max="30"'))}${label('En fazla model turu',input('turns',t.limits?.turns??'','type="number" min="1" max="300" placeholder="Sınırsız"'))}</div><div class="two-fields">${label('QA düzeltme denemesi',input('reviews',t.limits?.reviews??2,'type="number" min="0" max="10"'))}${label('Bildirilen maliyet sınırı ($)',input('cost',t.limits?.cost??'','type="number" min="0.01" max="1000" step="0.01" placeholder="Sınırsız"'))}</div><div class="two-fields">${label('En fazla eş zamanlı iş',input('maxParallel',t.limits?.maxParallel??3,'type="number" min="1" max="8"'))}${label('İş başına süre sınırı (dk)',input('jobMinutes',t.limits?.jobMinutes??'','type="number" min="1" max="240" placeholder="Sınırsız"'))}</div>${chk('parallel','Bağımsız işleri paralel çalıştır',t.limits?.parallel!==false)}<small>Maliyet sınırı sağlayıcı yanıtındaki tutar geldikten sonra uygulanır.</small></div></details>
+      <details class="caps"><summary>Yönlendirme ve bütçe</summary><div class="fields"><div class="two-fields">${label('En fazla görev adımı',input('steps',t.limits?.steps??12,'type="number" min="1" max="30"'))}${label('En fazla model turu',input('turns',t.limits?.turns??'','type="number" min="1" max="300" placeholder="Sınırsız"'))}</div><div class="two-fields">${label('QA düzeltme denemesi',input('reviews',t.limits?.reviews??2,'type="number" min="0" max="10"'))}${label('Bildirilen maliyet sınırı ($)',input('cost',t.limits?.cost??'','type="number" min="0.01" max="1000" step="0.01" placeholder="Sınırsız"'))}</div><div class="two-fields">${label('En fazla eş zamanlı iş',input('maxParallel',t.limits?.maxParallel??3,'type="number" min="1" max="8"'))}${label('İş başına süre sınırı (dk)',input('jobMinutes',t.limits?.jobMinutes??'','type="number" min="1" max="240" placeholder="Sınırsız"'))}</div><div class="two-fields">${label('Yanıtsız soru lidere (dk, 0 = kapalı)',input('questionMinutes',t.limits?.questionMinutes??10,'type="number" min="0" max="240"'))}</div>${chk('parallel','Bağımsız işleri paralel çalıştır',t.limits?.parallel!==false)}<small>Maliyet sınırı sağlayıcı yanıtındaki tutar geldikten sonra uygulanır.</small></div></details>
       <div class="field">Takım üyeleri <small>Her mevcut ajan kendi tanımlı rolüyle katılır</small></div>
       <div class="tis-existing-grid">${s.agents.map(a=>{const otherTeams=teamsOf(s,a.id).filter(x=>x.id!==t.id);const md=memberDisplay(s,a);return `<label class="tis-existing-pick"><input type="checkbox" name="member" value="${esc(a.id)}" ${t.members.includes(a.id)?'checked':''}>${avatar(a)}<span class="tis-existing-copy"><strong>${esc(a.name)}</strong><span class="tis-existing-badges"><span class="tis-role-chip">${esc(md.roleTitle)}</span><span class="tis-eng-chip">${esc(registry[a.engine]?.name||a.engine)}</span></span><small>${esc(otherTeams.length?otherTeams.map(x=>x.name).join(', '):'Bağımsız ajan')}</small></span><span class="tis-lead-chip leader-mark" hidden>${icon('crown')}Lider</span></label>`}).join('')}</div></div>`,(t.id?btn('confirmDeleteTeam','Takımı sil','trash-2','danger delete-profile','data-id="'+esc(t.id)+'"'):'')+saveButton(),f=>{
         const lead=f.get('lead'),members=[...new Set([...f.getAll('member'),lead])];
         const leadAgent=s.agents.find(a=>a.id===lead);
         const roleOverrides=leadAgent&&leadAgent.role!=='lead'?{[lead]:'lead'}:{};
-        return api('team',{id:t.id,name:f.get('name'),description:f.get('description'),floor:Number(f.get('teamFloor')),workspace:f.get('teamProject'),scope:f.get('scope'),limits:{steps:f.get('steps'),turns:f.get('turns'),reviews:f.get('reviews'),cost:f.get('cost'),maxParallel:f.get('maxParallel'),jobMinutes:f.get('jobMinutes'),parallel:f.has('parallel')},lead,members,roleOverrides});
+        return api('team',{id:t.id,name:f.get('name'),description:f.get('description'),floor:Number(f.get('teamFloor')),workspace:f.get('teamProject'),scope:f.get('scope'),limits:{...(t.limits||{}),steps:f.get('steps'),turns:f.get('turns'),reviews:f.get('reviews'),cost:f.get('cost'),maxParallel:f.get('maxParallel'),jobMinutes:f.get('jobMinutes'),questionMinutes:f.get('questionMinutes'),parallel:f.has('parallel')},lead,members,roleOverrides});
       },{kind:'team-studio',glyph:'users-round'});
     const form=$('#form'),members=[...form.querySelectorAll('input[name="member"]')];
     const sync=()=>{for(const check of members){const lead=check.value===form.elements.lead.value;if(lead)check.checked=true;check.disabled=lead;const card=check.closest('.tis-existing-pick');card?.classList.toggle('is-checked',check.checked);card?.classList.toggle('is-lead',lead);const markEl=card?.querySelector('.leader-mark');if(markEl)markEl.hidden=!lead}};
@@ -1941,8 +1966,9 @@ export function forms(action,s,id,floor,extra={}){
     if($('#deleteCard'))$('#deleteCard').onclick=()=>modal('Kart silinsin mi?','<div class="bodytext">“'+esc(t.title||t.description?.split('\n')[0]||'Görev')+'” panodan kaldırılacak. Sohbet ve rapor kayıtları korunur.</div>',btn('close','Vazgeç')+'<button type="submit" class="danger">Kartı sil</button>',()=>api('deleteTask',{id:t.id}));
     return;
   }
-  if(action==='answer'){const d=s.decisions.find(x=>x.id===id);return modal('Ajanın sorusu',`<div class="fields"><div class="bodytext">${esc(d.title)}</div>${label('Yanıtın',area('text','','required autofocus'))}</div>`,saveButton('Yanıtla ve devam et'),f=>api('answer',{id,text:f.get('text')}))}
+  if(action==='answer')return answerForm(s,id);
   if(action==='plan')return planForm(s,id);
   if(action==='planReject')return planRejectForm(s,id);
+  if(action==='leaderNote')return leaderNoteForm(s,id);
   if(action==='report'){const r=s.reports.find(x=>x.id===id);if(!r)return;return modal(r.title,`<div class="fields"><small>${stamp(r.time)}</small><div class="bodytext">${esc(describe(r.text))}</div>${reportFiles(r)}${r.diff?'<details><summary>Teslim anında Git farkı · '+r.diff.count+' dosya · +'+r.diff.add+' / −'+r.diff.del+'</summary><small>Projedeki mevcut fark. İkili ve büyük dosyalarda satır sayısı sınırlıdır.</small>'+r.diff.files.map(f=>'<div class="code">'+fileLink(f.name)+' · +'+f.add+' / −'+f.del+'</div>').join('')+'</details>':''}</div>`,btn('deleteRecord','Raporu sil','trash-2','mini danger',`data-kind="reports" ${idAttr(r.id)}`)+btn('close','Kapat','','mini'))}
 }

@@ -166,8 +166,35 @@ function openToolsPage(){
  setTimeout(()=>document.querySelector('[data-tools-tab=code]')?.click(),0);
 }
 
-export async function saveReply(s,id){const msg=s.messages.find(m=>m.id===id);if(!msg)return;
- modal('Yanıtı hafızaya kaydet','<div class="fields">'+label('Başlık','<input name="title" required value="'+esc(s.tasks.find(t=>t.id===msg.task)?.title||'Not')+'">')
+function openManualSaveModal({ title, text, source, taskId }, toast){
+ modal('Yanıtı hafızaya kaydet','<div class="fields">'+label('Başlık','<input name="title" required value="'+esc(title||'Not')+'">')
   +'<div class="mem-row2">'+label('Tür','<select name="type">'+types.map(t=>option(t,t,'Bilgi')).join('')+'</select>')+label('Kapsam','<select name="scope"><option value="proje">Proje</option><option value="oturum">Oturum</option></select>')+label('Etiketler','<input name="tags" placeholder="virgülle ayır">')+'</div>'
-  +label('Not','<textarea name="body" rows="7" required>'+esc(msg.text)+'</textarea>')+'<small>İlk kayıtta proje hafızası başlatılır.</small></div>','<button class="primary">Hafızaya kaydet</button>',
-  async f=>{await api('memoryAction',{op:'init'});await api('memoryAction',{op:'add',title:f.get('title'),body:f.get('body'),type:f.get('type'),scope:f.get('scope'),tags:tagList(f.get('tags')),source:s.agents.find(a=>a.id===msg.who)?.name,task:msg.task})})}
+  +label('Not','<textarea name="body" rows="7" required>'+esc(text||'')+'</textarea>')+'</div>','<button class="primary">Hafızaya kaydet</button>',
+  async f=>{await api('memoryAction',{op:'add',title:f.get('title'),body:f.get('body'),type:f.get('type'),scope:f.get('scope'),tags:tagList(f.get('tags')),source,task:taskId});toast?.('Not proje hafızasına kaydedildi.')});
+}
+
+export async function saveReportToMemory(s,payload,toast){
+ const res=await api('memorySaveReport',payload);
+ if(!res.active){
+  toast?.('Proje hafızası kapalı. Önce proje hafızasını başlat.');
+  await memoryWindow(s);
+  return res;
+ }
+ if(res.extracted>0){
+  if(res.pending>0||res.pendingAdded>0){
+   toast?.(res.pendingAdded>0?res.pendingAdded+' öneri onay kutusuna eklendi.':'Bu rapordaki öneriler onay bekliyor.');
+   await memoryWindow(s,'pending');
+   return res;
+  }
+  toast?.(res.activeAdded>0?res.activeAdded+' not proje hafızasına eklendi.':'Bu rapordaki notlar zaten proje hafızasında.');
+  return res;
+ }
+ if(res.alreadySaved){
+  toast?.('Bu yanıt zaten proje hafızasında.');
+  return res;
+ }
+ openManualSaveModal(res,toast);
+ return res;
+}
+
+export async function saveReply(s,id,toast){return saveReportToMemory(s,{mode:'chat',messageId:id},toast)}

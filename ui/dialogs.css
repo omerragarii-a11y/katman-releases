@@ -2090,3 +2090,7 @@
 .img-ctx-item:hover{background:rgba(210,244,122,.14);color:#f6fde5}
 .is-img-copied{outline:2px solid var(--lime)!important;outline-offset:2px;box-shadow:0 0 0 4px rgba(210,244,122,.26)!important;transition:box-shadow .22s ease,outline-color .22s ease}
 @keyframes img-ctx-in{from{opacity:0;transform:scale(.96) translateY(-2px)}to{opacity:1;transform:none}}
+/* Ajan sorusu: hazır yanıt seçenekleri */
+.answer-options{display:flex;flex-wrap:wrap;gap:6px}
+.answer-option{border-radius:999px;padding:5px 12px;font-size:12.5px;border:1px solid rgba(210,244,122,.35);background:rgba(210,244,122,.08)}
+.answer-option:hover{background:rgba(210,244,122,.18);border-color:var(--lime)}

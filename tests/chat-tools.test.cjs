@@ -1,9 +1,10 @@
 const test = require('node:test');
+const {TMP_PROJECT}=require('./tmp-project.cjs');
 const assert = require('node:assert/strict');
 const { NormalChatManager, normalizeNormalChats } = require('../normal-chat.cjs');
 
 test('NormalChatManager disabled araçları oturumda, çatalda, varsayılanlarda ve CLI çalıştırmasında uygular', async () => {
-  const state = { project: process.cwd(), normalChats: [] };
+  const state = { project: TMP_PROJECT, normalChats: [] };
   let capturedSpec = null;
   const runner = async (spec) => {
     capturedSpec = spec;

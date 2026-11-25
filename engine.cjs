@@ -308,6 +308,13 @@ function parseClaudeLimits(event){
  }
  return result;
 }
+// Ekip turu (office.cjs) ve normal sohbet (normal-chat.cjs) bağlam taşmasını aynı kuralla kurtarır:
+// yalnız devam eden yerel oturumda, iptal edilmemiş turda ve tur başına bir kez.
+const CONTEXT_OVERFLOW=/context[ _-]?(length|window)|too long|prompt is too long|maximum context|token limit/i;
+function canRecoverContext(error,{resumeId,recovered=false,signal}={}){
+ if(recovered||!resumeId||signal?.aborted)return false;
+ return CONTEXT_OVERFLOW.test(String(error?.message||error||''));
+}
 function observedQuota(id){
  const data=observedQuotas.get(id)||{},now=Date.now()/1000;
  return Object.fromEntries(Object.entries(data).filter(([,w])=>!w.resetsAt||w.resetsAt>now));
@@ -590,7 +597,7 @@ function invocation(agent,prompt,project,files=[]){
     if(agent.resumeId)flags.push('--resume',agent.resumeId);
     if(agent.schema)flags.push('--json-schema',JSON.stringify(agent.schema));
     if(agent.memoryMcp?.length)flags.push('--mcp-config',JSON.stringify({mcpServers:Object.fromEntries(agent.memoryMcp.map(m=>['katman_'+m.name,{type:'http',url:m.url}]))}));
-    const settings={ultracode:false},deny=agent.normalChat?[]:['Agent','Task','TeamCreate','Workflow'];
+    const settings={ultracode:false,disableAllHooks:true},deny=agent.normalChat?[]:['Agent','Task','TeamCreate','Workflow'];
     if(agent.webMode==='on')flags.push('--allowedTools','WebSearch','WebFetch');if(agent.webMode==='off')deny.push('WebSearch','WebFetch');
     for(const n of inventory.mcp)if(disabled.includes('mcp:'+n))deny.push('mcp__'+n+'__*');
     const offSkills=inventory.skills.filter(s=>disabled.includes('skills:'+s.name)).map(s=>s.name);
@@ -653,8 +660,11 @@ const TODO_STATUS={
   pending:'pending',todo:'pending',not_started:'pending',open:'pending',
   in_progress:'in_progress',inprogress:'in_progress',active:'in_progress',running:'in_progress',working:'in_progress',
   completed:'completed',done:'completed',finished:'completed',
-  cancelled:'cancelled',canceled:'cancelled',skipped:'cancelled',failed:'cancelled'
+  failed:'failed',error:'failed',
+  blocked:'blocked',
+  cancelled:'cancelled',canceled:'cancelled',skipped:'cancelled'
 };
+const BULK_TODO_TOOL_RE=/^(todowrite|todo_write|write_todos|update_steps|update_plan)$/i;
 const TODO_TOOL_RE=/^(todowrite|todo_write|write_todos|update_steps|update_plan|taskcreate|taskupdate|task_create|task_update)$/i;
 const TASK_ITEM_TOOL_RE=/^(taskcreate|taskupdate|task_create|task_update)$/i;
 const FOCUS_TOOL_RE=/^(update_focus|set_focus)$/i;
@@ -672,8 +682,27 @@ function extractMarkdownTodos(text){
   }
   return items.length>=2?items:undefined;
 }
+function bindClaudeTaskResults(content,taskState){
+  if(!Array.isArray(content)||!taskState?.pendingCreates?.size)return;
+  for(const x of content){
+    if(x?.type!=='tool_result')continue;
+    const callId=String(x.tool_use_id||'');
+    const localId=taskState.pendingCreates.get(callId);
+    if(!localId)continue;
+    taskState.pendingCreates.delete(callId);
+    const out=Array.isArray(x.content)?x.content.map(c=>c?.text||'').join('\n'):String(x.content||'');
+    const m=/(?:task\s*#?|"taskId"\s*:\s*"?|"id"\s*:\s*"?|id\s*[:=]\s*#?)(\d+|[a-z0-9_-]{1,40})/i.exec(out);
+    const realId=m?String(m[1]).trim():'';
+    if(realId&&realId!==localId&&taskState.items.has(localId)&&!taskState.items.has(realId)){
+      const item=taskState.items.get(localId);
+      const entries=[...taskState.items.entries()].map(([k,v])=>k===localId?[realId,{...v,id:realId}]:[k,v]);
+      taskState.items=new Map(entries);
+    }
+  }
+}
 function applyClaudeTaskTools(content,taskState){
   if(!Array.isArray(content)||!taskState)return {todos:undefined,focus:''};
+  taskState.pendingCreates||=new Map();
   let touched=false,focus='';
   for(const x of content){
     if(x?.type!=='tool_use')continue;
@@ -685,11 +714,23 @@ function applyClaudeTaskTools(content,taskState){
       const text=String(inp.subject||inp.title||inp.description||'').trim().slice(0,240);
       if(text){
         taskState.items.set(id,{id,text,status:normalizeTodoStatus(inp.status),activeForm:String(inp.activeForm||'').trim()});
+        if(x.id)taskState.pendingCreates.set(String(x.id),id);
         touched=true;
       }
     }else if(n==='taskupdate'||n==='task_update'){
       const id=String(inp.taskId||inp.id||'');
-      const cur=taskState.items.get(id)||[...taskState.items.values()].find(it=>it.status==='in_progress'||it.status==='pending');
+      const subj=String(inp.subject||inp.title||'').trim().toLocaleLowerCase('tr');
+      let cur=id?taskState.items.get(id):null;
+      if(!cur&&subj)cur=[...taskState.items.values()].find(it=>it.text.toLocaleLowerCase('tr')===subj);
+      if(!cur&&/^\d+$/.test(id)){
+        const num=Number(id);
+        const list=[...taskState.items.values()];
+        // Resumed Claude sessions can emit offset numeric IDs (e.g. 5..8 for 4 tasks created in this turn).
+        if(!taskState.idOffset&&num>list.length&&list.length>0)taskState.idOffset=num-1;
+        const idx=num-1-(taskState.idOffset||0);
+        if(idx>=0&&idx<list.length)cur=list[idx];
+      }
+      if(!cur)cur=[...taskState.items.values()].find(it=>it.status==='in_progress'||it.status==='pending');
       if(cur){
         if(String(inp.status||'').toLowerCase()==='deleted'){
           taskState.items.delete(cur.id);
@@ -726,7 +767,7 @@ function focusFromTodos(list){
   return String(active?.activeForm||active?.active_form||'').trim().slice(0,140);
 }
 function claudeTodos(content){
-  const call=Array.isArray(content)?content.filter(x=>x.type==='tool_use'&&TODO_TOOL_RE.test(String(x.name||''))).pop():null;
+  const call=Array.isArray(content)?content.filter(x=>x.type==='tool_use'&&BULK_TODO_TOOL_RE.test(String(x.name||''))).pop():null;
   if(!call)return {todos:undefined,focus:''};
   const raw=call.input?.todos||call.input?.steps||call.input?.plan;
   return {todos:normalizeTodos(raw),focus:focusFromTodos(raw)};
@@ -1277,6 +1318,7 @@ function runSingleProcess(agent,prompt,project,signal,onActivity,files=[]){
         }
       }
       if(agent.engine==='claude'&&Array.isArray(e?.message?.content)){
+        if(e.type==='user')bindClaudeTaskResults(e.message.content,claudeTaskState);
         const tk=applyClaudeTaskTools(e.message.content,claudeTaskState);
         if(tk.todos){hasNativeTodos=true;onActivity({todos:tk.todos})}
         if(tk.focus)onActivity({focus:tk.focus});
@@ -1405,8 +1447,9 @@ async function execute(agent,prompt,project,signal,onActivity,files=[]){
         return await runSingleProcess({...agent,access:'full',write:true},prompt,project,signal,onActivity,files);
       }
       onActivity({info:{title:'Antigravity salt okunur kurtarma',text:'Plan/salt okunur modda kabuk komutu atlanarak doğrudan yanıt isteniyor.'}});
-      const noCmdPrompt=prompt+'\n\nCRITICAL: Shell commands (run_command) are blocked in headless plan/read-only mode. Do NOT call run_command or any shell tool. Use only read_file if needed, or output your final response / JSON plan immediately.';
-      return await runSingleProcess({...agent,resumeId:undefined},noCmdPrompt,project,signal,onActivity,files);
+      // This retry drops the native session, so it needs the complete (non-resume) prompt when the caller provided one.
+      const noCmdPrompt=(agent.freshPrompt||prompt)+'\n\nCRITICAL: Shell commands (run_command) are blocked in headless plan/read-only mode. Do NOT call run_command or any shell tool. Use only read_file if needed, or output your final response / JSON plan immediately.';
+      return await runSingleProcess({...agent,resumeId:undefined,freshPrompt:undefined},noCmdPrompt,project,signal,onActivity,files);
     }
     throw e;
   }
@@ -1530,5 +1573,5 @@ async function compactSession(engineId,{sessionId='',cwd=neutral,model='',signal
   return {ok:false,unsupported:true,confirmed:false,reason:'Desteklenmeyen motor.'};
 }
 
-module.exports={engines,FALLBACK_MODELS,agyModels,inspect,scanCapabilities,claudeQuota,codexQuota,geminiQuota,parseAgyUsage,call,resolveTool,execute,stopHandshakes,killTree,buildChildCliEnv,decode,testResult,activityKind,invocation,config,openModels,parseClaudeLimits,observedQuota,cliInfo,normalizeContextTelemetry,extractMarkdownTodos,applyClaudeTaskTools,COMPACTION_SUPPORT,compactSession};
+module.exports={canRecoverContext,engines,FALLBACK_MODELS,agyModels,inspect,scanCapabilities,claudeQuota,codexQuota,geminiQuota,parseAgyUsage,call,resolveTool,execute,stopHandshakes,killTree,buildChildCliEnv,decode,testResult,activityKind,invocation,config,openModels,parseClaudeLimits,observedQuota,cliInfo,normalizeContextTelemetry,extractMarkdownTodos,applyClaudeTaskTools,bindClaudeTaskResults,COMPACTION_SUPPORT,compactSession};
 

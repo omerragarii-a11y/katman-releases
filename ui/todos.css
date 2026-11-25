@@ -37,6 +37,24 @@
 .todo-cancelled{color:#697567}
 .todo-cancelled .todo-text{text-decoration:line-through;text-decoration-color:#4d584b}
 
+/* Hata veren iş: kırmızı uyarı; ona bağlı bekleyen iş: sönük engelli */
+.todo-failed{color:#f1b4a8}
+.todo-failed .todo-ico{color:#ef7d68}
+.todo-blocked{color:#8b8676}
+.todo-blocked .todo-ico{color:#c9a65a}
+.todo-blocked .todo-text{font-style:italic}
+.todo-interrupted{color:#d8c49a}
+.todo-interrupted .todo-ico{color:#d9a959}
+.todo-unverified{color:#c8c5b6}
+.todo-unverified .todo-ico{color:#c9a65a}
+.todo-state-tag{font-style:normal;font-size:10.5px;font-family:var(--mono);padding:1px 6px;border-radius:999px;white-space:nowrap;flex-shrink:0;margin-top:1px}
+.todo-state-tag.is-unverified{color:#d7be83;background:rgba(201,166,90,.1);border:1px solid rgba(201,166,90,.24)}
+.todo-state-tag.is-interrupted{color:#e2b976;background:rgba(217,169,89,.1);border:1px solid rgba(217,169,89,.24)}
+
+/* Lider revizyon rozeti */
+.todo-rev{display:inline-flex;align-items:center;gap:3px;font-style:normal;font-size:11px;font-family:var(--mono);color:#e8c77a;background:rgba(232,199,122,.08);border:1px solid rgba(232,199,122,.22);padding:1px 6px;border-radius:999px;white-space:nowrap;flex-shrink:0;margin-top:1px}
+.todo-rev>.ico{width:11px;height:11px}
+
 @keyframes todo-in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 @keyframes todo-dot-pulse{0%,100%{opacity:.28;transform:scale(.76)}45%{opacity:1;transform:scale(1.06)}}
 @keyframes todo-pop{0%{transform:scale(.6)}70%{transform:scale(1.12)}100%{transform:scale(1)}}
@@ -56,6 +74,11 @@
 .task-steps-ratio .ico{width:13px;height:13px;opacity:.72}
 .task-steps-ratio.is-done{color:#9fd89a}
 .task-steps-ratio.is-done .ico{color:#7ee081;opacity:1}
+.task-steps-ratio.is-unverified,.task-steps-ratio.is-interrupted{color:#d7be83}
+.task-steps-ratio.is-unverified .ico,.task-steps-ratio.is-interrupted .ico{color:#d9a959;opacity:.95}
+.task-steps-ratio.is-failed{color:#f1b4a8}
+.task-steps-ratio.is-failed .ico{color:#ef7d68;opacity:.95}
+.task-steps-warn{font-size:11px;color:#c9a65a;opacity:.92}
 .todo-panel.is-task-drawer{margin:8px 0 4px;padding:10px 14px;border-radius:12px;border:1px solid rgba(255,255,255,.08);background:rgba(16,21,17,.82);box-shadow:none}
 .todo-panel.is-task-drawer .todo-list{padding:0;gap:7px}
 .todo-panel.is-task-drawer .todo-item{padding:2px 0;font-size:12.5px}
@@ -132,3 +155,8 @@
 .tqr-bar-delta.is-high{background:#f69b7e;box-shadow:0 0 8px rgba(246,155,126,.48)}
 .tqr-bar-reset{left:0;background:linear-gradient(90deg,#5eb8f0,#8ad2fa)}
 @media (max-width:680px){.tqr-win-grid{grid-template-columns:minmax(0,1fr)}}
+/* Ekip çalışırken iş satırındaki Durdur / Yeniden başlat / Atla düğmeleri; satır üzerine gelince belirginleşir. */
+.todo-job-ctl{display:inline-flex;gap:2px;margin-left:auto;flex-shrink:0;opacity:.45;transition:opacity .15s}
+.todo-item:hover .todo-job-ctl,.todo-job-ctl:focus-within{opacity:1}
+.todo-job-ctl .mini{padding:2px 4px;min-height:0;line-height:0}
+.todo-job-ctl .ico{width:12px;height:12px}

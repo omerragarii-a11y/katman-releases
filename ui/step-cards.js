@@ -139,6 +139,64 @@ function stepRow(s, step, { open, live }) {
     (step.count > 1 ? '<small class="step-count">×' + step.count + '</small>' : '') + counts + dots + '<time>' + stamp(step.time) + '</time></div>' + more + '</div></li>';
 }
 
+function makeAuthorResolvers(s, team) {
+  const authorFor = seg => {
+    const ag = (s?.agents || []).find(a => a.id === seg.agent);
+    if (!ag) return { glyph: `<span class="il-say-glyph">${icon('bot')}</span>`, name: 'Ajan', tag: '' };
+    const md = memberDisplay(s, ag, team);
+    const isLead = Boolean(team && ag.id === team.lead);
+    return {
+      glyph: `<span class="il-say-glyph is-avatar">${avatar(ag)}</span>`,
+      name: team ? `${md.roleTop} · ${md.nameBottom}` : ag.name,
+      tag: isLead ? 'Lider' : (team ? 'Üye' : 'Ajan')
+    };
+  };
+  const stepAuthorFor = seg => {
+    const ag = (s?.agents || []).find(a => a.id === seg.agent);
+    if (!ag) return null;
+    const md = memberDisplay(s, ag, team);
+    return {
+      glyph: `<span class="il-step-avatar">${avatar(ag)}</span>`,
+      name: team ? md.roleTop : ag.name
+    };
+  };
+  return { authorFor, stepAuthorFor };
+}
+
+// Görevin zaten sohbet geçmişinde rapor kartı olarak basılmış son mesajından sonraki canlı olayları alır.
+function liveEventsAfterReports(s, taskId, target, session = '') {
+  const all = (s?.feed || []).filter(e => e.task === taskId);
+  if (!all.length) return [];
+  const lastReportMsg = (s?.messages || []).findLast(m => m.task === taskId && m.who !== 'user' && m.who !== 'system' && m.target === target && (m.session || '') === (session || ''));
+  if (!lastReportMsg?.time) return all;
+  const fresh = all.filter(e => (Number(e.time) || 0) > Number(lastReportMsg.time));
+  return fresh.length ? fresh : all.slice(-6);
+}
+
+// Detaylı modda Ekip ve Bireysel ajan için Normal Sohbet ile birebir aynı modern .il-stream canlı zaman çizelgesi.
+export function liveTimelineHtml(s, target, session = '', { formatText } = {}) {
+  const runningIds = Array.isArray(s?.running) ? s.running : [];
+  const task = (s?.tasks || []).find(t => runningIds.includes(t.id) && t.target === target && (t.session || '') === (session || ''));
+  if (!task) return '';
+  const team = (s?.teams || []).find(t => t.id === target);
+  const events = liveEventsAfterReports(s, task.id, target, session);
+  const { segments } = buildInterleavedSegments(events, task.id, { splitByAgent: Boolean(team) });
+  if (!segments.length) return '';
+  const { authorFor, stepAuthorFor } = makeAuthorResolvers(s, team);
+  return renderInterleavedTimelineHtml(segments, {
+    project: s.project || '',
+    liveDiff: s.liveDiff || null,
+    idPrefix: 'alv-' + task.id,
+    openGroups: false,
+    openLastGroup: true,
+    liveLastGroup: true,
+    authorFor,
+    stepAuthorFor: team ? stepAuthorFor : null,
+    liveVerifyHtml: verifyBadge(task, { compact: true }),
+    ...(formatText ? { formatText } : {})
+  });
+}
+
 export function stepCards(s, target, session = '') {
   const task = taskFor(s, target, session);
   if (!task) return '';
@@ -255,24 +313,19 @@ export function summaryLiveHtml(s, target, session = '') {
 
   let narrationHtml = '';
   if (runningTask) {
-    const { hasNarration, segments } = buildInterleavedSegments(s?.feed || [], runningTask.id);
-    if (hasNarration) {
+    const liveEvents = liveEventsAfterReports(s, runningTask.id, target, session);
+    const { hasNarration, segments } = buildInterleavedSegments(liveEvents, runningTask.id, { splitByAgent: Boolean(team) });
+    const hasCompletedGroups = segments.length > 1 || (segments.length === 1 && segments[0].kind === 'say');
+    if (hasNarration || hasCompletedGroups) {
+      const { authorFor, stepAuthorFor } = makeAuthorResolvers(s, team);
       narrationHtml = renderInterleavedTimelineHtml(segments, {
         project: s?.project || '',
+        liveDiff: s?.liveDiff || null,
         idPrefix: 'asum-' + runningTask.id,
         openGroups: false,
         skipTrailingSteps: true,
-        authorFor: seg => {
-          const ag = (s?.agents || []).find(a => a.id === seg.agent);
-          if (!ag) return { glyph: `<span class="il-say-glyph">${icon('bot')}</span>`, name: 'Ajan', tag: '' };
-          const md = memberDisplay(s, ag, team);
-          const isLead = Boolean(team && ag.id === team.lead);
-          return {
-            glyph: `<span class="il-say-glyph is-avatar">${avatar(ag)}</span>`,
-            name: team ? `${md.roleTop} · ${md.nameBottom}` : ag.name,
-            tag: isLead ? 'Lider' : (team ? 'Üye' : 'Ajan')
-          };
-        }
+        authorFor,
+        stepAuthorFor: team ? stepAuthorFor : null
       });
     }
   }
