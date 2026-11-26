@@ -60,3 +60,73 @@ test('Adımlar seçili oturumun görevinden alınır',async()=>{
   assert.match(stepCards(s,'a','s2'),/yeni\.js/);
   assert.match(stepCards(s,'a',''),/eski\.js/);
 });
+
+test('Bireysel ve paralel ekip üyelerinin canlı metin akışları birbirini ezmeden ayrı kartlarda çizilir',async()=>{
+  const {liveTimelineHtml,summaryLiveHtml,stepCards}=await load();
+  const teamState={
+    agents:[
+      {id:'lead',name:'Kerem',role:'r1',engine:'claude'},
+      {id:'dev',name:'Mert',role:'r2',engine:'codex'}
+    ],
+    roles:[
+      {id:'r1',name:'Takım Lideri'},
+      {id:'r2',name:'Geliştirici'}
+    ],
+    teams:[{id:'t-team',name:'Stüdyo',lead:'lead',members:['lead','dev']}],
+    tasks:[{
+      id:'tk1',
+      target:'t-team',
+      session:'',
+      title:'Özellik',
+      liveStreams:{
+        lead:{text:'Lider plan özetini yazıyor...',time:100},
+        dev:{text:'Geliştirici kod farkını açıklıyor...',time:200}
+      }
+    }],
+    running:['tk1'],
+    busy:{lead:{stage:'İnceliyor',since:100},dev:{stage:'Kodluyor',since:200}},
+    live:{},
+    messages:[],
+    feed:[
+      {id:'f1',task:'tk1',agent:'dev',type:'tool',kind:'okuyor',detail:'Read · a.js',time:150,durationMs:1400,repeated:true}
+    ],
+    liveDiff:null
+  };
+
+  const timeline=liveTimelineHtml(teamState,'t-team','');
+  assert.match(timeline,/data-agent="lead"[\s\S]*Lider plan özetini yazıyor/);
+  assert.match(timeline,/data-agent="dev"[\s\S]*Geliştirici kod farkını açıklıyor/);
+  assert.match(timeline,/1\.4 sn/);
+  assert.match(timeline,/tekrar/);
+
+  const summary=summaryLiveHtml(teamState,'t-team','');
+  assert.match(summary,/summary-live-stream/);
+  assert.match(summary,/Lider plan özetini yazıyor/);
+  assert.match(summary,/Geliştirici kod farkını açıklıyor/);
+
+  const soloCards=stepCards({
+    agents:[{id:'a',name:'Ada'}],
+    tasks:[{id:'t1',target:'a',title:'Görev',session:''}],
+    running:[],
+    feed:[{id:'1',task:'t1',agent:'a',type:'tool',kind:'okuyor',detail:'Read · x.js',time:1000,durationMs:2300,repeated:true}],
+    liveDiff:null
+  },'a');
+  assert.match(soloCards,/2\.3 sn/);
+  assert.match(soloCards,/tekrar/);
+
+  // applyMemberFilter yeni canlı akış kutularını ve özet satırlarını da seçili üyeye göre gizler
+  const {applyMemberFilter}=await import('../ui/member-filter.js');
+  const nodes=[
+    {kind:'msg',dataset:{who:'lead'},hidden:false},
+    {kind:'msg',dataset:{who:'dev'},hidden:false},
+    {kind:'stream',dataset:{agent:'lead'},hidden:false},
+    {kind:'stream',dataset:{agent:'dev'},hidden:false}
+  ];
+  const fakeRoot={
+    querySelectorAll:sel=>sel.includes('conversation-message')?nodes.filter(n=>n.kind==='msg'):nodes.filter(n=>n.kind==='stream')
+  };
+  const hiddenMsgs=applyMemberFilter(fakeRoot,'dev');
+  assert.equal(hiddenMsgs,1);
+  assert.equal(nodes[2].hidden,true,'Seçilmeyen liderin canlı akışı gizlenmeli');
+  assert.equal(nodes[3].hidden,false,'Seçili geliştiricinin canlı akışı görünmeli');
+});

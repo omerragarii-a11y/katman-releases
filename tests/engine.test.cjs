@@ -171,3 +171,46 @@ test('Bağlam taşması tek yerde tanınır ve yalnız devam oturumunda bir kez 
   assert.equal(canRecoverContext(Error('prompt is too long'),{resumeId:'s1',recovered:true,signal:live}),false,'ikinci kez denenmez');
   assert.equal(canRecoverContext(Error('prompt is too long'),{resumeId:'s1',signal:stopped}),false,'iptal edilen tur kurtarılmaz');
 });
+
+test('Claude kapalı MCP sunucularını --strict-mcp-config ile gerçekten dışlar ve şemasız turda --include-partial-messages açar',t=>{
+  const {root,write}=fixture(t);
+  write('.mcp.json',JSON.stringify({mcpServers:{keepme:{command:'node',args:['a.js']},dropme:{command:'node',args:['b.js']}}}));
+  const {flags}=invocation({engine:'claude',disabled:['mcp:dropme']},'hi',root);
+  assert.ok(flags.includes('--strict-mcp-config'));
+  assert.ok(flags.includes('--include-partial-messages'));
+  const mcpCfg=JSON.parse(flags[flags.indexOf('--mcp-config')+1]);
+  assert.ok(mcpCfg.mcpServers.keepme);
+  assert.equal(mcpCfg.mcpServers.dropme,undefined);
+
+  const allOff=invocation({engine:'claude',disabled:['mcp:*']},'hi',root).flags;
+  assert.ok(allOff.includes('--strict-mcp-config'));
+  assert.deepEqual(JSON.parse(allOff[allOff.indexOf('--mcp-config')+1]).mcpServers,{});
+
+  const withSchema=invocation({engine:'claude',schema:{type:'object'}},'hi',root).flags;
+  assert.equal(withSchema.includes('--include-partial-messages'),false);
+});
+
+test('createTurnTracker başlatma, ilk yanıt, araç süresi ve tekrar çağrılarını doğru ölçer',()=>{
+  const {createTurnTracker}=require('../engine.cjs');
+  const tr=createTurnTracker('claude',{warmHit:false,spawnedAt:1000});
+  tr.onEvent({type:'system',subtype:'init'},1800);
+  tr.onEvent({type:'assistant',message:{content:[{type:'tool_use',id:'t1',name:'Read',input:{file_path:'a.js'}}]}},2000);
+  const done1=tr.onEvent({type:'user',message:{content:[{type:'tool_result',tool_use_id:'t1',is_error:false}]}},2500);
+  assert.equal(done1.toolDone.length,1);
+  assert.equal(done1.toolDone[0].durationMs,500);
+  assert.equal(done1.toolDone[0].repeated,false);
+  tr.onEvent({type:'assistant',message:{content:[{type:'tool_use',id:'t2',name:'Read',input:{file_path:'a.js'}}]}},2600);
+  const done2=tr.onEvent({type:'user',message:{content:[{type:'tool_result',tool_use_id:'t2',is_error:false}]}},2900);
+  assert.equal(done2.toolDone[0].repeated,true);
+  const evDelta=tr.onEvent({type:'stream_event',event:{delta:{type:'text_delta',text:'Merhaba'}}},3100);
+  assert.equal(evDelta.delta,'Merhaba');
+  tr.onEvent({type:'result',result:'Merhaba'},3500);
+  const sum=tr.summary(3600);
+  assert.equal(sum.startupMs,800);
+  assert.equal(sum.firstVisibleMs,2100);
+  assert.equal(sum.toolCount,2);
+  assert.equal(sum.toolTimeMs,800);
+  assert.equal(sum.repeatedTools,1);
+  assert.equal(sum.totalMs,2500);
+  assert.equal(sum.teardownMs,100);
+});

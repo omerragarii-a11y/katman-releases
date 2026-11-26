@@ -156,3 +156,15 @@ Electron altında pip ve junction PATH — Katman içinden çalışan pip, PATH'
 #arayuz #akis
 
 Ara not yazmayan ajanlarda uzun adım akışı tek kutuya dolar — `buildInterleavedSegments` iş türü değişiminde ve en fazla 14 adımda böler, ama ilk görünen grup akış uzadıkça değişmemeli
+
+## Konsey son onay istemi kullanıcı notlarını içerir · Karar
+
+#konsey
+
+Konsey son onay istemi kullanıcı notlarını içerir — Yeniden tartışmada eklenen yönlendirmeler onay turuna da aktarılır; motorlar planı tartışma ve kullanıcı notlarıyla birlikte denetler
+
+## Sürüm tutarlılığı · Uyarı
+
+#surum
+
+Sürüm tutarlılığı — package.json sürümü değişince installer.iss ve ui/index.html etiketi de aynı anda güncellenmeli; assistant-v153 testi bunu denetler

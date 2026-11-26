@@ -1,7 +1,7 @@
 {
   "name": "katman-ofis",
   "productName": "Katman",
-  "version": "1.5.5",
+  "version": "1.5.6",
   "private": true,
   "description": "Yerel yapay zekâ ekipleri için masaüstü ofisi",
   "main": "main.cjs",

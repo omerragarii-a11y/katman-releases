@@ -1,4 +1,5 @@
 import { setupTeam, teamOverview } from './team-studio.js';
+import { mergeLive } from './live-merge.js';
 import { hydrateFigureStages } from './appearance.js';
 import { notebook } from './notebook.js';
 import { applyPanels, flipPanel, panelOpen } from './panels.js';
@@ -37,6 +38,7 @@ import { aboutPage } from './about.js';
 import { gitUiState, renderSourceControlSidebarHtml } from './git-panel.js';
 import { createAssistantController } from './assistant-view.js';
 import { createTodoController } from './todo-view.js';
+import { createCouncilController } from './council-view.js';
 // Adım kartlarının ve mesaj rapor/iz akordiyonlarının açık/kapalı durumunu yeniden çizimde korur.
 const stepsOpen = () => ({
   older: $('#chatSteps .step-older, #normalSteps .step-older')?.open,
@@ -67,7 +69,7 @@ import { initTools, toolTabs, toolsBody, toolsHeadButton, toolsTab } from './too
 import { createTerminalWorkspace } from './terminal-workspace.js';
 const api = (op, p) => window.katman.do(op, p);
 const menus = [
-  ['STÜDYO', [['office', 'Ofis', 'layers'], ['agents', 'Takımlar ve Ajanlar', 'users'], ['chat', 'Sohbetler', 'messages-square'], ['assistant', 'Akıllı Asistan', 'sparkles']]],
+  ['STÜDYO', [['office', 'Ofis', 'layers'], ['agents', 'Takımlar ve Ajanlar', 'users'], ['council', 'Zihin Konseyi', 'brain-circuit'], ['chat', 'Sohbetler', 'messages-square'], ['assistant', 'Akıllı Asistan', 'sparkles']]],
   ['ÇALIŞMA', [['tasks', 'Görev panosu', 'columns-3'], ['todo', 'To-Do List', 'list-todo'], ['reports', 'Raporlar', 'notebook-text'], ['decisions', 'Kararlar', 'git-pull-request-arrow']]],
   ['PROJE', [['files', 'Dosyalar', 'folder-tree'], ['git', 'Kaynak kontrolü', 'git-branch'], ['terminal', 'Terminal', 'terminal'], ['operations', 'İşlemler', 'play']]]
 ];
@@ -204,11 +206,19 @@ const todoCtrl = createTodoController({
   isTodoPage: () => page === 'todo',
   renderPage: () => { if (page === 'todo' && s) { $('#main').innerHTML = todoCtrl.renderPageHtml(s); todoCtrl.postRender(); } }
 });
+const councilCtrl = createCouncilController({
+  getState: () => s,
+  api,
+  toast,
+  errorMsg,
+  isPage: () => page === 'council',
+  onOpenChat: (target, sessionId) => { if (target) void openSession(target, sessionId || ''); else go('chat'); }
+});
 function go(p) {
   if (p === 'teams') { agentTab = 'teams'; p = 'agents' }
   if (!names[p]) return;
   if (page === 'chat' && $('#chatInput')) draft.set(chatKey(), $('#chatInput').value);
-  if (page !== p) { resetBoardSelection(); focusedAgent = ''; scene?.dispose(); scene = null; sceneKey = ''; resetLiveCarouselState(); }
+  if (page !== p) { if (page === 'council') councilCtrl.unmount(); resetBoardSelection(); focusedAgent = ''; scene?.dispose(); scene = null; sceneKey = ''; resetLiveCarouselState(); }
   page = p; render(true);
 }
 function apply(state) {
@@ -232,10 +242,11 @@ let lastNavHtml = '';
 function nav() {
   const gitCount = repoInfo && !repoInfo.noRepo && Array.isArray(repoInfo.files) ? repoInfo.files.length : 0;
   const todoCount = (s?.todoPlanner?.tasks || []).filter(t => !t.completed).length;
+  const councilLive = (s?.councilRunning || []).length > 0;
   const floatOn = s?.assistant?.floatingVisible !== false;
   const nextNavHtml = menus.map(([group, items]) => `<div class="navgroup">${group}</div>${items.map(([k, n, i]) => k === 'assistant'
     ? `<div class="nav-asst-row"><button data-page="assistant" class="${k === page ? 'active' : ''}">${icon(i)}<span>${n}</span></button><button type="button" class="nav-asst-pop${floatOn ? ' is-on' : ''}" data-action="assistantMiniOpen" title="Yüzen küçük maskot asistanı aç">${icon('mic')}</button></div>`
-    : `<button data-page="${k}" class="${k === page ? 'active' : ''}"${k === 'git' && gitCount ? ` title="Kaynak kontrolü (Ctrl+Shift+G) - ${gitCount} bekleyen değişiklik"` : ''}>${icon(i)}<span>${n}</span>${k === 'git' && gitCount ? `<span class="nav-count-badge">${gitCount}</span>` : (k === 'todo' && todoCount ? `<span class="nav-count-badge">${todoCount}</span>` : '')}</button>`).join('')}`).join('');
+    : `<button data-page="${k}" class="${k === page ? 'active' : ''}"${k === 'git' && gitCount ? ` title="Kaynak kontrolü (Ctrl+Shift+G) - ${gitCount} bekleyen değişiklik"` : ''}>${icon(i)}<span>${n}</span>${k === 'git' && gitCount ? `<span class="nav-count-badge">${gitCount}</span>` : (k === 'todo' && todoCount ? `<span class="nav-count-badge">${todoCount}</span>` : (k === 'council' && councilLive ? `<span class="dot warm" style="margin-left:auto"></span>` : ''))}</button>`).join('')}`).join('');
   if (nextNavHtml !== lastNavHtml) {
     $('#navigation').innerHTML = nextNavHtml;
     lastNavHtml = nextNavHtml;
@@ -261,6 +272,7 @@ function render(force) {
   $('#main').dataset.renderedPage = page;
   $('#main').classList.toggle('is-board', page === 'tasks');
   $('#main').classList.toggle('is-chat', page === 'chat');
+  $('#main').classList.toggle('is-council', page === 'council');
   $('#main').classList.toggle('is-studio-page', ['files', 'git'].includes(page));
   $('#main').classList.toggle('is-studio-scroll', ['agents', 'reports', 'decisions', 'projects', 'operations', 'motors', 'about', 'assistant', 'todo'].includes(page));
   assistantCtrl.renderWidget();
@@ -273,6 +285,10 @@ function render(force) {
     const activeInMain = document.activeElement && $('#main')?.contains(document.activeElement) && document.activeElement.matches('select, input, textarea');
     if (!force && (activeInMain || assistantCtrl.ui?.liveExpanded)) return;
     $('#main').innerHTML = assistantCtrl.renderPageHtml(s);
+    return;
+  }
+  if (page === 'council') {
+    councilCtrl.mount($('#main'), s);
     return;
   }
   if (page === 'todo') {
@@ -1197,17 +1213,27 @@ window.katman?.onCodeRun?.(ev => {
 });
 const openTraceIds = root => root ? new Set([...root.querySelectorAll('details[data-trace-id][open]')].map(d => d.dataset.traceId)) : new Set();
 const restoreTraceIds = (root, ids) => { if (!root || !ids?.size) return; for (const d of root.querySelectorAll('details[data-trace-id]')) if (ids.has(d.dataset.traceId)) d.open = true; };
+let lastPrewarmKey = '';
+function requestPrewarm(payload) {
+  const k = JSON.stringify([s?.project || '', payload]);
+  if (k === lastPrewarmKey) return;
+  lastPrewarmKey = k;
+  void api('prewarmSession', payload).catch(() => { if (lastPrewarmKey === k) lastPrewarmKey = ''; });
+}
 function renderNormalChat(force) {
   const list = s.normalChats || [];
   const nc = list.find(c => c.id === selectedNormalId) || list[0] || null;
   selectedNormalId = nc?.id || '';
+  if (nc?.id && !(s.normalChatRunning || []).includes(nc.id)) {
+    requestPrewarm({ mode: 'normal', id: nc.id });
+  }
   const key = chatKey(), ctx = chatContext(s.project, key);
   const running = !!nc && (s.normalChatRunning || []).includes(nc.id);
   const doneMsgs = nc ? (nc.messages || []).filter(m => !m.running) : [];
   const liveMsg = nc ? (nc.messages || []).findLast(m => m.role === 'assistant' && m.running) : null;
-  const structKey = JSON.stringify([nc?.id || '', nc?.title, nc?.engine, nc?.model, nc?.effort, nc?.fast, nc?.webMode, nc?.cliMode, nc?.instruction, nc?.disabled || [], nc?.worktree, running, nc?.quotaWait?.until || 0, !!nc?.quotaWait?.checking, nc?.quotaWait?.tries || 0, nc?.bgWait?.since || 0, nc?.bgWait?.tries || 0, (nc?.messages || []).some(m => m.memoryPending), doneMsgs.length, doneMsgs.at(-1)?.id, doneMsgs.at(-1)?.text?.length, doneMsgs.at(-1)?.error, doneMsgs.at(-1)?.edited?.length || 0, (doneMsgs.at(-1)?.sessionChanges || []).map(c => `${c.name}:${c.add}:${c.del}`), (nc?.queue || []).map(q => [q.id, q.waitInfo?.holderRunId || '', (q.waitInfo?.files || []).join(',')]), list.length, Object.entries(s.engines || {}).map(([k, v]) => [k, v?.installed, v?.models?.length, v?.mcp?.length, v?.skills?.length, v?.plugins?.length])]);
+  const structKey = JSON.stringify([nc?.id || '', nc?.title, nc?.engine, nc?.model, nc?.effort, nc?.fast, nc?.webMode, nc?.cliMode, nc?.instruction, nc?.disabled || [], nc?.worktree, running, s.sessionWarmth?.['normal:' + (nc?.id || '')]?.state || '', nc?.quotaWait?.until || 0, !!nc?.quotaWait?.checking, nc?.quotaWait?.tries || 0, nc?.bgWait?.since || 0, nc?.bgWait?.tries || 0, (nc?.messages || []).some(m => m.memoryPending), doneMsgs.length, doneMsgs.at(-1)?.id, doneMsgs.at(-1)?.text?.length, doneMsgs.at(-1)?.error, doneMsgs.at(-1)?.edited?.length || 0, (doneMsgs.at(-1)?.sessionChanges || []).map(c => `${c.name}:${c.add}:${c.del}`), (nc?.queue || []).map(q => [q.id, q.waitInfo?.holderRunId || '', (q.waitInfo?.files || []).join(',')]), list.length, Object.entries(s.engines || {}).map(([k, v]) => [k, v?.installed, v?.models?.length, v?.mcp?.length, v?.skills?.length, v?.plugins?.length])]);
   const memFootprintKey = Object.entries(s.engines || {}).map(([k, v]) => [k, (v?.footprint?.memoryFiles || []).reduce((a, f) => a + (f.bytes || 0), 0), v?.footprint?.skillsHeaderTokens || 0]);
-  const liveKey = JSON.stringify([structKey, memFootprintKey, liveMsg?.steps?.length, liveMsg?.liveStatus?.text, liveMsg?.liveFocus?.text, liveMsg?.context?.updatedAt, nc?.lastContext?.updatedAt, nc?.compaction?.state, nc?.compaction?.count, nc?.compaction?.time, nc?.activeBg?.id, nc?.activeBg?.status, nc?.activeBg?.output?.length, (liveMsg?.todos?.items || []).map(t => [t.text, t.status]), (nc?.messages || []).map(m => [m.edited?.length, m.sessionChanges]), s.liveDiff?.time]);
+  const liveKey = JSON.stringify([structKey, memFootprintKey, liveMsg?.steps?.length, liveMsg?.liveStatus?.text, liveMsg?.liveFocus?.text, liveMsg?.liveStream?.length || 0, liveMsg?.context?.updatedAt, nc?.lastContext?.updatedAt, nc?.compaction?.state, nc?.compaction?.count, nc?.compaction?.time, nc?.activeBg?.id, nc?.activeBg?.status, nc?.activeBg?.output?.length, (liveMsg?.todos?.items || []).map(t => [t.text, t.status]), (nc?.messages || []).map(m => [m.edited?.length, m.sessionChanges]), s.liveDiff?.time]);
   if (!force && lastNormalStruct === structKey && $('#normalComposer') && $('#normalComposer').dataset.normalId === (nc?.id || '')) {
     if (lastChat !== liveKey) {
       lastChat = liveKey;
@@ -1314,15 +1340,20 @@ function chat(force) {
   const expanded = new Set([...document.querySelectorAll('#ctxRoster [data-activity][open]')].map(el => el.dataset.activity));
   const msgs = view.messages;
   const team = s.teams.find(t => t.id === chatId), individual = getAgent(chatId);
+  if ((team || individual) && !busyRun(view, chatId)) {
+    requestPrewarm({ mode: team ? 'team' : 'agent', target: chatId, session });
+  }
+  const warmOwnerId = team ? team.lead : chatId;
+  const warmStateStr = s.sessionWarmth?.['agent:' + chatId + ':' + (session || '') + ':' + warmOwnerId]?.state || '';
   const lockedSolo = team ? soloMembers.get(key) || '' : '';
   const consultOn = team ? Boolean(soloConsultMap.get(key)) : false;
   const memFootprintKey = Object.entries(s.engines || {}).map(([ek, v]) => [ek, (v?.footprint?.memoryFiles || []).reduce((a, f) => a + (f.bytes || 0), 0), v?.footprint?.skillsHeaderTokens || 0]);
-  const k = JSON.stringify([chatId, session, lockedSolo, consultOn, memFootprintKey, s.sessions, view.feed.at(-1)?.id, view.reports.some(r => r.memoryPending), msgs.length, s.running, s.busy, s.decisions.map(d => d.status), s.reports.length, view.tasks.filter(t => t.target === chatId && (t.session || '') === (session || '') && !(view.running || []).includes(t.id)).slice(-3).map(t => [t.id, t.edited?.length || 0, (t.sessionChanges || []).map(c => `${c.name}:${c.add}:${c.del}`)]), s.tasks.filter(t => t.quotaWait || t.queued).map(t => [t.id, t.quotaWait?.until, !!t.quotaWait?.checking, t.quotaWait?.tries, t.queued, t.waitInfo?.holderRunId || '', (t.waitInfo?.files || []).join(','), t.status]), s.agents.map(a => [a.name, a.model, a.engine, a.effort, a.enabled, a.disabled || [], a.look, a.color, a.gender, a.details]), s.teams]);
+  const k = JSON.stringify([chatId, session, warmStateStr, lockedSolo, consultOn, memFootprintKey, s.sessions, view.feed.at(-1)?.id, view.reports.some(r => r.memoryPending), msgs.length, s.running, s.busy, s.decisions.map(d => d.status), s.reports.length, view.tasks.filter(t => t.target === chatId && (t.session || '') === (session || '') && !(view.running || []).includes(t.id)).slice(-3).map(t => [t.id, t.edited?.length || 0, (t.sessionChanges || []).map(c => `${c.name}:${c.add}:${c.del}`)]), s.tasks.filter(t => t.quotaWait || t.queued).map(t => [t.id, t.quotaWait?.until, !!t.quotaWait?.checking, t.quotaWait?.tries, t.queued, t.waitInfo?.holderRunId || '', (t.waitInfo?.files || []).join(','), t.status]), s.agents.map(a => [a.name, a.model, a.engine, a.effort, a.enabled, a.disabled || [], a.look, a.color, a.gender, a.details]), s.teams]);
   const activeTask = view.tasks.find(t => (view.running || []).includes(t.id) && t.target === chatId && (t.session || '') === (session || '')) || null;
   const activeTaskItems = activeTask ? collectSessionChanges([activeTask], view.project) : [];
   const isChatRunning = Boolean(busyRun(view, chatId) || Object.keys(view.busy || {}).length);
   const inspMember = team ? inspectorMembers.get(key) || '' : '';
-  if (!force && lastChat === k && $('#chatInput')) { const opened = $('#ctxTrace details')?.open; $('#ctxTrace').innerHTML = trace(view, chatId); if (opened === false && $('#ctxTrace details')) $('#ctxTrace details').open = false; $('#ctxRoster').innerHTML = roster(view, chatId, expanded); if ($('#ctxDiff')) $('#ctxDiff').innerHTML = liveDiff(view, Object.keys(view.busy || {}).length, activeTaskItems); if (inspectorTab === 'context' && $('#ctxContextPanel')) updateContextPanePreservingScroll($('#ctxContextPanel'), contextInspectorHtml(view, { mode: team ? 'team' : 'individual', target: chatId, session, selectedMember: inspMember })); const pctEl = $('#chatInspector .insp-tab-pct'); if (pctEl) pctEl.textContent = computeContextSnapshot(view, { mode: team ? 'team' : 'individual', target: chatId, session, selectedMember: inspMember }).usedPct + '%'; if ($('#chatChangesDock')) $('#chatChangesDock').innerHTML = changesDockHtml(view, { running: isChatRunning, items: activeTaskItems, open: changesDockOpen, scopeLabel: 'Aktif görev', id: 'live', compact: true }); const stripEl = $('#composerLiveStrip'); if (stripEl) { const nextStrip = composerLiveStripHtml(view, chatId, session); if (stripEl.innerHTML !== nextStrip) { stripEl.innerHTML = nextStrip; stripEl.classList.toggle('is-active', Boolean(nextStrip)); } } refreshTodoDock({ view, target: chatId, session }); refreshBgDock({ activeTask }); if ($('#chatSummaryLive')) { const so = openTraceIds($('#chatSummaryLive')); $('#chatSummaryLive').innerHTML = summaryLiveHtml(view, chatId, session); restoreTraceIds($('#chatSummaryLive'), so); } if ($('#chatSteps')) { const so = stepsOpen(); const to = openTraceIds($('#chatSteps')); $('#chatSteps').innerHTML = liveTimelineHtml(view, chatId, session, { formatText: formatRichReport }); restoreSteps(so); restoreTraceIds($('#chatSteps'), to); } if ($('#chatQueue')) { $('#chatQueue').innerHTML = queueList(view, chatId, session, { open: queueDockOpen }); hydrateMessageImages($('#chatQueue')) } const sendWrap = $('.send-btn-group') || $('.conversation-send'); if (sendWrap) sendWrap.outerHTML = sendButton(!!busyRun(view, chatId), chatId); refreshDirectory(); return; }
+  if (!force && lastChat === k && $('#chatInput')) { const logEl = $('#chatLog'), atBottom = !logEl || logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 120; const opened = $('#ctxTrace details')?.open; $('#ctxTrace').innerHTML = trace(view, chatId); if (opened === false && $('#ctxTrace details')) $('#ctxTrace details').open = false; $('#ctxRoster').innerHTML = roster(view, chatId, expanded); if ($('#ctxDiff')) $('#ctxDiff').innerHTML = liveDiff(view, Object.keys(view.busy || {}).length, activeTaskItems); if (inspectorTab === 'context' && $('#ctxContextPanel')) updateContextPanePreservingScroll($('#ctxContextPanel'), contextInspectorHtml(view, { mode: team ? 'team' : 'individual', target: chatId, session, selectedMember: inspMember })); const pctEl = $('#chatInspector .insp-tab-pct'); if (pctEl) pctEl.textContent = computeContextSnapshot(view, { mode: team ? 'team' : 'individual', target: chatId, session, selectedMember: inspMember }).usedPct + '%'; if ($('#chatChangesDock')) $('#chatChangesDock').innerHTML = changesDockHtml(view, { running: isChatRunning, items: activeTaskItems, open: changesDockOpen, scopeLabel: 'Aktif görev', id: 'live', compact: true }); const stripEl = $('#composerLiveStrip'); if (stripEl) { const nextStrip = composerLiveStripHtml(view, chatId, session); if (stripEl.innerHTML !== nextStrip) { stripEl.innerHTML = nextStrip; stripEl.classList.toggle('is-active', Boolean(nextStrip)); } } refreshTodoDock({ view, target: chatId, session }); refreshBgDock({ activeTask }); if ($('#chatSummaryLive')) { const so = openTraceIds($('#chatSummaryLive')); $('#chatSummaryLive').innerHTML = summaryLiveHtml(view, chatId, session); restoreTraceIds($('#chatSummaryLive'), so); } if ($('#chatSteps')) { const so = stepsOpen(); const to = openTraceIds($('#chatSteps')); $('#chatSteps').innerHTML = liveTimelineHtml(view, chatId, session, { formatText: formatRichReport }); restoreSteps(so); restoreTraceIds($('#chatSteps'), to); } if (team) applyMemberFilter($('#chatLog'), $('.member-filter-chip.active')?.dataset.memberFilter || ''); if ($('#chatQueue')) { $('#chatQueue').innerHTML = queueList(view, chatId, session, { open: queueDockOpen }); hydrateMessageImages($('#chatQueue')) } const sendWrap = $('.send-btn-group') || $('.conversation-send'); if (sendWrap) sendWrap.outerHTML = sendButton(!!busyRun(view, chatId), chatId); if (logEl && atBottom) logEl.scrollTop = logEl.scrollHeight; refreshDirectory(); return; }
   const old = $('#chatInput'); if (old && old.dataset.key === key) draft.set(key, old.value);
   const oldLog = $('#chatLog'), wasBottom = !oldLog || oldLog.scrollHeight - oldLog.scrollTop - oldLog.clientHeight < 45, oldY = oldLog?.scrollTop || 0, focused = old && document.activeElement === old;
   lastChat = k; lastNormalStruct = ''; const so = stepsOpen();
@@ -3304,6 +3335,21 @@ initTools({ api, toast, rerender: () => { if (page === 'motors') render(true) } 
 initGlobalImageCopy({ api, toast });
 initGlobalDiffHover({ api });
 window.katman.onState(apply); apply(await api('state'));
+window.katman.onLive?.(patch => { const merged = mergeLive(s, patch); if (merged) apply(merged) });
+initRendererStallReporter();
+// Renderer donma izleyici: 500 ms üstü uzun görevleri toplayıp ana sürece bildirir.
+function initRendererStallReporter() {
+  if (typeof PerformanceObserver !== 'function') return;
+  const pending = [];
+  let flushTimer = 0;
+  const flush = () => { flushTimer = 0; const batch = pending.splice(0); if (batch.length) api('perfStall', { stalls: batch }).catch(() => {}) };
+  try {
+    new PerformanceObserver(list => {
+      for (const e of list.getEntries()) if (e.duration >= 500) pending.push({ ms: Math.round(e.duration), at: Date.now(), page });
+      if (pending.length && !flushTimer) flushTimer = setTimeout(flush, 2000);
+    }).observe({ type: 'longtask', buffered: false });
+  } catch { /* longtask desteklenmiyorsa izleyici kapalı kalır */ }
+}
 void loadRepo();
 splash.ready();
 { // Crash recovery: offer to resume tasks cut off when the app last closed.

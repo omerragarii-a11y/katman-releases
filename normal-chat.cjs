@@ -6,7 +6,7 @@ const {quotaHit,planQuotaWait,QUOTA_POLL_MS}=require('./quota.cjs');
 const memory=require('./memory.cjs');
 const {workflowHints}=require('./workflow-hints.cjs');
 const {reconcileTodos,settleStaleTodos,mergeResumedTodos,buildContinuityContext}=require('./continuity.cjs');
-const {resumeSection}=require('./compaction-checkpoint.cjs');
+const {resumeSection,devamResumeLine}=require('./compaction-checkpoint.cjs');
 const PROGRESS_HINT_MIN_CHARS=20;
 
 const LIVE_THROTTLE_MS=250;
@@ -303,7 +303,7 @@ class NormalChatManager{
 
   liveChanged(){
     if(this.liveTimer)return;
-    this.liveTimer=setTimeout(()=>{this.liveTimer=null;this.changed()},LIVE_THROTTLE_MS);
+    this.liveTimer=setTimeout(()=>{this.liveTimer=null;(this.onLive||this.changed)()},LIVE_THROTTLE_MS);
     this.liveTimer.unref?.();
   }
 
@@ -634,12 +634,14 @@ class NormalChatManager{
     this.clearBgWait(chat);
     delete chat.bgAutoTries;
     const blocker=this.workdirBlocker(chat,plan);
-    if(this.runs.has(chat.id)||blocker){
+    const compacting=chat.compaction?.state==='running'&&(chat.compaction?.source==='cache-early'||chat.compaction?.source==='cache-expiry');
+    const waitInfo=blocker||(compacting?{reason:'compaction',text:'Otomatik bağlam sıkıştırması bitince mesajın hemen gönderilecek.'}:null);
+    if(this.runs.has(chat.id)||waitInfo){
       chat.queue||=[];
       if(chat.queue.length>=MAX_QUEUED)throw Error('Sırada en fazla '+MAX_QUEUED+' mesaj bekleyebilir.');
-      chat.queue.push({id:id(),text:text||'Eklere bak.',files,folders,plan,...(kanbanTaskId?{kanbanTaskId}:{}),...(blocker?{waitInfo:blocker}:{}),time:Date.now()});
+      chat.queue.push({id:id(),text:text||'Eklere bak.',files,folders,plan,...(kanbanTaskId?{kanbanTaskId}:{}),...(waitInfo?{waitInfo}:{}),time:Date.now()});
       this.changed();
-      return {queued:true,waiting:!!blocker,waitInfo:blocker||null,chat};
+      return {queued:true,waiting:Boolean(waitInfo),waitInfo,chat};
     }
     return this.runTurn(chat,{text:text||'Eklere bak.',files,folders,plan,kanbanTaskId});
   }
@@ -675,6 +677,7 @@ class NormalChatManager{
   drainQueue(chat){
     if(this.runs.has(chat.id)||!chat.queue?.length)return false;
     if(chat.queuePausedForInterrupted)return false;
+    if(chat.compaction?.state==='running'&&(chat.compaction?.source==='cache-early'||chat.compaction?.source==='cache-expiry'))return false;
     const peek=chat.queue[0];
     if(!peek)return false;
     const blocker=this.workdirBlocker(chat,!!peek.plan);
@@ -763,6 +766,8 @@ class NormalChatManager{
         tokens:0,
         cost:null,
         durationMs:0,
+        timings:null,
+        liveStream:'',
         error:'',
         liveStatus:{kind:'düşünüyor',text:'Yanıt hazırlanıyor',since:now}
       };
@@ -791,16 +796,23 @@ class NormalChatManager{
     const lastPrevAssistant=[...priorMessages].reverse().find(m=>m&&m.role==='assistant'&&!m.running);
     const lastAssistantTime=Number(lastPrevAssistant?.time)||0;
     const compactedSinceLast=Boolean(chat.compaction?.lastDoneAt&&chat.compaction.lastDoneAt>=lastAssistantTime);
+    const devamHint=devamResumeLine(chat.compaction);
+    if(devamHint&&chat.compaction){chat.compaction.resumeHintPending=false;chat.compaction.resumeHintConsumedAt=now}
+    const useCheckpoint=Boolean(chat.compaction?.checkpoint&&(compactedSinceLast||devamHint));
     const idleMs=lastAssistantTime?Math.max(0,now-lastAssistantTime):0;
     const buildPrompt=(useHistory,hintLines)=> {
       const history=useHistory?compactHistory(chat.messages,priorCut):'';
-      const continuity=buildContinuityContext({
-        userText:resuming?(reply.origin?.text||text):text,
-        messages:priorMessages,
-        compacted:compactedSinceLast,
-        recovered:Boolean(chat.lastRecovery),
-        idleMs
-      })+(compactedSinceLast&&chat.compaction?.checkpoint?'\n\n'+resumeSection(chat.compaction.checkpoint):'');
+      const continuity=[
+        buildContinuityContext({
+          userText:resuming?(reply.origin?.text||text):text,
+          messages:priorMessages,
+          compacted:compactedSinceLast||Boolean(devamHint),
+          recovered:Boolean(chat.lastRecovery),
+          idleMs
+        }),
+        devamHint,
+        useCheckpoint?resumeSection(chat.compaction.checkpoint):''
+      ].filter(Boolean).join('\n\n');
       const peerNote=this.workspaceGuard?.peerContextFor?.({workdir,sessionKey:'normal:'+chat.id,runId:reply.id})||'';
       const memPart=injected.text||'';
       const hintPart=hintLines.filter(Boolean).join('\n\n');
@@ -870,7 +882,30 @@ class NormalChatManager{
         this.liveChanged();
         return;
       }
+      if(detail?.delta){
+        reply.liveStream=(String(reply.liveStream||'')+String(detail.delta)).slice(-16000);
+        if(!reply.liveStatus||reply.liveStatus.kind==='düşünüyor'){
+          reply.liveStatus={kind:'düşünüyor',text:'Yanıt yazıyor',since:reply.liveStatus?.since||now};
+        }
+        this.liveChanged();
+        return;
+      }
+      if(detail?.toolDone){
+        const td=detail.toolDone;
+        for(let i=reply.steps.length-1;i>=0;i--){
+          const st=reply.steps[i];
+          if(st.type==='tool'&&st.durationMs==null){
+            st.durationMs=Number(td.durationMs)||0;
+            st.toolOk=td.ok!==false;
+            if(td.repeated)st.repeated=true;
+            break;
+          }
+        }
+        this.liveChanged();
+        return;
+      }
       if(detail?.say){
+        reply.liveStream='';
         const txt=String(detail.say).trim().slice(0,2400);
         if(txt){
           const last=reply.steps.at(-1);
@@ -965,6 +1000,7 @@ class NormalChatManager{
             access:plan?'read':effectiveCliMode,
             write:!plan&&effectiveCliMode!=='read',
             resumeId:chat.nativeSessionId||undefined,
+            sessionKey:'normal:'+chat.id,
             normalChat:true,
             systemHint:hints.system,
             disabled:normalizeDisabled(chat.disabled)
@@ -1024,6 +1060,8 @@ class NormalChatManager{
           }
           reply.cost=result.cost??null;
           reply.durationMs=Date.now()-now;
+          reply.timings=result.timings||null;
+          reply.liveStream='';
           reply.running=false;
           reply.liveStatus=null;
           reply.liveFocus=null;
@@ -1060,6 +1098,7 @@ class NormalChatManager{
         reply.running=false;
         reply.liveStatus=null;
         reply.liveFocus=null;
+        reply.liveStream='';
         reply.durationMs=Date.now()-now;
         reply.error=cancelled?'Çalışma durduruldu.':String(e?.message||e);
         if(reply.todos?.items?.length){

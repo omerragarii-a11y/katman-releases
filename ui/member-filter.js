@@ -20,13 +20,17 @@ export function filterBar(members,active){
   return '<div class="member-filter" role="toolbar" aria-label="Üyeye göre akış">'+chip(ALL,'Tümü')+members.map(m=>chip(m.id,m.name)).join('')+'</div>';
 }
 
-// Mesaj öğelerine filtre uygular; gizlenen mesaj sayısını döndürür.
+// Mesaj öğelerine ve canlı ajan akışlarına filtre uygular; gizlenen mesaj sayısını döndürür.
 export function applyMemberFilter(root,member){
   if(!root)return 0;
   let hidden=0;
   for(const el of root.querySelectorAll('.conversation-message[data-who]')){
     const show=memberVisible(el.dataset.who,member);
     el.hidden=!show;if(!show)hidden++;
+  }
+  for(const el of root.querySelectorAll('.live-stream-preview[data-agent], .summary-live-row[data-agent]')){
+    if(!el.dataset?.agent)continue;
+    el.hidden=!memberVisible(el.dataset.agent,member);
   }
   return hidden;
 }

@@ -4,6 +4,7 @@ import {esc,icon,avatar,mark,registry,memberDisplay,teamsOf} from './shared.js';
 const CHARS_PER_TOKEN=3.8;
 const BUFFER_RATIO=0.033;
 const WARM_WINDOW_MS=60*60*1000;
+const EARLY_LEAD_MS=5*60*1000;
 const HOT_WINDOW_MS=20*60*1000;
 const COOLING_WINDOW_MS=40*60*1000;
 
@@ -108,10 +109,55 @@ export function computeCacheWarmth(lastActiveAt,{running=false,startedAt=0,now=D
   };
 }
 
-export function warmthAlertHtml(warmth){
+export function warmthAlertHtml(warmth,compaction=null){
+  const compState=compaction?.state||'idle';
+  if(compState==='running'){
+    return `<div class="chat-warmth-alert is-running" data-warmth-expires="${warmth?.expiresAt||0}" role="status">
+      <span class="cwa-ico">${icon('layers')}</span>
+      <span class="cwa-copy"><strong data-cwa-title>Bağlam otomatik sıkıştırılıyor…</strong><small>Önce devam.md güncelleniyor, ardından oturum bağlamı sıkıştırılıyor.</small></span>
+      <span class="cwa-pct mono" data-cwa-pct>…</span>
+    </div>`;
+  }
   if(!warmth||warmth.level==='idle'||!warmth.warn)return '';
   const isCold=warmth.level==='cold';
   const isFreezing=warmth.level==='cooling';
+  const cycleStart=warmth.expiresAt?warmth.expiresAt-WARM_WINDOW_MS:0;
+  const compMatchesCycle=compState!=='idle'&&(isCold||warmth.remainMs<=EARLY_LEAD_MS||(compaction?.time&&cycleStart&&compaction.time>=cycleStart));
+
+  if(compState==='done'&&compMatchesCycle){
+    const title=compaction.devamWritten
+      ?'Bağlam otomatik sıkıştırıldı · devam.md güncel'
+      :'Bağlam otomatik sıkıştırıldı';
+    const hint=compaction.devamError
+      ?`Sıkıştırma tamamlandı ancak devam.md yazılamadı: ${compaction.devamError}`
+      :'Sonraki turda kaldığın yerden devam edebilirsin.';
+    return `<div class="chat-warmth-alert is-done" data-warmth-expires="${warmth.expiresAt||0}" role="status">
+      <span class="cwa-ico">${icon('layers')}</span>
+      <span class="cwa-copy"><strong data-cwa-title>${esc(title)}</strong><small>${esc(hint)}</small></span>
+      <span class="cwa-pct mono" data-cwa-pct>Hazır</span>
+    </div>`;
+  }
+  if(compState==='unsupported'&&compMatchesCycle){
+    const title=isCold?'Önbellek soğudu (%0) · Sıkıştırma desteklenmiyor':`Önbellek süresi dolmak üzere · Sıkıştırma desteklenmiyor`;
+    const hint=compaction.devamWritten
+      ?'Bu motor programatik sıkıştırmayı desteklemiyor; kaldığın yer devam.md dosyasına kaydedildi.'
+      :(compaction.reason||'Bu motor programatik sıkıştırmayı desteklemiyor; mevcut oturum korundu.');
+    return `<div class="chat-warmth-alert is-cooling" data-warmth-expires="${warmth.expiresAt||0}" role="status">
+      <span class="cwa-ico">${icon('layers')}</span>
+      <span class="cwa-copy"><strong data-cwa-title>${esc(title)}</strong><small>${esc(hint)}</small></span>
+      <span class="cwa-pct mono" data-cwa-pct>%${warmth.pct}</span>
+    </div>`;
+  }
+  if(compState==='failed'&&compMatchesCycle){
+    const title=isCold?'Önbellek soğudu (%0) · Sıkıştırma başarısız':'Otomatik sıkıştırma başarısız';
+    const hint=(compaction.lastError||'Sıkıştırma tamamlanamadı.')+(compaction.devamWritten?' (devam.md kaydedildi)':'');
+    return `<div class="chat-warmth-alert is-error" data-warmth-expires="${warmth.expiresAt||0}" role="status">
+      <span class="cwa-ico">${icon('alert-triangle')}</span>
+      <span class="cwa-copy"><strong data-cwa-title>${esc(title)}</strong><small>${esc(hint)}</small></span>
+      <span class="cwa-pct mono" data-cwa-pct>%${warmth.pct}</span>
+    </div>`;
+  }
+
   const ico=isCold?'snowflake':'flame';
   const tone=isCold?'is-cold':isFreezing?'is-cooling':'is-warm';
   const title=isCold
@@ -120,8 +166,10 @@ export function warmthAlertHtml(warmth){
       ?`Önbellek üşümeye başladı (%${warmth.pct} · ${warmth.remainText})`
       :`Önbellek yavaş yavaş soğumaya başlıyor (%${warmth.pct} · ${warmth.remainText})`;
   const hint=isCold
-    ?'Yeni turda bağlam yeniden ısıtılacak.'
-    :'Sıcak tutmak için yeni bir mesaj veya görev gönderebilirsin.';
+    ?'Süre doldu; boşta kaldığında devam.md güncellenip bağlam otomatik sıkıştırılır.'
+    :(warmth.remainMs<=EARLY_LEAD_MS
+      ?'devam.md güncellenip bağlam otomatik sıkıştırılmak üzere.'
+      :'Süre dolmadan 5 dk kala devam.md güncellenip bağlam otomatik sıkıştırılacak.');
   return `<div class="chat-warmth-alert ${tone}" data-warmth-expires="${warmth.expiresAt||0}" role="status">
     <span class="cwa-ico">${icon(ico)}</span>
     <span class="cwa-copy"><strong data-cwa-title>${esc(title)}</strong><small>${esc(hint)}</small></span>
@@ -249,17 +297,61 @@ function resolveCapabilities(s,engine,disabledList=[]){
 }
 
 export function computeContextSnapshot(s,opts={}){
-  const {mode='normal',chat=null,target='',session='',selectedMember='',now=Date.now()}=opts;
+  const {mode='normal',chat=null,council=null,target='',session='',selectedMember='',now=Date.now()}=opts;
   const project=s?.project||'';
   const projectName=s?.projects?.find(p=>p.folder===project)?.name||project.split(/[\\/]/).filter(Boolean).at(-1)||'Proje';
 
   let engine='claude',model='',effort='',accessLabel='Kodlama',worktree=null,nativeId='';
   let disabledList=[],instructionText='',rolePromptText='',messagesText='',attachedFiles=[],attachedFolders=[];
   let telemetry=null,lastUpdatedAt=0,completedTurns=0,activeRuns=[];
-  let team=null,members=[],focusAgent=null,customAgentsCount=0;
+  let team=null,members=[],focusAgent=null,customAgentsCount=0,councilParticipants=[];
   let warmth=computeCacheWarmth(0,{now}),memberWarmth=[],compaction={state:'idle',count:0,lastDoneAt:0,time:0,source:'',agent:''};
+  let lastTimings=null,warmSession=null,teamPhaseTimings=null;
 
-  if(mode==='normal'&&chat){
+  if(mode==='council'&&council){
+    councilParticipants=Array.isArray(council.participants)?council.participants:[];
+    const picked=councilParticipants.find(p=>p.id===selectedMember)||councilParticipants.find(p=>p.status==='running')||councilParticipants[0]||null;
+    engine=picked?.engine||'claude';
+    model=picked?.model||'';
+    effort=picked?.effort||'';
+    accessLabel='Salt okunur (Konsey)';
+    nativeId=picked?.sessionId||'';
+    const msgs=(council.messages||[]).filter(m=>!picked||!m.by||m.by===picked.id);
+    const priv=(picked&&council.privateChats?.[picked.id])||[];
+    messagesText=[council.topic||'',...msgs.map(m=>String(m.text||'')),...priv.map(m=>String(m.text||''))].join('\n');
+    completedTurns=Number(picked?.turns)||0;
+    if(picked?.lastContext?.reported){
+      telemetry={...picked.lastContext,live:picked.status==='running'};
+    }else if(picked?.usage){
+      telemetry=deriveTelemetryFromUsage(engine,picked.usage);
+    }else if(Number(picked?.tokens)>0){
+      const tok=Number(picked.tokens);
+      telemetry={engine,input:tok,output:0,cacheRead:0,cacheWrite:0,totalInput:tok,cacheHitPct:0,contextTokens:tok,reported:true};
+    }
+    lastUpdatedAt=Number(picked?.lastActiveAt)||Number(telemetry?.updatedAt)||Number(council.updated)||0;
+    memberWarmth=councilParticipants.map(p=>{
+      const isBusy=p.status==='running';
+      const lastAt=Number(p.lastActiveAt)||Number(p.lastContext?.updatedAt)||0;
+      return {
+        agent:{id:p.id,name:p.name,engine:p.engine},
+        roleTop:p.name,
+        name:p.model||registry[p.engine]?.name||p.engine,
+        engineName:registry[p.engine]?.name||p.engine,
+        lastActiveAt:lastAt,
+        warmth:computeCacheWarmth(lastAt,{running:isBusy,startedAt:isBusy?(Number(p.startedAt)||now):0,now})
+      };
+    });
+    const focusEntry=picked?memberWarmth.find(x=>x.agent.id===picked.id):memberWarmth[0];
+    if(focusEntry)warmth=focusEntry.warmth;
+    for(const p of councilParticipants){
+      if(p.status==='running'){
+        activeRuns.push({
+          label:`${p.name}: ${p.liveStatus?.text||'Düşünüyor'}`,
+          since:Number(p.liveStatus?.since)||Number(p.startedAt)||now
+        });
+      }
+    }
+  }else if(mode==='normal'&&chat){
     engine=chat.engine||'claude';
     model=chat.model||'';
     effort=chat.effort||'';
@@ -300,6 +392,8 @@ export function computeContextSnapshot(s,opts={}){
       completedTurns>0?(Number(chat.updatedAt)||0):0
     );
     warmth=computeCacheWarmth(lastDoneAt,{running:isRunning,startedAt:liveStartAt,now});
+    lastTimings=[...doneReplies].reverse().find(m=>m?.timings)?.timings||null;
+    warmSession=s?.sessionWarmth?.['normal:'+chat.id]||null;
     if(chat.compaction){
       compaction={
         state:chat.compaction.state||'idle',
@@ -307,6 +401,11 @@ export function computeContextSnapshot(s,opts={}){
         lastDoneAt:Number(chat.compaction.lastDoneAt)||0,
         time:Number(chat.compaction.time)||0,
         source:String(chat.compaction.source||'cli'),
+        reason:String(chat.compaction.reason||''),
+        lastError:String(chat.compaction.lastError||''),
+        devamWritten:Boolean(chat.compaction.devamWritten),
+        devamPath:String(chat.compaction.devamPath||''),
+        devamError:String(chat.compaction.devamError||''),
         agent:''
       };
     }else{
@@ -423,6 +522,23 @@ export function computeContextSnapshot(s,opts={}){
     });
     const focusEntry=focusAgent?memberWarmth.find(x=>x.agent.id===focusAgent.id):memberWarmth[0];
     if(focusEntry)warmth=focusEntry.warmth;
+    lastTimings=[...filteredMetrics].reverse().find(m=>m?.timings)?.timings||null;
+    if(focusAgent)warmSession=s?.sessionWarmth?.['agent:'+target+':'+(session||'')+':'+focusAgent.id]||null;
+    if(team){
+      const latestTeamTask=[...scopedTasks].reverse().find(t=>(t.metrics||[]).some(m=>m?.timings&&m.stage)||t.teamTimings);
+      if(latestTeamTask){
+        const phases={plan:0,job:0,qa:0,review:0,planCount:0,jobCount:0,qaCount:0,reviewCount:0,firstJobStartMs:Number(latestTeamTask.teamTimings?.firstJobStartMs)||0};
+        for(const m of latestTeamTask.metrics||[]){
+          const dur=Number(m?.timings?.totalMs)||0;
+          if(!dur||!m.stage)continue;
+          if(m.stage==='plan'){phases.plan+=dur;phases.planCount++}
+          else if(m.stage==='job'){phases.job+=dur;phases.jobCount++}
+          else if(m.stage==='qa'){phases.qa+=dur;phases.qaCount++}
+          else if(m.stage==='review'){phases.review+=dur;phases.reviewCount++}
+        }
+        if(phases.planCount||phases.jobCount||phases.qaCount||phases.reviewCount||phases.firstJobStartMs)teamPhaseTimings=phases;
+      }
+    }
 
     const compMap=s?.compactionState||{};
     const memberComp=selectedMember?compMap[JSON.stringify([target,session||'',selectedMember])]:null;
@@ -436,6 +552,11 @@ export function computeContextSnapshot(s,opts={}){
         lastDoneAt:Number(pickedComp.lastDoneAt)||0,
         time:Number(pickedComp.time)||0,
         source:String(pickedComp.source||'cli'),
+        reason:String(pickedComp.reason||''),
+        lastError:String(pickedComp.lastError||''),
+        devamWritten:Boolean(pickedComp.devamWritten),
+        devamPath:String(pickedComp.devamPath||''),
+        devamError:String(pickedComp.devamError||''),
         agent:String(pickedComp.agent||'')
       };
     }else{
@@ -463,6 +584,8 @@ export function computeContextSnapshot(s,opts={}){
   const activeMcp=caps.mcp.filter(m=>m.active);
   const activeSkills=caps.skills.filter(sk=>sk.active);
   const activePlugins=caps.plugins.filter(p=>p.active);
+  const graphMcpActive=activeMcp.filter(m=>['codegraph','codebase-memory-mcp','graft'].includes(m.name.toLowerCase())).map(m=>m.name);
+  const heavyMcpActive=activeMcp.filter(m=>['rea','testsprite','context-mode','token-savior'].includes(m.name.toLowerCase())).map(m=>m.name);
   const effectiveModel=telemetry?.resolvedModel||model;
   const windowSize=Number(telemetry?.contextWindow)>0?Number(telemetry.contextWindow):contextWindowFor(engine,effectiveModel);
 
@@ -576,6 +699,11 @@ export function computeContextSnapshot(s,opts={}){
     warmth,
     memberWarmth,
     compaction,
+    lastTimings,
+    warmSession,
+    teamPhaseTimings,
+    graphMcpActive,
+    heavyMcpActive,
     quota:caps.info?.quota||null
   };
 }
@@ -605,14 +733,22 @@ export function checkpointSettingsHtml(s,isTeam=false){
 
 export function contextInspectorHtml(s,opts={}){
   const ctx=computeContextSnapshot(s,opts);
-  const memberStrip=ctx.team&&ctx.members.length>1?`<div class="ctx-member-strip" role="group" aria-label="Üye bağlam seçimi">
+  const memberStrip=ctx.mode==='council'&&Array.isArray(opts.council?.participants)&&opts.council.participants.length>0
+    ?`<div class="ctx-member-strip" role="group" aria-label="Konsey motor bağlamı">
+      ${opts.council.participants.map(p=>{
+        const sub=computeContextSnapshot(s,{...opts,selectedMember:p.id});
+        const isSel=(ctx.selectedMember||opts.council.participants[0]?.id)===p.id;
+        return `<button type="button" class="ctx-member-pill${isSel?' is-active':''}" data-cn="ctxMember" data-id="${esc(p.id)}" title="${esc(p.name+' · '+(p.model||registry[p.engine]?.name||p.engine))}">${mark(p.engine)}<span>${esc(p.name)}</span><em>${sub.usedPct}%</em></button>`;
+      }).join('')}
+    </div>`
+    :(ctx.team&&ctx.members.length>1?`<div class="ctx-member-strip" role="group" aria-label="Üye bağlam seçimi">
     <button type="button" class="ctx-member-pill${!ctx.selectedMember?' is-active':''}" data-action="inspectorMember" data-member="">${icon('users')}<span>Ekip</span></button>
     ${ctx.members.map(m=>{
       const md=memberDisplay(s,m,ctx.team);
       const sub=computeContextSnapshot(s,{...opts,selectedMember:m.id});
       return `<button type="button" class="ctx-member-pill${ctx.selectedMember===m.id?' is-active':''}" data-action="inspectorMember" data-member="${esc(m.id)}" title="${esc(md.roleTop+' · '+md.nameBottom+' ('+registry[m.engine]?.name+')')}">${avatar(m)}<span>${esc(m.name)}</span><em>${sub.usedPct}%</em></button>`;
     }).join('')}
-  </div>`:'';
+  </div>`:'');
 
   const barSegments=ctx.segments.filter(seg=>seg.tokens>0).map(seg=>{
     const pct=Math.max(0.6,(seg.tokens/ctx.windowSize)*100);
@@ -683,44 +819,83 @@ export function contextInspectorHtml(s,opts={}){
   const warmthHtml=isTeamWarmth?renderTeamWarmth():renderSingleWarmth();
 
   const comp=ctx.compaction||{state:'idle',count:0};
-  const compSourceLabel={cli:'CLI otomatik',ledger:'Oturum defteri',recover:'Oturum yenileme','cache-expiry':'60 dk önbellek sayacı'}[comp.source]||'Otomatik';
+  const compSourceLabel={cli:'CLI otomatik',ledger:'Oturum defteri',recover:'Oturum yenileme','cache-early':'5 dk kala erken sıkıştırma','cache-expiry':'60 dk önbellek sayacı'}[comp.source]||'Otomatik';
   const compAgentName=comp.agent?(s?.agents?.find(a=>a.id===comp.agent)?.name||''):'';
   const compTimeLabel=comp.lastDoneAt?new Date(comp.lastDoneAt).toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit'}):'';
   const compRunning=comp.state==='running';
+  const compFailed=comp.state==='failed';
   const compUnsupported=comp.state==='unsupported';
-  const compDone=!compRunning&&!compUnsupported&&comp.count>0;
+  const compDone=!compRunning&&!compFailed&&!compUnsupported&&comp.count>0;
   const coldMembers=isTeamWarmth?ctx.memberWarmth.filter(x=>x.warmth.level==='cold'):[];
   const coldHint=isTeamWarmth&&coldMembers.length
     ?`${coldMembers.map(x=>x.roleTop).slice(0,2).join(', ')} soğudu; yeni turda önbellek yeniden ısıtılır.`
     :(!isTeamWarmth&&warmth.level==='cold'
       ?'Önbellek 1 saatlik pencereyi aştığı için soğudu; yeni turda bağlam yeniden ısıtılır.'
       :'');
-  const canManualCompact=ctx.mode!=='normal'&&!ctx.activeRuns.length&&ctx.completedTurns>0;
+  const canManualCompact=ctx.mode!=='normal'&&ctx.mode!=='council'&&!ctx.activeRuns.length&&ctx.completedTurns>0;
 
-  const compactionHtml=`<div class="ctx-compact-box${compRunning?' is-running':compDone?' is-done':compUnsupported?' is-warn':''}">
+  const compactionHtml=`<div class="ctx-compact-box${compRunning?' is-running':compFailed?' is-error':compDone?' is-done':compUnsupported?' is-warn':''}">
     <div class="ctx-compact-head">
       <span class="ctx-compact-title">${icon('layers')}<span>Otomatik sıkıştırma</span></span>
       ${compRunning
         ?`<span class="ctx-compact-badge is-running"><i class="ctx-pulse-dot"></i>Sıkıştırılıyor…</span>`
-        :compUnsupported
-          ?`<span class="ctx-compact-badge is-ready">Programatik destek yok</span>`
-          :compDone
-            ?`<span class="ctx-compact-badge is-done mono">Sıkıştırıldı · ${esc(compTimeLabel)} (${comp.count}×)</span>`
-            :`<span class="ctx-compact-badge is-ready">Otomatik hazır</span>`}
+        :compFailed
+          ?`<span class="ctx-compact-badge is-error">Sıkıştırma hatası</span>`
+          :compUnsupported
+            ?`<span class="ctx-compact-badge is-ready">Programatik destek yok</span>`
+            :compDone
+              ?`<span class="ctx-compact-badge is-done mono">Sıkıştırıldı · ${esc(compTimeLabel)} (${comp.count}×)</span>`
+              :`<span class="ctx-compact-badge is-ready">Otomatik hazır</span>`}
     </div>
     <div class="ctx-compact-desc">
       ${compRunning
-        ?`${esc(compAgentName?compAgentName+' bağlamı sıkıştırıyor…':'Bağlam otomatik olarak sıkıştırılıyor…')} (${esc(compSourceLabel)})`
-        :compUnsupported
-          ?esc(comp.reason||'Bu CLI aynı oturumda programatik sıkıştırmayı desteklemiyor; mevcut oturum korundu.')
-          :compDone
-            ?`Kaynak: ${esc(compSourceLabel)}${compAgentName?' · '+esc(compAgentName):''}. 60 dk önbellek sayacı veya pencere doluluğunda otomatik çalışır.`
-            :`Bağlam penceresi dolduğunda veya 60 dk önbellek sayacı bittiğinde otomatik sıkıştırma yapılır (tampon %${Math.round(BUFFER_RATIO*1000)/10}).`}
+        ?`${esc(compAgentName?compAgentName+' devam.md güncelleyip bağlamı sıkıştırıyor…':'devam.md güncellenip bağlam otomatik sıkıştırılıyor…')} (${esc(compSourceLabel)})`
+        :compFailed
+          ?`${esc(comp.lastError||'Sıkıştırma doğrulanamadı.')}${comp.devamWritten?' Kaldığın yer devam.md dosyasına kaydedildi.':''}`
+          :compUnsupported
+            ?`${esc(comp.reason||'Bu CLI aynı oturumda programatik sıkıştırmayı desteklemiyor; mevcut oturum korundu.')}${comp.devamWritten?' Kaldığın yer devam.md dosyasına kaydedildi.':''}`
+            :compDone
+              ?`Kaynak: ${esc(compSourceLabel)}${compAgentName?' · '+esc(compAgentName):''}${comp.devamWritten?' · devam.md güncel':''}.${comp.devamError?' devam.md uyarısı: '+esc(comp.devamError)+'.':''} Süre dolmadan 5 dk kala veya pencere doluluğunda otomatik çalışır.`
+              :`Bağlam penceresi dolduğunda veya önbellek süresi dolmadan 5 dk kala devam.md güncellenip otomatik sıkıştırma yapılır (tampon %${Math.round(BUFFER_RATIO*1000)/10}).`}
     </div>
     ${coldHint?`<div class="ctx-compact-cold-note">${esc(coldHint)}</div>`:''}
     ${canManualCompact?`<div class="ctx-compact-actions"><button type="button" class="ctx-compact-btn" data-action="sessionCompact" title="Mevcut geçmişi özetleyip temiz bir devam oturumu açar">${icon('sparkles')}<span>Şimdi özetle</span></button></div>`:''}
     ${checkpointSettingsHtml(s,ctx.team)}
   </div>`;
+
+  const fmtSec=ms=>{
+    const n=Math.max(0,Number(ms)||0);
+    return n<1000?`${Math.round(n)} ms`:`${(n/1000).toFixed(1)} sn`;
+  };
+  const perfNotes=[];
+  if((ctx.graphMcpActive||[]).length>=2)perfNotes.push(`${ctx.graphMcpActive.length} kod grafiği MCP'si aynı anda açık (${ctx.graphMcpActive.join(', ')})`);
+  if((ctx.heavyMcpActive||[]).length)perfNotes.push(`Ağır/özel MCP aktif (${ctx.heavyMcpActive.join(', ')})`);
+  const perfHtml=(ctx.lastTimings||ctx.warmSession||perfNotes.length)?`<div class="ctx-perf-box">
+    <div class="ctx-perf-head">
+      <span class="ctx-compact-title">${icon('zap')}<span>Hız ve süre dökümü</span></span>
+      ${ctx.warmSession?.state==='ready'
+        ?`<span class="ctx-compact-badge is-done">Sıcak oturum</span>`
+        :ctx.warmSession?.state==='warming'
+          ?`<span class="ctx-compact-badge is-running">Hazırlanıyor…</span>`
+          :ctx.lastTimings?.warmHit
+            ?`<span class="ctx-compact-badge is-done">Sıcak tur</span>`
+            :`<span class="ctx-compact-badge is-ready">Soğuk tur</span>`}
+    </div>
+    ${ctx.lastTimings?`<div class="ctx-perf-grid mono">
+      <span>Başlatma: <b>${esc(ctx.lastTimings.warmHit?'0 ms (sıcak)':fmtSec(ctx.lastTimings.startupMs))}</b></span>
+      <span>İlk yanıt: <b>${esc(fmtSec(ctx.lastTimings.firstVisibleMs))}</b></span>
+      <span>Araçlar: <b>${esc(fmtSec(ctx.lastTimings.toolTimeMs))} (${ctx.lastTimings.toolCount||0})</b></span>
+      <span>Toplam: <b>${esc(fmtSec(ctx.lastTimings.totalMs))}</b></span>
+    </div>${ctx.lastTimings.mcpFailedCount?`<div class="ctx-perf-note">Başlangıçta ${ctx.lastTimings.mcpFailedCount} MCP sunucusu bağlanamadı.</div>`:''}${ctx.lastTimings.repeatedTools?`<div class="ctx-perf-note">Son turda ${ctx.lastTimings.repeatedTools} tekrarlanan araç çağrısı görüldü.</div>`:''}`:''}
+    ${ctx.teamPhaseTimings?`<div class="ctx-perf-phases mono">
+      ${ctx.teamPhaseTimings.planCount?`<span>Plan: <b>${esc(fmtSec(ctx.teamPhaseTimings.plan))}</b></span>`:''}
+      ${ctx.teamPhaseTimings.firstJobStartMs?`<span>İlk üye: <b>${esc(fmtSec(ctx.teamPhaseTimings.firstJobStartMs))}</b></span>`:''}
+      ${ctx.teamPhaseTimings.jobCount?`<span>Üyeler (${ctx.teamPhaseTimings.jobCount}): <b>${esc(fmtSec(ctx.teamPhaseTimings.job))}</b></span>`:''}
+      ${ctx.teamPhaseTimings.qaCount?`<span>QA: <b>${esc(fmtSec(ctx.teamPhaseTimings.qa))}</b></span>`:''}
+      ${ctx.teamPhaseTimings.reviewCount?`<span>İnceleme: <b>${esc(fmtSec(ctx.teamPhaseTimings.review))}</b></span>`:''}
+    </div>`:''}
+    ${perfNotes.length?`<div class="ctx-perf-warn">${esc(perfNotes.join(' · '))}. Araçlar > Yalın Kodlama ile hızlandırabilirsin.</div>`:''}
+  </div>`:'';
 
   const cacheHtml=cache.reported
     ?`<section class="ctx-section ctx-cache-sec">
@@ -739,12 +914,14 @@ export function contextInspectorHtml(s,opts={}){
       </div>
       ${warmthHtml}
       ${compactionHtml}
+      ${perfHtml}
     </section>`
     :`<section class="ctx-section ctx-cache-sec">
       <header class="ctx-sec-head"><h3>Önbellek (Cache)</h3><span class="ctx-source-tag">Bekleniyor</span></header>
       <div class="ctx-empty-note">İlk yanıt tamamlandığında CLI önbellek okuma/yazma ve isabet oranı burada gerçek veriyle görünür.</div>
       ${warmthHtml}
       ${compactionHtml}
+      ${perfHtml}
     </section>`;
 
   const detailRow=(label,count,items)=>{
@@ -837,7 +1014,7 @@ export function contextInspectorHtml(s,opts={}){
       <header class="ctx-sec-head">
         <h3>Bağlayıcılar (MCP)</h3>
         <div class="ctx-sec-right">
-          <button type="button" class="ctx-manage-btn" data-action="${ctx.mode==='normal'?'normalChatTools':'chatTools'}" ${ctx.mode==='normal'&&opts.chat?.id?`data-id="${esc(opts.chat.id)}"`:''} title="MCP, beceri ve eklentileri yönet">Yönet</button>
+          ${ctx.mode==='council'?'':`<button type="button" class="ctx-manage-btn" data-action="${ctx.mode==='normal'?'normalChatTools':'chatTools'}" ${ctx.mode==='normal'&&opts.chat?.id?`data-id="${esc(opts.chat.id)}"`:''} title="MCP, beceri ve eklentileri yönet">Yönet</button>`}
           <span class="ctx-sec-cnt mono">${ctx.activeMcp.length}/${ctx.mcp.length}</span>
         </div>
       </header>
@@ -871,6 +1048,8 @@ if(typeof document!=='undefined'&&typeof document.querySelectorAll==='function')
       if(rem)rem.textContent=w.remainText;
     });
     document.querySelectorAll('[data-warmth-alert-host][data-warmth-expires]').forEach(host=>{
+      const compState=host.dataset.compactionState||'idle';
+      if(compState==='running'||compState==='done'||compState==='unsupported'||compState==='failed')return;
       const exp=Number(host.dataset.warmthExpires)||0;
       if(!exp){if(host.innerHTML)host.innerHTML='';return}
       const w=computeCacheWarmth(exp-WARM_WINDOW_MS,{now});

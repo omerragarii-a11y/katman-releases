@@ -85,10 +85,12 @@ export function collectSteps(feed, taskId) {
     if (e.type === 'cli' && e.merge && last?.type === 'cli' && last.agent === e.agent && last.title === e.title) { last.rest = rest; last.time = e.time; continue }
     if (last && e.type === 'tool' && last.type === 'tool' && last.agent === e.agent && last.kind === kind && last.target === target) {
       last.count++; last.time = e.time; last.rest = rest || last.rest;
+      if (Number.isFinite(e.durationMs)) last.durationMs = (Number(last.durationMs) || 0) + Number(e.durationMs);
+      if (e.repeated) last.repeated = true;
       if (inlineDiff) last.inlineDiff = { add: (last.inlineDiff?.add || 0) + inlineDiff.add, del: (last.inlineDiff?.del || 0) + inlineDiff.del };
       continue;
     }
-    steps.push({ id: e.id, type: e.type, kind, tool, agent: e.agent, title: e.title, target, basePath, lineRange, inlineDiff, rest, time: e.time, count: 1 });
+    steps.push({ id: e.id, type: e.type, kind, tool, agent: e.agent, title: e.title, target, basePath, lineRange, inlineDiff, rest, time: e.time, count: 1, ...(Number.isFinite(e.durationMs) ? { durationMs: Number(e.durationMs) } : {}), ...(e.repeated ? { repeated: true } : {}) });
   }
   return steps;
 }
@@ -134,9 +136,13 @@ function stepRow(s, step, { open, live }) {
   const dots = step.kind === 'devir' && live ? '<span class="handoff-dots" aria-hidden="true"><i></i><i></i><i></i></span>' : '';
   const more = open && step.rest && step.type !== 'turn-start' && what !== step.rest ? '<pre class="step-detail">' + esc(step.rest.slice(0, 600)) + '</pre>' : '';
   const target = formatStepTargetHtml(step, s.project);
+  const durHtml = Number.isFinite(step.durationMs) && step.durationMs >= 200
+    ? '<small class="trace-step-dur mono">' + (step.durationMs < 10000 ? (step.durationMs / 1000).toFixed(1) + ' sn' : Math.round(step.durationMs / 1000) + ' sn') + '</small>'
+    : '';
+  const repHtml = step.repeated ? '<small class="trace-step-rep" title="Aynı araç bu turda yeniden çağrıldı">tekrar</small>' : '';
   return '<li class="step-card step-' + esc(step.kind) + (live ? ' is-live' : '') + '" data-step="' + esc(step.id) + '">' + icon(ico) +
     '<div class="step-main"><div class="step-line"><b>' + esc(who) + '</b><span class="step-label">' + label + '</span>' + target +
-    (step.count > 1 ? '<small class="step-count">×' + step.count + '</small>' : '') + counts + dots + '<time>' + stamp(step.time) + '</time></div>' + more + '</div></li>';
+    (step.count > 1 ? '<small class="step-count">×' + step.count + '</small>' : '') + counts + durHtml + repHtml + dots + '<time>' + stamp(step.time) + '</time></div>' + more + '</div></li>';
 }
 
 function makeAuthorResolvers(s, team) {
@@ -173,6 +179,29 @@ function liveEventsAfterReports(s, taskId, target, session = '') {
   return fresh.length ? fresh : all.slice(-6);
 }
 
+// Paralel ekip üyelerinin ve bireysel ajanın canlı metin akışını birbirini ezmeden ajan bazlı kartlar olarak çizer.
+export function renderAgentLiveStreamsHtml(s, task, team, { formatText } = {}) {
+  const streams = task?.liveStreams && typeof task.liveStreams === 'object' ? task.liveStreams : null;
+  if (!streams) return '';
+  const entries = Object.entries(streams)
+    .filter(([, v]) => v && String(v.text || '').trim())
+    .sort((a, b) => (Number(a[1].time) || 0) - (Number(b[1].time) || 0));
+  if (!entries.length) return '';
+  const fmt = typeof formatText === 'function' ? formatText : (txt => `<p class="rpt-p">${esc(txt)}</p>`);
+  return entries.map(([agentId, rec]) => {
+    const ag = (s?.agents || []).find(a => a.id === agentId);
+    const md = ag ? memberDisplay(s, ag, team) : null;
+    const label = ag ? (team ? `${md.roleTop} · ${md.nameBottom}` : ag.name) : 'Ajan';
+    const isLead = Boolean(team && ag && ag.id === team.lead);
+    const tag = isLead ? 'Lider' : (team ? 'Üye' : 'Ajan');
+    const body = fmt(String(rec.text).trim().slice(-3000));
+    return `<div class="live-stream-preview is-agent-stream" data-agent="${esc(agentId)}" role="status" aria-live="polite">`
+      + `<div class="live-stream-head">${ag ? avatar(ag) : icon('bot')}<strong>${esc(label)}</strong><span class="live-stream-tag">${esc(tag)}</span><span class="live-stream-pill"><i></i>yazıyor…</span></div>`
+      + `<div class="live-stream-body">${body}</div>`
+      + `</div>`;
+  }).join('');
+}
+
 // Detaylı modda Ekip ve Bireysel ajan için Normal Sohbet ile birebir aynı modern .il-stream canlı zaman çizelgesi.
 export function liveTimelineHtml(s, target, session = '', { formatText } = {}) {
   const runningIds = Array.isArray(s?.running) ? s.running : [];
@@ -181,7 +210,8 @@ export function liveTimelineHtml(s, target, session = '', { formatText } = {}) {
   const team = (s?.teams || []).find(t => t.id === target);
   const events = liveEventsAfterReports(s, task.id, target, session);
   const { segments } = buildInterleavedSegments(events, task.id, { splitByAgent: Boolean(team) });
-  if (!segments.length) return '';
+  const streamsHtml = renderAgentLiveStreamsHtml(s, task, team, { formatText });
+  if (!segments.length) return streamsHtml;
   const { authorFor, stepAuthorFor } = makeAuthorResolvers(s, team);
   return renderInterleavedTimelineHtml(segments, {
     project: s.project || '',
@@ -194,7 +224,7 @@ export function liveTimelineHtml(s, target, session = '', { formatText } = {}) {
     stepAuthorFor: team ? stepAuthorFor : null,
     liveVerifyHtml: verifyBadge(task, { compact: true }),
     ...(formatText ? { formatText } : {})
-  });
+  }) + streamsHtml;
 }
 
 export function stepCards(s, target, session = '') {
@@ -291,6 +321,8 @@ export function summaryLiveHtml(s, target, session = '') {
     const since = busy?.since || runningTask?.created || bestStep?.time || Date.now();
     const displayName = md.isAuto ? md.roleTop : (team ? md.nameBottom : a.name);
     const roleText = md.isAuto ? '' : (team ? md.roleTop : md.roleTitle);
+    const liveStreamTxt = String(runningTask?.liveStreams?.[a.id]?.text || '').trim();
+    const liveSnippet = liveStreamTxt ? liveStreamTxt.slice(-260).replace(/\s+/g, ' ') : '';
     return `<div class="summary-live-row" data-agent="${esc(a.id)}" data-status="${st.id}" data-anim="${esc(st.anim)}">`
       + `<div class="summary-live-avatar is-living-frame">${typeof document !== 'undefined' ? livingAvatar(a, 'work') : icon('bot')}</div>`
       + `<div class="summary-live-body">`
@@ -307,6 +339,7 @@ export function summaryLiveHtml(s, target, session = '') {
       + `<time class="summary-live-elapsed" data-since="${since}" data-compact-time="1">${elapsedText(Date.now() - since)}</time>`
       + `<button type="button" class="summary-live-peek" data-activity-view="detayli" title="Detaylı adımları aç" aria-label="Detaylı adımları aç">${icon('chevron-right')}</button>`
       + `</div>`
+      + (liveSnippet ? `<div class="summary-live-stream">${esc(liveSnippet)}</div>` : '')
       + `</div>`
       + `</div>`;
   }).join('');

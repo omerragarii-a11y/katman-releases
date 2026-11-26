@@ -61,6 +61,8 @@ export function normalStepsHtml(s, chat) {
   const feed = (liveMsg.steps || []).map(st => ({ ...st, task: liveMsg.id }));
   const eng = liveMsg.engine || chat.engine;
   const provider = registry[eng]?.name || chat.engine;
+  const streamText = String(liveMsg.liveStream || '').trim();
+  const streamHtml = streamText ? `<div class="live-stream-preview">${formatRichReport(streamText.slice(-3000))}</div>` : '';
   const { segments } = buildInterleavedSegments(feed, liveMsg.id);
   if (segments.length) {
     return renderInterleavedTimelineHtml(segments, {
@@ -72,11 +74,11 @@ export function normalStepsHtml(s, chat) {
       liveLastGroup: true,
       authorFor: () => ({ glyph: `<span class="il-say-glyph is-cli">${mark(eng)}</span>`, name: provider, tag: 'CLI' }),
       formatText: formatRichReport
-    });
+    }) + streamHtml;
   }
   const statusText = liveMsg.liveStatus?.text || 'Yanıt hazırlanıyor';
   const since = liveMsg.liveStatus?.since || liveMsg.time || Date.now();
-  return `<div class="il-stream"><details class="il-step-group is-live" data-trace-id="nlv-${esc(liveMsg.id)}-init" open><summary><span class="il-step-sum">${esc(provider)} · ${esc(statusText.slice(0, 80))}</span><span class="il-live-pill"><i></i>sürüyor</span><span class="il-step-dur"><time data-since="${since}">${duration(Date.now() - since)}</time></span></summary></details></div>`;
+  return `<div class="il-stream"><details class="il-step-group is-live" data-trace-id="nlv-${esc(liveMsg.id)}-init" open><summary><span class="il-step-sum">${esc(provider)} · ${esc(statusText.slice(0, 80))}</span><span class="il-live-pill"><i></i>sürüyor</span><span class="il-step-dur"><time data-since="${since}">${duration(Date.now() - since)}</time></span></summary></details></div>` + streamHtml;
 }
 
 // Özet modda Normal CLI için sade canlı durum satırı (sağlayıcı + saat + animasyon + kısa durum + süre).
@@ -116,6 +118,8 @@ export function normalSummaryLiveHtml(s, chat) {
       formatText: formatRichReport
     })
     : '';
+  const liveStreamTxt = String(liveMsg.liveStream || '').trim();
+  const liveSnippet = liveStreamTxt ? liveStreamTxt.slice(-260).replace(/\s+/g, ' ') : '';
   return `<div class="summary-live-stack is-normal-summary-live" role="status" aria-live="polite" aria-label="Canlı CLI durumu">`
     + narrationHtml
     + `<div class="summary-live-row is-normal" data-status="${st.id}" data-anim="${esc(st.anim)}">`
@@ -133,6 +137,7 @@ export function normalSummaryLiveHtml(s, chat) {
     + `<time class="summary-live-elapsed" data-since="${since}" data-compact-time="1">${duration(Date.now() - since)}</time>`
     + `<button type="button" class="summary-live-peek" data-activity-view="detayli" title="Detaylı adımları aç" aria-label="Detaylı adımları aç">${icon('chevron-right')}</button>`
     + `</div>`
+    + (liveSnippet ? `<div class="summary-live-stream">${esc(liveSnippet)}</div>` : '')
     + `</div>`
     + `</div>`
     + `</div>`;
@@ -449,6 +454,16 @@ export function normalChatView(s, chat, draft, ctx, directory) {
   const ctxHtml = inspTab === 'context' ? contextInspectorHtml(s, { mode: 'normal', chat }) : '';
   const disabledToolsCount = countDisabledTools(s, chat.engine, chat.disabled);
   const todoDockMarkup = ctx?.todoDockHtml ?? todoDockHtml(resolveNormalTodoDock(chat, collectSteps), { open: ctx?.todoOpen !== false });
+  const warmRec = s.sessionWarmth?.['normal:' + chat.id] || null;
+  const warmPillHtml = warmRec && !running
+    ? (warmRec.state === 'warming'
+      ? `<span class="session-warm-pill is-warming" title="CLI ve MCP bağlantıları arka planda hazırlanıyor"><i></i>Hazırlanıyor…</span>`
+      : warmRec.state === 'ready'
+        ? `<span class="session-warm-pill is-ready" title="Sıcak CLI oturumu hazır${warmRec.readyMs ? ' (' + warmRec.readyMs + ' ms)' : ''}"><i></i>Sıcak hazır</span>`
+        : warmRec.state === 'local-ready'
+          ? `<span class="session-warm-pill is-local" title="Yerel CLI yolu ve ayarlar önceden hazırlandı"><i></i>Hazır</span>`
+          : '')
+    : '';
   return `<div class="conversation-space"><div class="chats conversation-grid is-normal-chat">
     ${directory}
     <section class="panel chat-main normal-chat-main" aria-label="Normal CLI sohbeti">
@@ -493,13 +508,14 @@ export function normalChatView(s, chat, draft, ctx, directory) {
         <div id="todoDock" class="todo-dock-host">${todoDockMarkup}</div>
         <div id="bgTasksDock" class="bg-dock-host">${ctx?.bgDockHtml || ''}</div>
       </div>
-      <div id="chatWarmthAlert" data-warmth-alert-host data-warmth-expires="${ctxSnap.warmth?.expiresAt || 0}">${warmthAlertHtml(ctxSnap.warmth)}</div>
+      <div id="chatWarmthAlert" data-warmth-alert-host data-warmth-expires="${ctxSnap.warmth?.expiresAt || 0}" data-compaction-state="${esc(ctxSnap.compaction?.state || 'idle')}">${warmthAlertHtml(ctxSnap.warmth, ctxSnap.compaction)}</div>
       <div id="normalQueue" class="queue-dock-host">${queueHtml}</div>
       <form class="ctx-composer conversation-composer normal-composer" id="normalComposer" data-normal-id="${esc(chat.id)}">
         <div class="conversation-editor">
           <div class="composer-scope normal-scope">
             <span class="normal-scope-tag">${icon('terminal')} Bağımsız CLI</span>
             <span title="${esc(s.project)}">${icon('folder-open')} ${esc(s.projects?.find(p => p.folder === s.project)?.name || s.project.split(/[\\/]/).at(-1))}</span>
+            ${warmPillHtml}
           </div>
           <textarea id="chatInput" data-normal-id="${esc(chat.id)}" placeholder="${esc(provider.name)} ile doğrudan konuş… · Enter ile gönder" aria-label="Mesaj" required rows="2">${esc(draft || '')}</textarea>
           <div class="conversation-toolbar normal-toolbar">

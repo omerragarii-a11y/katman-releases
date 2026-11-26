@@ -88,6 +88,11 @@ const FALLBACK_MODELS={
 };
 const neutral = os.tmpdir();
 let liveInventory;
+const toolCache = new Map();
+const configCache = new Map();
+const TOOL_CACHE_TTL_MS = 30 * 1000;
+const CONFIG_CACHE_TTL_MS = 15 * 1000;
+function clearConfigCache(){ toolCache.clear(); configCache.clear(); }
 const individual={skills:'individual',plugins:'individual',mcp:'individual'};
 const readSmall=(f)=>{try{const s=fs.statSync(f);return s.isFile()&&s.size<=4*1024*1024?fs.readFileSync(f,'utf8'):''}catch{return ''}};
 const json = (f, fallback={}) => {
@@ -113,6 +118,10 @@ function codexSettings(project){
   return settings;
 }
 function resolveTool(id) {
+  const cacheKey = id + '\0' + (process.env.PATH || '') + '\0' + (process.env.LOCALAPPDATA || '');
+  const cached = toolCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < TOOL_CACHE_TTL_MS) return cached.val;
+  const save = val => { toolCache.set(cacheKey, { at: Date.now(), val }); return val };
   const name = engines[id]?.bin || id;
   const dirs = (process.env.PATH || '').split(path.delimiter).map(d=>d.replace(/^"|"$/g,'')).filter(d=>path.isAbsolute(d));
   // Antigravity kurulumu PATH'e yazılmadan önce açılan uygulamalar için varsayılan konum.
@@ -122,9 +131,9 @@ function resolveTool(id) {
     if(fs.existsSync(exe)){
       if(process.platform==='win32'&&/[\\/]scoop[\\/]shims$/i.test(dir)){
         const target=/^path\s*=\s*"([^"]+\.exe)"\s*$/im.exec(readSmall(path.join(dir,name+'.shim')))?.[1];
-        if(target&&path.isAbsolute(target)&&fs.existsSync(target))return {file:target,args:[],manager:'scoop'};
+        if(target&&path.isAbsolute(target)&&fs.existsSync(target))return save({file:target,args:[],manager:'scoop'});
       }
-      return {file:exe,args:[]};
+      return save({file:exe,args:[]});
     }
     const pkg=engines[id]?.pkg;
     if(pkg && fs.existsSync(path.join(dir,id+'.cmd'))){
@@ -132,10 +141,10 @@ function resolveTool(id) {
       const bin=json(path.join(base,'package.json')).bin;
       const entry=typeof bin==='string'?bin:bin?.[id];
       const node=resolveTool('node');
-      if(node && entry && fs.existsSync(path.join(base,entry))) return {file:node.file,args:[path.join(base,entry)]};
+      if(node && entry && fs.existsSync(path.join(base,entry))) return save({file:node.file,args:[path.join(base,entry)]});
     }
   }
-  return null;
+  return save(null);
 }
 async function call(id,args,options={}){
   const tool=resolveTool(id);
@@ -143,7 +152,21 @@ async function call(id,args,options={}){
   const {stdout}=await runFile(tool.file,[...tool.args,...args],{windowsHide:true,timeout:20000,maxBuffer:4*1024*1024,...options});
   return Buffer.isBuffer(stdout)?stdout:stdout.trim();
 }
-function config(id,project) {
+function claudeMcpServers(project){
+  const user=json(path.join(home,'.claude.json'));
+  const raw={...(user.mcpServers||{}),...(user.projects?.[project]?.mcpServers||{}),...(json(path.join(project,'.mcp.json')).mcpServers||{})};
+  const out={};
+  for(const [k,v] of Object.entries(raw)){
+    if(validName(k)&&v&&typeof v==='object'&&v.enabled!==false)out[k]=v;
+  }
+  return out;
+}
+function config(id,project,{force=false}={}) {
+  const cKey=[id,project,process.env.CODEX_HOME||'',process.env.CLAUDE_CONFIG_DIR||'',process.env.OPENCODE_CONFIG_DIR||''].join('\0');
+  if(!force){
+    const hit=configCache.get(cKey);
+    if(hit&&Date.now()-hit.at<CONFIG_CACHE_TTL_MS)return hit.val;
+  }
   const codexDir=process.env.CODEX_HOME || path.join(home,'.codex');
   const base=id==='codex'?codexDir:id==='opencode'?(process.env.OPENCODE_CONFIG_DIR||path.join(process.env.XDG_CONFIG_HOME||path.join(home,'.config'),'opencode')):id==='claude'?(process.env.CLAUDE_CONFIG_DIR||path.join(home,'.claude')):path.join(home,'.gemini');
   let mcp={}, plugins={}, disabledSkills=new Set(), additionalModels=[];
@@ -227,13 +250,15 @@ function config(id,project) {
       }
     }catch{}
   }
-  return {
+  const result = {
     skills:[...skills].map(([name,file])=>({name,file})),
     plugins:Object.keys(plugins).filter(k=>validName(k)&&plugins[k]!==false&&plugins[k]?.enabled!==false),
     mcp:Object.keys(mcp).filter(k=>validName(k)&&mcp[k]?.enabled!==false),
     additionalModels:[...new Set(additionalModels.filter(validName))],
     footprint:{memoryFiles,skillsHeaderTokens:Math.ceil(skillsHeaderBytes/3.8)}
   };
+  configCache.set(cKey,{at:Date.now(),val:result});
+  return result;
 }
 const liveHandshakes=new Set();
 // Called on app quit so inventory probes never outlive the window.
@@ -318,6 +343,10 @@ function canRecoverContext(error,{resumeId,recovered=false,signal}={}){
 function observedQuota(id){
  const data=observedQuotas.get(id)||{},now=Date.now()/1000;
  return Object.fromEntries(Object.entries(data).filter(([,w])=>!w.resetsAt||w.resetsAt>now));
+}
+function recordObservedQuota(id,quota){
+ if(!id||!quota||typeof quota!=='object'||!Object.keys(quota).length)return;
+ observedQuotas.set(id,{...observedQuota(id),...quota});
 }
 let claudeQuotaCache={data:null,at:0,next:0,backoff:0,inFlight:null};
 async function claudeQuota({force=false,minAgeMs=15000}={}){
@@ -582,9 +611,10 @@ function invocation(agent,prompt,project,files=[]){
       const rules=[...codexSettings(project).skillRules,...offSkills.map(s=>({path:s.file,enabled:false}))];
       flags.push('-c','skills.config=['+rules.map(s=>'{'+(s.path?'path='+encoded(s.path):'name='+encoded(s.name))+',enabled='+s.enabled+'}').join(',')+']');
     }
-    for(const kind of ['plugins','mcp'])for(const name of inventory[kind])if(disabled.includes(kind+':'+name)){
+    const mcpAllOff=disabled.includes('mcp:*');
+    for(const kind of ['plugins','mcp'])for(const name of inventory[kind])if(disabled.includes(kind+':'+name)||(kind==='mcp'&&mcpAllOff)){
       // Codex splits -c paths on literal dots; quotes would become part of the key.
-      if(name.includes('.'))throw Error('Codex bu öğenin noktalı adını oturum bazında kapatamıyor: '+name);
+      if(name.includes('.')){if(mcpAllOff&&kind==='mcp')continue;throw Error('Codex bu öğenin noktalı adını oturum bazında kapatamıyor: '+name)}
       flags.push('-c',(kind==='mcp'?'mcp_servers':'plugins')+'.'+name+'.enabled=false');
     }
     if(model)flags.push('-m',model);
@@ -592,14 +622,29 @@ function invocation(agent,prompt,project,files=[]){
     if(agent.resumeId)flags.push('resume',agent.resumeId);flags.push('-');
   }else if(id==='claude'){
     flags.push('-p','--verbose','--output-format','stream-json','--permission-mode',{read:'plan',write:'acceptEdits',full:'bypassPermissions'}[access]);
+    if(!agent.schema)flags.push('--include-partial-messages');
     if(model&&model!=='default')flags.push('--model',model);
     if(effort){flags.push('--effort',effort);extraEnv.CLAUDE_CODE_EFFORT_LEVEL=effort}
     if(agent.resumeId)flags.push('--resume',agent.resumeId);
     if(agent.schema)flags.push('--json-schema',JSON.stringify(agent.schema));
-    if(agent.memoryMcp?.length)flags.push('--mcp-config',JSON.stringify({mcpServers:Object.fromEntries(agent.memoryMcp.map(m=>['katman_'+m.name,{type:'http',url:m.url}]))}));
+    const mcpAllOff=Boolean(agent.noMcp)||disabled.includes('mcp:*');
+    const hasDisabledMcp=mcpAllOff||disabled.some(d=>typeof d==='string'&&d.startsWith('mcp:'));
+    if(hasDisabledMcp){
+      // Gerçek MCP izolasyonu: kapalı MCP sunucuları --strict-mcp-config ile hiç başlatılmaz (0 ms açılış, 0 token şema yükü).
+      const keepMcp={};
+      if(!mcpAllOff){
+        for(const [k,v] of Object.entries(claudeMcpServers(project))){
+          if(!disabled.includes('mcp:'+k))keepMcp[k]=v;
+        }
+      }
+      for(const m of agent.memoryMcp||[])keepMcp['katman_'+m.name]={type:'http',url:m.url};
+      flags.push('--strict-mcp-config','--mcp-config',JSON.stringify({mcpServers:keepMcp}));
+    }else if(agent.memoryMcp?.length){
+      flags.push('--mcp-config',JSON.stringify({mcpServers:Object.fromEntries(agent.memoryMcp.map(m=>['katman_'+m.name,{type:'http',url:m.url}]))}));
+    }
     const settings={ultracode:false,disableAllHooks:true},deny=agent.normalChat?[]:['Agent','Task','TeamCreate','Workflow'];
     if(agent.webMode==='on')flags.push('--allowedTools','WebSearch','WebFetch');if(agent.webMode==='off')deny.push('WebSearch','WebFetch');
-    for(const n of inventory.mcp)if(disabled.includes('mcp:'+n))deny.push('mcp__'+n+'__*');
+    for(const n of inventory.mcp)if(mcpAllOff||disabled.includes('mcp:'+n))deny.push('mcp__'+n+'__*');
     const offSkills=inventory.skills.filter(s=>disabled.includes('skills:'+s.name)).map(s=>s.name);
     if(offSkills.length){
       settings.skillOverrides=Object.fromEntries(offSkills.map(n=>[n,'off']));
@@ -633,7 +678,8 @@ function invocation(agent,prompt,project,files=[]){
     if(agent.resumeId)flags.push('--session',agent.resumeId);
     const permission=access==='full'?{'*':'allow',task:'deny'}:access==='read'?{edit:'deny',bash:'deny',external_directory:'deny',task:'deny'}:{external_directory:'deny',task:'deny'},mcp={};
     if(['on','off'].includes(agent.webMode))permission.webfetch=permission.websearch=agent.webMode==='on'?'allow':'deny';
-    for(const n of inventory.mcp)if(disabled.includes('mcp:'+n)){permission[n+'_*']='deny';mcp[n]={enabled:false}}
+    const mcpAllOff=disabled.includes('mcp:*');
+    for(const n of inventory.mcp)if(mcpAllOff||disabled.includes('mcp:'+n)){permission[n+'_*']='deny';mcp[n]={enabled:false}}
     const offSkills=inventory.skills.filter(s=>disabled.includes('skills:'+s.name)).map(s=>s.name);
     if(offSkills.length)permission.skill=Object.fromEntries(offSkills.map(n=>[n,'deny']));
     for(const m of agent.memoryMcp||[])mcp['katman_'+m.name]={type:'remote',url:m.url,enabled:true};
@@ -1100,6 +1146,179 @@ function normalizeContextTelemetry(engine,u,prev={}){
   };
 }
 
+// Tur içi süre dökümü (başlatma, init, ilk görünür metin, araç süreleri ve tekrarları, kapanış).
+function createTurnTracker(engineId,{warmHit=false,spawnedAt=Date.now()}={}){
+  const active=new Map();
+  const tools=[];
+  const seenLabels=new Map();
+  let initAt=warmHit?spawnedAt:0;
+  let firstEventAt=0;
+  let firstVisibleAt=0;
+  let completedAt=0;
+  let closedAt=0;
+  let mcpInitCount=0;
+  let mcpFailedCount=0;
+
+  const startTool=(id,name,label,ts)=>{
+    const k=String(id||('t-'+ts+'-'+active.size));
+    if(!active.has(k))active.set(k,{id:k,name:String(name||'araç'),label:String(label||name||'araç').slice(0,220),startedAt:ts});
+  };
+  const endTool=(id,ok,ts)=>{
+    const k=String(id||'');
+    const item=active.get(k);
+    if(!item)return null;
+    active.delete(k);
+    const durationMs=Math.max(0,ts-item.startedAt);
+    const normKey=item.label.toLowerCase();
+    const prevCount=seenLabels.get(normKey)||0;
+    seenLabels.set(normKey,prevCount+1);
+    const rec={id:item.id,name:item.name,label:item.label,startedAt:item.startedAt,endedAt:ts,durationMs,ok:ok!==false,repeated:prevCount>0};
+    tools.push(rec);
+    return rec;
+  };
+
+  function onEvent(e,ts=Date.now()){
+    if(!e||typeof e!=='object')return {delta:'',toolDone:[]};
+    let delta='';
+    const toolDone=[];
+
+    if(!initAt){
+      if((engineId==='claude'&&e.type==='system'&&e.subtype==='init')
+        ||(engineId==='codex'&&(e.type==='thread.started'||e.type==='turn.started'))
+        ||(engineId==='gemini'&&(e.event==='init'||e.event==='step_update'))
+        ||(engineId==='opencode'&&(e.type==='step_start'||e.type==='init'))){
+        initAt=ts;
+      }
+    }
+
+    if(engineId==='claude'){
+      if(e.type==='system'&&e.subtype==='init'&&Array.isArray(e.mcp_servers)){
+        mcpInitCount=e.mcp_servers.length;
+        mcpFailedCount=e.mcp_servers.filter(s=>s&&typeof s==='object'&&s.status&&s.status!=='connected'&&s.status!=='ok').length;
+      }
+      if(e.type==='stream_event'){
+        const d=e.event?.delta;
+        if(d?.type==='text_delta'&&typeof d.text==='string'&&d.text){
+          delta=d.text;
+          if(!firstEventAt)firstEventAt=ts;
+          if(!firstVisibleAt)firstVisibleAt=ts;
+        }else if(d?.type==='thinking_delta'){
+          if(!firstEventAt)firstEventAt=ts;
+        }
+      }
+      const content=Array.isArray(e.message?.content)?e.message.content:[];
+      if(e.type==='assistant'){
+        for(const x of content){
+          if(x?.type==='tool_use'&&!TODO_TOOL_RE.test(String(x.name||''))&&!FOCUS_TOOL_RE.test(String(x.name||''))){
+            if(!firstEventAt)firstEventAt=ts;
+            startTool(x.id,x.name,formatToolActivity(x.name,x.input),ts);
+          }else if(x?.type==='text'&&String(x.text||'').trim()){
+            if(!firstEventAt)firstEventAt=ts;
+            if(!firstVisibleAt)firstVisibleAt=ts;
+          }else if(x?.type==='thinking'){
+            if(!firstEventAt)firstEventAt=ts;
+          }
+        }
+      }else if(e.type==='user'){
+        for(const x of content){
+          if(x?.type==='tool_result'&&x.tool_use_id){
+            const rec=endTool(x.tool_use_id,x.is_error!==true,ts);
+            if(rec)toolDone.push(rec);
+          }
+        }
+      }
+    }else if(engineId==='codex'){
+      if(e.type==='item/agentMessage/delta'&&typeof e.delta==='string'&&e.delta){
+        delta=e.delta;
+        if(!firstEventAt)firstEventAt=ts;
+        if(!firstVisibleAt)firstVisibleAt=ts;
+      }
+      const item=e.item||{};
+      if(e.type==='item.started'&&['command_execution','file_change','web_search','mcp_tool_call'].includes(item.type)){
+        if(!firstEventAt)firstEventAt=ts;
+        const lbl=[item.type,item.command||item.tool||item.query||''].filter(Boolean).join(' · ');
+        startTool(item.id||item.type,item.tool||item.type,lbl,ts);
+      }else if(e.type==='item.completed'){
+        if(item.type==='agent_message'&&item.text){if(!firstEventAt)firstEventAt=ts;if(!firstVisibleAt)firstVisibleAt=ts}
+        const ok=item.type==='command_execution'?(item.exit_code===0||item.exit_code==null):!item.error;
+        const rec=endTool(item.id||item.type,ok,ts);
+        if(rec)toolDone.push(rec);
+      }
+    }else if(engineId==='gemini'){
+      if(e.event==='step_update'){
+        const u=e.step_update||{};
+        if(u.step_type==='tool'&&!TODO_TOOL_RE.test(String(u.tool_name||''))&&!FOCUS_TOOL_RE.test(String(u.tool_name||''))){
+          const tid=u.step_id||u.id||u.tool_name;
+          if(u.state==='ACTIVE'){if(!firstEventAt)firstEventAt=ts;startTool(tid,u.tool_name,agyActivity(u)||u.tool_name,ts)}
+          else if(['DONE','ERROR','CANCELLED','DENIED'].includes(u.state)){
+            const rec=endTool(tid,u.state==='DONE',ts);
+            if(rec)toolDone.push(rec);
+          }
+        }else if(['message','text','assistant','response'].includes(String(u.step_type||'').toLowerCase())){
+          if(!firstEventAt)firstEventAt=ts;
+          if(!firstVisibleAt)firstVisibleAt=ts;
+        }
+      }
+    }else if(engineId==='opencode'){
+      if(e.type==='session.text.delta'&&typeof e.delta==='string'&&e.delta){
+        delta=e.delta;
+        if(!firstEventAt)firstEventAt=ts;
+        if(!firstVisibleAt)firstVisibleAt=ts;
+      }else if(e.type==='text'&&e.part?.text){
+        if(!firstEventAt)firstEventAt=ts;
+        if(!firstVisibleAt)firstVisibleAt=ts;
+      }else if(e.type==='tool_use'){
+        const st=String(e.part?.state?.status||'');
+        const tid=e.part?.id||e.part?.tool;
+        if(st==='completed'||st==='error'){
+          const rec=endTool(tid,st==='completed',ts);
+          if(rec)toolDone.push(rec);
+        }else{
+          if(!firstEventAt)firstEventAt=ts;
+          startTool(tid,e.part?.tool,e.part?.state?.title||e.part?.tool,ts);
+        }
+      }
+    }
+
+    if(isFinalEvent(engineId,e)&&!completedAt){
+      completedAt=ts;
+      if(!firstVisibleAt)firstVisibleAt=ts;
+      if(!firstEventAt)firstEventAt=ts;
+    }
+    return {delta,toolDone};
+  }
+
+  function summary(closeTs=Date.now()){
+    closedAt=closeTs;
+    const end=completedAt||closeTs;
+    const toolTimeMs=tools.reduce((sum,x)=>sum+x.durationMs,0);
+    const repeatedTools=tools.filter(x=>x.repeated).length;
+    const slowest=tools.reduce((best,x)=>(!best||x.durationMs>best.durationMs?x:best),null);
+    return {
+      warmHit:Boolean(warmHit),
+      spawnedAt,
+      initAt:initAt||spawnedAt,
+      firstEventAt:firstEventAt||end,
+      firstVisibleAt:firstVisibleAt||end,
+      completedAt:end,
+      closedAt,
+      startupMs:warmHit?0:Math.max(0,(initAt||firstEventAt||end)-spawnedAt),
+      firstEventMs:Math.max(0,(firstEventAt||end)-spawnedAt),
+      firstVisibleMs:Math.max(0,(firstVisibleAt||end)-spawnedAt),
+      totalMs:Math.max(0,end-spawnedAt),
+      teardownMs:completedAt?Math.max(0,closedAt-completedAt):0,
+      toolCount:tools.length,
+      toolTimeMs,
+      repeatedTools,
+      mcpInitCount,
+      mcpFailedCount,
+      slowestTool:slowest?{label:slowest.label,durationMs:slowest.durationMs}:null
+    };
+  }
+
+  return {onEvent,summary,activeTools:active,tools};
+}
+
 function runSingleProcess(agent,prompt,project,signal,onActivity,files=[]){
   const t=resolveTool(agent.engine);if(!t)throw Error(engines[agent.engine].name+' kurulu değil.');
   const {flags,extraEnv,policy,schema,prompt:input}=invocation(agent,prompt,project,files);
@@ -1119,6 +1338,7 @@ function runSingleProcess(agent,prompt,project,signal,onActivity,files=[]){
     if(policy){const file=path.join(policyDir,'session.toml');fs.writeFileSync(file,policy,{mode:0o600});flags.push('--policy',file)}
     // Codex şemayı dosyadan okur; son argüman '-' (stdin) olduğundan şema bayrağı ondan önce girer.
     if(schema){const file=path.join(policyDir,'schema.json');fs.writeFileSync(file,JSON.stringify(schema),{mode:0o600});flags.splice(flags.length-1,0,'--output-schema',file)}
+    const tracker=createTurnTracker(agent.engine,{warmHit:false});
     const p=spawn(t.file,[...t.args,...flags],{cwd:project,stdio:'pipe',windowsHide:true,env:buildChildCliEnv(extraEnv)});
     const lifecycle={};
     onActivity({info:{title:'CLI başlatıldı',text:engines[agent.engine].name+' başlatıldı · model: '+(agent.model||'varsayılan')+' · effort: '+(agent.effort||'varsayılan')+(p.pid?' · PID '+p.pid:'')}});
@@ -1174,7 +1394,7 @@ function runSingleProcess(agent,prompt,project,signal,onActivity,files=[]){
         killTree(p);
         if(signal.aborted)return finish(false,Error('Çalışma durduruldu.'));
         if(failure||!output.trim())return finish(false,Error((failure||err.trim()||'Motor yanıt üretmedi.').slice(-1400)));
-        finish(true,{text:output.trim(),usage,context:contextState.reported||contextState.resolvedModel?contextState:null,sessionId,cost});
+        finish(true,{text:output.trim(),usage,context:contextState.reported||contextState.resolvedModel?contextState:null,sessionId,cost,timings:tracker.summary()});
       },resultGraceMs);
     };
 
@@ -1226,6 +1446,9 @@ function runSingleProcess(agent,prompt,project,signal,onActivity,files=[]){
       if(settled)return;
       let e;try{e=JSON.parse(line)}catch{armIdleWatchdog();return}
       clearTimeout(approvalTimer);approvalTimer=null;
+      const tracked=tracker.onEvent(e);
+      if(tracked.delta&&!agent.schema)onActivity({delta:tracked.delta});
+      for(const td of tracked.toolDone)onActivity({toolDone:td});
       trackToolLifecycle(e);
       syncToolHardTimer();
       if(agent.engine==='claude'&&e.type==='rate_limit_event'){
@@ -1424,14 +1647,14 @@ function runSingleProcess(agent,prompt,project,signal,onActivity,files=[]){
         killTree(p);
         if(signal.aborted)return finish(false,Error('Çalışma durduruldu.'));
         if((exitCodeSeen&&!hasFinalResult)||failure||!output.trim())return finish(false,Error((failure||err.trim()||'Motor yanıt üretmedi.').slice(-1400)));
-        finish(true,{text:output.trim(),usage,context:contextState.reported||contextState.resolvedModel?contextState:null,sessionId,cost});
+        finish(true,{text:output.trim(),usage,context:contextState.reported||contextState.resolvedModel?contextState:null,sessionId,cost,timings:tracker.summary()});
       },exitGraceMs);
     });
     p.on('close',code=>{
       if(settled)return;
       if(signal.aborted)return finish(false,Error('Çalışma durduruldu.'));
       if((code&&!hasFinalResult)||failure||!output.trim())return finish(false,Error((failure||err.trim()||'Motor yanıt üretmedi.').slice(-1400)));
-      finish(true,{text:output.trim(),usage,context:contextState.reported||contextState.resolvedModel?contextState:null,sessionId,cost});
+      finish(true,{text:output.trim(),usage,context:contextState.reported||contextState.resolvedModel?contextState:null,sessionId,cost,timings:tracker.summary()});
     });
   });
 }
@@ -1455,7 +1678,7 @@ async function execute(agent,prompt,project,signal,onActivity,files=[]){
   }
 }
 async function scanCapabilities(id,project){
-  const disk=config(id,project);
+  const disk=config(id,project,{force:true});
   if(id==='codex'&&resolveTool('codex')){
     try{
       const info=await codexInfo(project);
@@ -1489,7 +1712,7 @@ async function compactSession(engineId,{sessionId='',cwd=neutral,model='',signal
     const flags=['-p','/compact','--resume',sid,'--verbose','--output-format','stream-json'];
     if(model&&model!=='default')flags.push('--model',model);
     return await new Promise(resolve=>{
-      const p=spawn(t.cmd,[...t.args,...flags],{cwd,windowsHide:true,env:buildChildCliEnv()});
+      const p=spawn(t.file,[...t.args,...flags],{cwd,windowsHide:true,env:buildChildCliEnv()});
       let buf='',errOut='',confirmed=false,returnedSid=sid,failure='',settled=false;
       const done=res=>{if(settled)return;settled=true;clearTimeout(timer);if(p.exitCode===null)killTree(p);resolve(res)};
       const timer=setTimeout(()=>done({ok:false,unsupported:false,confirmed:false,sessionId:returnedSid,reason:'Sıkıştırma zaman aşımına uğradı.'}),timeoutMs);
@@ -1517,7 +1740,7 @@ async function compactSession(engineId,{sessionId='',cwd=neutral,model='',signal
 
   if(engineId==='codex'){
     return await new Promise(resolve=>{
-      const p=spawn(t.cmd,[...t.args,'app-server'],{cwd,windowsHide:true,env:buildChildCliEnv()});
+      const p=spawn(t.file,[...t.args,'app-server'],{cwd,windowsHide:true,env:buildChildCliEnv()});
       let buf='',confirmed=false,failure='',compactStarted=false,settled=false;
       const done=res=>{if(settled)return;settled=true;clearTimeout(timer);if(p.exitCode===null)killTree(p);resolve(res)};
       const timer=setTimeout(()=>done({ok:false,unsupported:false,confirmed:false,sessionId:sid,reason:'Codex sıkıştırma zaman aşımına uğradı.'}),timeoutMs);
@@ -1573,5 +1796,5 @@ async function compactSession(engineId,{sessionId='',cwd=neutral,model='',signal
   return {ok:false,unsupported:true,confirmed:false,reason:'Desteklenmeyen motor.'};
 }
 
-module.exports={canRecoverContext,engines,FALLBACK_MODELS,agyModels,inspect,scanCapabilities,claudeQuota,codexQuota,geminiQuota,parseAgyUsage,call,resolveTool,execute,stopHandshakes,killTree,buildChildCliEnv,decode,testResult,activityKind,invocation,config,openModels,parseClaudeLimits,observedQuota,cliInfo,normalizeContextTelemetry,extractMarkdownTodos,applyClaudeTaskTools,bindClaudeTaskResults,COMPACTION_SUPPORT,compactSession};
+module.exports={canRecoverContext,engines,FALLBACK_MODELS,agyModels,inspect,scanCapabilities,claudeQuota,codexQuota,geminiQuota,parseAgyUsage,call,resolveTool,clearConfigCache,claudeMcpServers,createTurnTracker,execute,stopHandshakes,killTree,buildChildCliEnv,decode,testResult,activityKind,invocation,config,openModels,parseClaudeLimits,observedQuota,recordObservedQuota,cliInfo,normalizeContextTelemetry,extractMarkdownTodos,applyClaudeTaskTools,bindClaudeTaskResults,COMPACTION_SUPPORT,compactSession};
 

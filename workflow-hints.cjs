@@ -4,8 +4,8 @@
 //   and does not pile up in the conversation history.
 // - Other engines have no system-hint channel, so the same rules go into the prompt text.
 const BACKGROUND_RULE='You are running in non-interactive headless mode: NEVER end your turn while a build, test, or command is still running in the background (the session cannot wake up on its own after you finish your turn). Always wait synchronously or poll until commands finish, and report the actual final result in the same turn.';
-const CHECKLIST_RULE='For any multi-step coding, debugging, or analysis task, ALWAYS start by creating a concise 3-6 step Turkish checklist using your native todo tool (TodoWrite, TaskCreate/TaskUpdate, update_steps, todo_list, todowrite) and update each step (in_progress -> completed) as you work. If no native todo tool exists, include a compact markdown checklist (- [ ] / - [~] / - [x]) in your progress updates. Skip only for trivial one-line questions.';
-const NARRATE_RULE='During multi-step work, write 1-2 short sentences between tool calls whenever you finish a phase or switch focus (what you found, what you finished, what you will do next) so the user can follow progress live. Do this at least every 5-8 tool calls; never run 10+ tool calls silently. These progress notes MUST be in Turkish, even when the code, files, or tool output are in English.';
+const CHECKLIST_RULE='For substantial multi-step coding, debugging, or analysis tasks (3+ distinct phases), create a concise 3-6 step Turkish checklist using your native todo tool (TodoWrite, TaskCreate/TaskUpdate, update_steps, todo_list, todowrite) and batch updates alongside real tool calls so you do not waste extra turns just toggling status. Skip checklists for short questions or quick 1-2 step edits. Batch independent read/search calls in parallel and avoid redundant re-reads.';
+const NARRATE_RULE='During long multi-step work, add 1 short Turkish sentence when transitioning between major phases so the user sees progress without interrupting tool batching.';
 
 // Engines whose invocation forwards agent.systemHint (see engine.cjs, claude branch).
 const SYSTEM_HINT_ENGINES=new Set(['claude']);

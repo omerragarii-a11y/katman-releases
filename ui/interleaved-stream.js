@@ -172,7 +172,11 @@ export function renderRichStepRows(steps, project = '', liveDiff = null, { liveL
       : '';
     const detail = st.rest && st.rest !== rawWhat ? st.rest : '';
     const dots = st.kind === 'devir' && isLive ? '<span class="handoff-dots" aria-hidden="true"><i></i><i></i><i></i></span>' : '';
-    return `<li class="trace-step trace-${esc(st.kind)}${isLive ? ' is-live' : ''}"><span class="trace-step-ico">${icon(ico)}</span><div class="trace-step-body"><div class="trace-step-line"><span class="trace-step-lbl">${statusHtml(st, { live: isLive })}</span>${targetHtml}${diffHtml}${dots}${st.count > 1 ? `<small class="trace-step-cnt">×${st.count}</small>` : ''}<time>${stampClock(st.time)}</time></div>${detail ? `<details class="trace-step-detail"><summary>${icon('chevron-right')}Ayrıntı</summary><pre class="trace-term-pre">${esc(detail.slice(0, 1200))}</pre></details>` : ''}</div></li>`;
+    const durHtml = Number.isFinite(st.durationMs) && st.durationMs >= 200
+      ? `<small class="trace-step-dur mono">${st.durationMs < 10000 ? (st.durationMs / 1000).toFixed(1) + ' sn' : Math.round(st.durationMs / 1000) + ' sn'}</small>`
+      : '';
+    const repHtml = st.repeated ? '<small class="trace-step-rep" title="Aynı araç bu turda yeniden çağrıldı">tekrar</small>' : '';
+    return `<li class="trace-step trace-${esc(st.kind)}${isLive ? ' is-live' : ''}"><span class="trace-step-ico">${icon(ico)}</span><div class="trace-step-body"><div class="trace-step-line"><span class="trace-step-lbl">${statusHtml(st, { live: isLive })}</span>${targetHtml}${diffHtml}${dots}${st.count > 1 ? `<small class="trace-step-cnt">×${st.count}</small>` : ''}${durHtml}${repHtml}<time>${stampClock(st.time)}</time></div>${detail ? `<details class="trace-step-detail"><summary>${icon('chevron-right')}Ayrıntı</summary><pre class="trace-term-pre">${esc(detail.slice(0, 1200))}</pre></details>` : ''}</div></li>`;
   }).join('');
 }
 

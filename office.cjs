@@ -2,7 +2,7 @@ const {randomUUID:id}=require('node:crypto');
 const {execute,activityKind,observedQuota,canRecoverContext}=require('./engine.cjs');
 const {workflowHints}=require('./workflow-hints.cjs');
 const {reconcileTodos,mergeResumedTodos,buildContinuityContext}=require('./continuity.cjs');
-const {resumeSection}=require('./compaction-checkpoint.cjs');
+const {resumeSection,devamResumeLine}=require('./compaction-checkpoint.cjs');
 const LIVE_THROTTLE_MS=250;
 const MAX_EDITED_FILES=40;
 // "Edit · C:\proje\src\a.js (+10 -2)" → { add: 10, del: 2 } veya null.
@@ -262,7 +262,7 @@ class Office {
   }
   liveChanged(){
     if(this.liveTimer)return;
-    this.liveTimer=setTimeout(()=>{this.liveTimer=null;this.changed()},LIVE_THROTTLE_MS);this.liveTimer.unref?.();
+    this.liveTimer=setTimeout(()=>{this.liveTimer=null;(this.onLive||this.changed)()},LIVE_THROTTLE_MS);this.liveTimer.unref?.();
   }
   // Live todo list of the running agent; replaced wholesale on every update (CLIs resend the full list).
   todos(agent,task,list,opts={}){
@@ -520,7 +520,7 @@ class Office {
     const memGuide=memState.active?mem.guidance(this.s.project):'';
     // Workflow rules go to exactly one place: Claude's system hint, or the prompt for other engines.
     const hints=workflowHints({engine:agent.engine,schema:!!link.schema,extra:[memGuide]});
-    agent={...agent,memoryMcp:this.s.memoryMcp||[],resumeId:this.s.nativeSessions[nativeKey],schema:link.schema||undefined,systemHint:hints.system};
+    agent={...agent,memoryMcp:this.s.memoryMcp||[],resumeId:this.s.nativeSessions[nativeKey],sessionKey:!link.schema?'agent:'+target+':'+(task.session||'')+':'+agent.id:'',schema:link.schema||undefined,noMcp:Boolean(link.noMcp),systemHint:hints.system};
     // Team members get notes for their own job; leader and solo turns use the whole task.
     const injected=mem.inject(this.s.project,task.title+' '+task.description+(member?' '+String(input).slice(0,600):''));
     // Every agent reads and applies its role definition; team membership & handoffs apply strictly to real team sessions.
@@ -538,13 +538,20 @@ class Office {
     const compRec=this.s.compactionState?.[JSON.stringify([target,task.session||'',agent.id])]||this.s.compactionState?.[JSON.stringify([target,task.session||''])];
     const lastPrevAgent=[...scopedMsgs].reverse().find(m=>m.who!=='user'&&m.who!=='system');
     const lastPrevTime=Number(lastPrevAgent?.time)||0;
-    const continuityText=!link.schema?buildContinuityContext({
-      userText:task.description||task.title||'',
-      messages:scopedMsgs,
-      compacted:Boolean(compRec?.lastDoneAt&&compRec.lastDoneAt>=lastPrevTime),
-      recovered:Boolean(task.resuming),
-      idleMs:lastPrevTime?Math.max(0,Date.now()-lastPrevTime):0
-    })+(compRec?.checkpoint&&compRec.lastDoneAt>=lastPrevTime?'\n\n'+resumeSection(compRec.checkpoint):''):'';
+    const compactedSinceLast=Boolean(compRec?.lastDoneAt&&compRec.lastDoneAt>=lastPrevTime);
+    const devamHint=!link.schema?devamResumeLine(compRec):'';
+    if(devamHint&&compRec){compRec.resumeHintPending=false;compRec.resumeHintConsumedAt=Date.now()}
+    const continuityText=!link.schema?[
+      buildContinuityContext({
+        userText:task.description||task.title||'',
+        messages:scopedMsgs,
+        compacted:compactedSinceLast||Boolean(devamHint),
+        recovered:Boolean(task.resuming),
+        idleMs:lastPrevTime?Math.max(0,Date.now()-lastPrevTime):0
+      }),
+      devamHint,
+      compRec?.checkpoint&&(compactedSinceLast||devamHint)?resumeSection(compRec.checkpoint):''
+    ].filter(Boolean).join('\n\n'):'';
     const peerNote=!link.schema?(this.workspaceGuard?.peerContextFor?.({workdir,sessionKey:'chat:'+target+':'+(task.session||''),runId:task.id})||''):'';
     const build=lite=>[injected.text,lite?'':identity,
       lite?'':memPrompt,
@@ -581,7 +588,7 @@ class Office {
         if(budget?.maxCost&&budget.cost>=budget.maxCost)throw Error('Bildirilen oturum maliyeti sınırı doldu.');
         if(budget)budget.turns++;
         let result;
-        try{result=await this.runner(agent,prompt,workdir,signal,detail=>{if(detail?.bgTask){const bt=detail.bgTask;const prev=task.activeBg&&task.activeBg.id===bt.id?task.activeBg:null;task.activeBg={id:bt.id,agent:agent.id,label:bt.label||prev?.label||'Komut',command:bt.command||prev?.command||'',status:bt.status||'running',startedAt:prev?.startedAt||bt.time||Date.now(),endedAt:['done','failed','stopped'].includes(bt.status)?Date.now():null,output:bt.output||prev?.output||'',isBackground:Boolean(bt.isBackground||prev?.isBackground)};this.liveChanged();return}if(detail?.say){const txt=String(detail.say).trim().slice(0,2400);if(txt){const prev=this.s.feed.at(-1);if(!(prev?.type==='say'&&prev.task===task.id&&prev.agent===agent.id&&prev.detail===txt))this.event('say','Ara güncelleme',agent.id,task.id,txt,{},true)}return}if(detail?.compaction){this.recordCompaction(target,task.session||'',agent.id,detail.compaction);return}if(detail?.context){task.contextByAgent||={};task.contextByAgent[agent.id]={...(task.contextByAgent[agent.id]||{}),...detail.context};this.liveChanged();return}if(detail?.info)return this.event('cli',String(detail.info.title||'CLI').slice(0,80),agent.id,task.id,String(detail.info.text||'').slice(0,600),detail.info.merge?{merge:true}:{},true);if(detail?.session)return this.nativeSeen(nativeKey,agent.id,task,detail.session);if(detail?.todos)return this.todos(agent.id,task,detail.todos);if(detail?.focus)return this.focus(agent.id,task.id,detail.focus);if(detail?.test)return this.verify(agent.id,task,detail.test);if(typeof detail==='string')this.activity(agent.id,task.id,detail)},task.files||[])}
+        try{result=await this.runner(agent,prompt,workdir,signal,detail=>{if(detail?.delta){task.liveStreams||={};const prevTxt=task.liveStreams[agent.id]?.text||'';task.liveStreams[agent.id]={text:(prevTxt+String(detail.delta)).slice(-16000),time:Date.now()};this.liveChanged();return}if(detail?.toolDone){const td=detail.toolDone;for(let i=this.s.feed.length-1;i>=0;i--){const fe=this.s.feed[i];if(fe.task===task.id&&fe.agent===agent.id&&fe.type==='tool'&&fe.durationMs==null){fe.durationMs=Number(td.durationMs)||0;fe.toolOk=td.ok!==false;if(td.repeated)fe.repeated=true;break}}this.liveChanged();return}if(detail?.bgTask){const bt=detail.bgTask;const prev=task.activeBg&&task.activeBg.id===bt.id?task.activeBg:null;task.activeBg={id:bt.id,agent:agent.id,label:bt.label||prev?.label||'Komut',command:bt.command||prev?.command||'',status:bt.status||'running',startedAt:prev?.startedAt||bt.time||Date.now(),endedAt:['done','failed','stopped'].includes(bt.status)?Date.now():null,output:bt.output||prev?.output||'',isBackground:Boolean(bt.isBackground||prev?.isBackground)};this.liveChanged();return}if(detail?.say){if(task.liveStreams?.[agent.id]){delete task.liveStreams[agent.id];if(!Object.keys(task.liveStreams).length)delete task.liveStreams}const txt=String(detail.say).trim().slice(0,2400);if(txt){const prev=this.s.feed.at(-1);if(!(prev?.type==='say'&&prev.task===task.id&&prev.agent===agent.id&&prev.detail===txt))this.event('say','Ara güncelleme',agent.id,task.id,txt,{},true)}return}if(detail?.compaction){this.recordCompaction(target,task.session||'',agent.id,detail.compaction);return}if(detail?.context){task.contextByAgent||={};task.contextByAgent[agent.id]={...(task.contextByAgent[agent.id]||{}),...detail.context};this.liveChanged();return}if(detail?.info)return this.event('cli',String(detail.info.title||'CLI').slice(0,80),agent.id,task.id,String(detail.info.text||'').slice(0,600),detail.info.merge?{merge:true}:{},true);if(detail?.session)return this.nativeSeen(nativeKey,agent.id,task,detail.session);if(detail?.todos)return this.todos(agent.id,task,detail.todos);if(detail?.focus)return this.focus(agent.id,task.id,detail.focus);if(detail?.test)return this.verify(agent.id,task,detail.test);if(typeof detail==='string')this.activity(agent.id,task.id,detail)},task.files||[])}
         catch(e){
           if(!canRecoverContext(e,{resumeId:agent.resumeId,recovered,signal}))throw e;
           recovered=true;delete this.s.nativeSessions[nativeKey];this.stableSent.delete(nativeKey);agent={...agent,resumeId:undefined,freshPrompt:undefined};const book=ledger(this.s,target,task);prompt=[fullPrompt,input&&!fullPrompt.includes(input)?input:'',book&&!fullPrompt.includes(book)?book:''].filter(Boolean).join('\n\n');
@@ -592,7 +599,8 @@ class Office {
         if(result.sessionId){this.s.nativeSessions[nativeKey]=result.sessionId;this.stableSent.set(nativeKey,stableSig);agent.resumeId=result.sessionId;task.native={agent:agent.id,key:nativeKey}}
         task.metrics||=[];const u=result.usage||{};const cx=result.context||task.contextByAgent?.[agent.id]||null;
         if(cx){task.contextByAgent||={};task.contextByAgent[agent.id]=cx}
-        task.metrics.push({agent:agent.id,engine:agent.engine,tokens:Number(cx?.contextTokens||u.total_tokens||u.total||u.totalTokens||((u.input_tokens??u.input??0)+(u.output_tokens??u.output??0)))||0,input:cx?.input??null,output:cx?.output??null,cacheRead:cx?.cacheRead??null,cacheWrite:cx?.cacheWrite??null,cacheHitPct:cx?.cacheHitPct??null,contextTokens:cx?.contextTokens??null,contextWindow:cx?.contextWindow??null,resolvedModel:cx?.resolvedModel||'',known:!!(result.usage||cx?.reported),cost:result.cost??null});
+        const metricStage=link.job==='@plan'?'plan':link.job==='@review'?'review':(member?(this.roleKind(agent)==='qa'?'qa':'job'):'solo');
+        task.metrics.push({agent:agent.id,engine:agent.engine,stage:metricStage,stageLabel:String(stage||'').slice(0,80),jobId:String(link.job||''),schema:Boolean(link.schema),tokens:Number(cx?.contextTokens||u.total_tokens||u.total||u.totalTokens||((u.input_tokens??u.input??0)+(u.output_tokens??u.output??0)))||0,input:cx?.input??null,output:cx?.output??null,cacheRead:cx?.cacheRead??null,cacheWrite:cx?.cacheWrite??null,cacheHitPct:cx?.cacheHitPct??null,contextTokens:cx?.contextTokens??null,contextWindow:cx?.contextWindow??null,resolvedModel:cx?.resolvedModel||'',known:!!(result.usage||cx?.reported),cost:result.cost??null,...(result.timings?{timings:result.timings}:{})});
         if(result.usage){const u=result.usage;const prev=this.s.usage[agent.id]||{tokens:0,turns:0};prev.tokens+=Number(u.total_tokens||u.total||u.totalTokens||((u.input_tokens||u.input||0)+(u.output_tokens||u.output||0)))||0;prev.turns++;this.s.usage[agent.id]=prev}
         const data=unpack(result.text);
         if(data?.question){const lead=team&&task.autoApprove?await this.leadAnswer(team,task,agent,String(data.question),signal):null;const answer=lead??await this.question(task,agent,data.question,signal);prompt+='\nSoru: '+data.question+'\n'+(lead?'Lider yanıtı: ':'Kullanıcı yanıtı: ')+answer;continue}
@@ -602,12 +610,14 @@ class Office {
       }
     }finally{
       this.finishRunningCompaction(target,task.session||'',agent.id);
+      if(task.liveStreams?.[agent.id]){delete task.liveStreams[agent.id];if(!Object.keys(task.liveStreams).length)delete task.liveStreams}
       this.busy.delete(agent.id);if(this.s.live?.[agent.id]){const {[agent.id]:_,...rest}=this.s.live;this.s.live=rest}if(link.record)link.record({span,agent:agent.id});
       this.event('turn-end',stage,agent.id,task.id,'',{...fields,outcome:signal.aborted?'cancelled':outcome,durationMs:Date.now()-start});
     }
   }
   // Takım çalışması: plan (ya da kayıtlı devam noktası) -> işler dalgalar halinde -> lider incelemesi.
   async team(task,team,signal,target){
+    const teamStartedAt=Date.now();
     const run=this.teamSetup(task,team,signal,target);
     const saved=task.resuming?restoreCheckpoint(task.teamRun,run.byId,run.lead):null;
     let plan,jobs;
@@ -616,9 +626,13 @@ class Office {
       this.event('resume','Takım planı korunarak devam ediyor',run.lead.id,task.id,saved.outputs.length+'/'+jobs.length+' iş önceden tamamlanmıştı');
     }else{
       const drafted=await this.planTeam(run);
-      if(drafted.direct)return drafted.direct;
+      if(drafted.direct){
+        task.teamTimings={startedAt:teamStartedAt,planMs:Date.now()-teamStartedAt,firstJobStartMs:0,jobsMs:0,reviewMs:0,direct:true};
+        return drafted.direct;
+      }
       ({plan,jobs}=drafted);
     }
+    const planDoneAt=Date.now();
     run.userNotes=saved&&Array.isArray(task.teamRun?.userNotes)?task.teamRun.userNotes.filter(n=>typeof n==='string').slice(-MAX_USER_NOTES):[];
     task.teamRun={plan:String(plan?.plan||'').slice(0,600),jobs,outputs:Object.fromEntries(saved?.outputs||[]),active:[],userNotes:[...run.userNotes],files:saved?.files||{}};
     run.revisions=new Map(saved?.revisions||[]);run.redo=new Map(saved?.redo||[]);run.reviewRound=saved?.reviewRound||0;
@@ -627,9 +641,14 @@ class Office {
     this.saveProgress(run);
     this.teamRuns.set(task.id,run);
     try{
+      const jobsStartAt=Date.now();
+      task.teamTimings={startedAt:teamStartedAt,planMs:planDoneAt-teamStartedAt,firstJobStartMs:jobsStartAt-teamStartedAt,jobsMs:0,reviewMs:0};
       await this.executeJobs(run);
       await this.finalTest(run);
+      const reviewStartAt=Date.now();
+      task.teamTimings.jobsMs=reviewStartAt-jobsStartAt;
       const report=await this.reviewTeam(run,plan);
+      task.teamTimings.reviewMs=Date.now()-reviewStartAt;
       delete task.teamRun;
       return report;
     }finally{this.teamRuns.delete(task.id)}
@@ -720,6 +739,7 @@ class Office {
     run.jobs=jobs;run.outputs=new Map(savedOutputs);run.active=new Set();run.done=new Set(run.outputs.keys());
     run.syncTodos=(extra={})=>this.syncTeamTodos(run.lead.id,run.task,jobs,{activeIds:run.active,doneIds:run.done,failed:run.failed,revisions:run.revisions,...extra},run.members);
     run.syncTodos();
+    try{this.onPrewarmMembers?.(run)}catch{}
   }
   roleKind(agent){return this.s.roles.find(r=>r.id===agent?.role)?.kind}
   handoff(run,key){
@@ -733,7 +753,7 @@ class Office {
     task.status='Kontrol';this.changed();
     run.syncTodos({reviewing:true});
     const flags=()=>[...new Set([...(this.runs.get(task.id)?.conflicts||[]).map(f=>'Concurrent writes by different agents were detected on '+f+'; verify the final file is consistent.'),...run.notes,...(run.userNotes||[]).map(n=>'User note sent during the run (check the delivery honours it): '+n)])];
-    const review=async stage=>{run.syncTodos({reviewing:true});const text=await this.turn(lead,task,prompts.review(flags())+JSON.stringify([...outputs.keys()].map(k=>this.handoff(run,k))),stage,signal,target,{...run.link('@review',[...outputs.keys()]),exec:true,schema:REVIEW_SCHEMA});return {text,verdict:unpack(text)}};
+    const review=async stage=>{run.syncTodos({reviewing:true});const text=await this.turn(lead,task,prompts.review(flags())+JSON.stringify([...outputs.keys()].map(k=>this.handoff(run,k))),stage,signal,target,{...run.link('@review',[...outputs.keys()]),exec:true,schema:REVIEW_SCHEMA,noMcp:true});return {text,verdict:unpack(text)}};
     let {text:summary,verdict}=await review('Teslimi inceliyor');
     // Revize döngüsü: lider onaylamazsa belirttiği işler ve onlara bağlı QA işleri normal iş sırasından (paralel, çakışma korumalı) yeniden geçer, sonra yeniden incelenir.
     // Tur sayısı devam noktasında saklanır; "kaldığı yerden devam" revize sınırını sıfırlamaz.

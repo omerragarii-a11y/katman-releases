@@ -302,3 +302,126 @@ test('Bağlam denetçisi yetkiyi çalışma zamanıyla aynı kuralla gösterir (
   assert.equal(computeContextSnapshot(state, { mode: 'agent', target: 'solo' }).accessLabel, 'Tam erişim');
   assert.equal(computeContextSnapshot(state, { mode: 'team', target: 't1' }).accessLabel, 'Salt okunur');
 });
+
+test('warmthAlertHtml ve contextInspectorHtml otomatik devam.md + sıkıştırma durumlarını (hazır, çalışıyor, bitti, desteksiz, hata) gösterir', async () => {
+  const { computeCacheWarmth, warmthAlertHtml, contextInspectorHtml } = await loadCtx();
+  const now = 1_800_000_000_000;
+
+  const cooling = computeCacheWarmth(now - 45 * 60_000, { now });
+  const warnHtml = warmthAlertHtml(cooling);
+  assert.match(warnHtml, /devam\.md güncellenip bağlam otomatik sıkıştırılacak/);
+
+  const runningHtml = warmthAlertHtml(cooling, { state: 'running', time: now });
+  assert.match(runningHtml, /is-running/);
+  assert.match(runningHtml, /devam\.md güncelleniyor/);
+
+  const doneHtml = warmthAlertHtml(computeCacheWarmth(now - 56 * 60_000, { now }), { state: 'done', time: now, devamWritten: true });
+  assert.match(doneHtml, /is-done/);
+  assert.match(doneHtml, /devam\.md güncel/);
+
+  const unsupHtml = warmthAlertHtml(computeCacheWarmth(now - 56 * 60_000, { now }), { state: 'unsupported', time: now, devamWritten: true });
+  assert.match(unsupHtml, /desteklemiyor/i);
+  assert.match(unsupHtml, /devam\.md/);
+
+  const failHtml = warmthAlertHtml(computeCacheWarmth(now - 56 * 60_000, { now }), { state: 'failed', time: now, lastError: 'CLI zaman aşımı', devamWritten: true });
+  assert.match(failHtml, /is-error/);
+  assert.match(failHtml, /CLI zaman aşımı/);
+
+  const failState = {
+    project: 'C:\\proj',
+    projects: [{ id: 'p1', name: 'Proj', folder: 'C:\\proj' }],
+    engines: { claude: { installed: true, mcp: [], skills: [], plugins: [] } },
+    agents: [],
+    teams: [],
+    normalChatRunning: [],
+    normalChats: [{
+      id: 'nc-fail',
+      title: 'Hata testi',
+      engine: 'claude',
+      model: 'claude-opus-4-6',
+      compaction: { state: 'failed', count: 0, time: now, source: 'cache-early', lastError: 'CLI zaman aşımı', devamWritten: true },
+      messages: [{ id: 'a1', role: 'assistant', text: 'Tamam', time: now - 56 * 60_000 }]
+    }]
+  };
+  const inspHtml = contextInspectorHtml(failState, { mode: 'normal', chat: failState.normalChats[0], now });
+  assert.match(inspHtml, /Sıkıştırma hatası/);
+  assert.match(inspHtml, /CLI zaman aşımı/);
+  assert.match(inspHtml, /devam\.md/);
+});
+
+test('computeLeanDisabled çakışan kod grafiği ve ağır MCP sunucularını tek tıkla ayıklar; contextInspectorHtml süre dökümü ve uyarıyı gösterir', async () => {
+  const { computeLeanDisabled } = await import(pathToFileURL(path.resolve(__dirname, '../ui/chat-tools-modal.js')).href);
+  const { contextInspectorHtml } = await loadCtx();
+
+  const lean = computeLeanDisabled('claude', { mcp: ['codegraph', 'graft', 'codebase-memory-mcp', 'rea', 'context7'], skills: [], plugins: [] });
+  assert.equal(lean.includes('mcp:codegraph'), false, 'Bir kod grafiği açık kalmalı');
+  assert.equal(lean.includes('mcp:context7'), false, 'Hafif yardımcı MCP korunmalı');
+  assert.ok(lean.includes('mcp:graft'));
+  assert.ok(lean.includes('mcp:codebase-memory-mcp'));
+  assert.ok(lean.includes('mcp:rea'));
+
+  const now = 1_800_000_000_000;
+  const perfState = {
+    project: 'C:\\proj',
+    projects: [{ id: 'p1', name: 'Proj', folder: 'C:\\proj' }],
+    engines: { claude: { installed: true, mcp: ['codegraph', 'graft', 'rea'], skills: [], plugins: [] } },
+    agents: [],
+    teams: [],
+    normalChatRunning: [],
+    sessionWarmth: { 'normal:nc-perf': { state: 'ready', readyMs: 420 } },
+    normalChats: [{
+      id: 'nc-perf',
+      title: 'Performans',
+      engine: 'claude',
+      model: 'claude-opus-5-5',
+      messages: [{
+        id: 'a1',
+        role: 'assistant',
+        text: 'Tamam',
+        time: now,
+        timings: { warmHit: true, startupMs: 0, firstVisibleMs: 1200, toolTimeMs: 3400, toolCount: 3, repeatedTools: 1, totalMs: 5200 }
+      }]
+    }]
+  };
+  const html = contextInspectorHtml(perfState, { mode: 'normal', chat: perfState.normalChats[0], now });
+  assert.match(html, /Hız ve süre dökümü/);
+  assert.match(html, /Sıcak oturum/);
+  assert.match(html, /0 ms \(sıcak\)/);
+  assert.match(html, /tekrarlanan araç çağrısı/);
+  assert.match(html, /Yalın Kodlama/);
+
+  // Ekip modunda Plan / Üyeler / QA / İnceleme aşama süre kırılımı ve MCP init hatası görünür
+  const teamPerfState = {
+    project: 'C:\\proj',
+    projects: [{ id: 'p1', name: 'Proj', folder: 'C:\\proj' }],
+    engines: { claude: { installed: true, mcp: ['codegraph'], skills: [], plugins: [] } },
+    roles: [{ id: 'r1', name: 'Lider' }, { id: 'r2', name: 'Geliştirici' }],
+    agents: [
+      { id: 'a1', name: 'Kerem', role: 'r1', engine: 'claude', enabled: true },
+      { id: 'a2', name: 'Mert', role: 'r2', engine: 'codex', enabled: true }
+    ],
+    teams: [{ id: 't1', name: 'Stüdyo', lead: 'a1', members: ['a1', 'a2'] }],
+    sessions: [],
+    tasks: [{
+      id: 'tk-team-perf',
+      target: 't1',
+      session: '',
+      title: 'Ekip görevi',
+      status: 'Bitti',
+      metrics: [
+        { agent: 'a1', engine: 'claude', stage: 'plan', schema: true, timings: { warmHit: false, startupMs: 4000, firstVisibleMs: 5000, toolTimeMs: 0, toolCount: 0, totalMs: 7000 } },
+        { agent: 'a2', engine: 'codex', stage: 'job', timings: { warmHit: false, startupMs: 1200, firstVisibleMs: 2500, toolTimeMs: 4000, toolCount: 2, totalMs: 12000 } },
+        { agent: 'a1', engine: 'claude', stage: 'review', schema: true, timings: { warmHit: false, startupMs: 3800, firstVisibleMs: 4500, toolTimeMs: 0, toolCount: 0, totalMs: 5000, mcpFailedCount: 1 } }
+      ]
+    }],
+    messages: [],
+    feed: [],
+    busy: {},
+    running: []
+  };
+  const teamHtml = contextInspectorHtml(teamPerfState, { mode: 'team', target: 't1', session: '', now });
+  assert.match(teamHtml, /Plan:.*7\.0 sn/);
+  assert.match(teamHtml, /Üyeler \(1\):.*12\.0 sn/);
+  assert.match(teamHtml, /İnceleme:.*5\.0 sn/);
+  assert.match(teamHtml, /1 MCP sunucusu bağlanamadı/);
+});

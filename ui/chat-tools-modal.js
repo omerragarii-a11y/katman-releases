@@ -86,6 +86,29 @@ export function countDisabledTools(s,engine,disabled=[]){
   return total;
 }
 
+const GRAPH_MCPS=['codegraph','codebase-memory-mcp','graft'];
+const HEAVY_SPECIAL_MCPS=new Set(['rea','testsprite','context-mode','token-savior','node_repl','unitymcp','stitch','blender','blockbench']);
+
+// Yalın kodlama profili: en fazla 1 kod grafiği MCP'si bırakır, ağır/alakasız MCP'leri kapatır.
+export function computeLeanDisabled(engine,caps={mcp:[],skills:[],plugins:[]}){
+  const sup=engineToolSupport(engine);
+  const out=new Set();
+  if(sup.mcp==='individual'){
+    let keptGraph='';
+    const preferredGraph=GRAPH_MCPS.find(g=>(caps.mcp||[]).some(m=>m.toLowerCase()===g));
+    for(const name of caps.mcp||[]){
+      if(sup.noDotMcpPlugins&&name.includes('.'))continue;
+      const low=name.toLowerCase();
+      if(HEAVY_SPECIAL_MCPS.has(low)){out.add('mcp:'+name);continue}
+      if(GRAPH_MCPS.includes(low)){
+        if(!keptGraph&&low===preferredGraph){keptGraph=low;continue}
+        out.add('mcp:'+name);
+      }
+    }
+  }
+  return [...out];
+}
+
 function cleanLabel(name){
   const str=String(name||'').replace(/^katman_/,'').replace(/[-_]+/g,' ').trim();
   return str?str.charAt(0).toUpperCase()+str.slice(1):String(name||'');
@@ -220,7 +243,11 @@ export function buildToolsModalHtml({s,mode='normal',engine='claude',disabled=[]
     ${memberStrip}
     <div class="ctm-head-bar">
       <div class="ctm-eng-pill">${mark(engine)}<div><strong>${esc(engName)}</strong><small>${mode==='normal'?'Bu Normal CLI oturumuna özel araç filtresi':mode==='team'?'Seçili ekip üyesinin araç filtresi':'Bu ajanın profil araç filtresi'}</small></div></div>
-      <button type="button" class="mini ctm-rescan" data-ctm-rescan="1" title="Diskteki MCP, beceri ve eklentileri yeniden tara">${icon('refresh-cw')}<span>Yeniden tara</span></button>
+      <div class="ctm-preset-bar">
+        ${sup.mcp==='individual'?`<button type="button" class="mini" data-ctm-preset="lean" title="Çakışan kod grafiği ve ağır/alakasız MCP sunucularını kapatıp modeli hızlandırır">${icon('zap')}<span>Yalın Kodlama</span></button>`:''}
+        <button type="button" class="mini" data-ctm-preset="all" title="Tüm araçları yeniden aç">Tümünü aç</button>
+        <button type="button" class="mini ctm-rescan" data-ctm-rescan="1" title="Diskteki MCP, beceri ve eklentileri yeniden tara">${icon('refresh-cw')}<span>Yeniden tara</span></button>
+      </div>
     </div>
     ${runningBanner}
     <div class="ctm-tabs" role="tablist">
@@ -293,6 +320,18 @@ export function openChatToolsModal({s,mode='normal',chat=null,target='',initialM
       if(tabBtn){activeTab=tabBtn.dataset.ctmTab;query='';return renderInner()}
       const memBtn=e.target.closest('[data-ctm-member]');
       if(memBtn){selectedMemberId=memBtn.dataset.ctmMember;query='';return renderInner()}
+      const presetBtn=e.target.closest('[data-ctm-preset]');
+      if(presetBtn){
+        const preset=presetBtn.dataset.ctmPreset;
+        const set=drafts.get(currentKey());
+        const eng=currentEngine();
+        const caps=collectEngineCapabilities(state,eng);
+        set.clear();
+        if(preset==='lean'){
+          for(const k of computeLeanDisabled(eng,caps))set.add(k);
+        }
+        return renderInner();
+      }
       const rescanBtn=e.target.closest('[data-ctm-rescan]');
       if(rescanBtn){
         rescanBtn.disabled=true;

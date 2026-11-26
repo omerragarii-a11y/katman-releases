@@ -1,13 +1,27 @@
 const { randomUUID: id } = require('node:crypto');
 const { compactSession, COMPACTION_SUPPORT } = require('./engine.cjs');
 const { memberRole } = require('./profiles.cjs');
+const { writeDevamFile } = require('./compaction-checkpoint.cjs');
 
 const EXPIRY_MS = 60 * 60 * 1000;
+const EARLY_LEAD_MS = 5 * 60 * 1000;
 const DEFAULT_POLL_MS = 30 * 1000;
 
-const checkpointSuffix = cp => (cp
-  ? (cp.saved ? ' Kaldığımız yer hafızaya kaydedildi; sonraki turda buradan devam edilecek.' : ' Kaldığımız yer notu alındı; sonraki turda buradan devam edilecek.')
-  : '');
+function handoffSuffix(devamOk, cp) {
+  if (devamOk && cp?.saved) return ' Kaldığın yer devam.md dosyasına ve proje hafızasına kaydedildi.';
+  if (devamOk) return ' Kaldığın yer devam.md dosyasına kaydedildi.';
+  if (cp) {
+    return cp.saved
+      ? ' Kaldığımız yer hafızaya kaydedildi; sonraki turda buradan devam edilecek.'
+      : ' Kaldığımız yer notu alındı; sonraki turda buradan devam edilecek.';
+  }
+  return '';
+}
+
+function mergeErrors(primary, secondary) {
+  const parts = [primary, secondary].map(s => String(s || '').trim()).filter(Boolean);
+  return [...new Set(parts)].join(' | ').slice(0, 240);
+}
 
 // Takım üyesinin bu oturumdaki konuşmasını kontrol noktası için kullanıcı/ajan dökümüne çevirir.
 function memberTranscript(s, target, session, agentId) {
@@ -15,6 +29,20 @@ function memberTranscript(s, target, session, agentId) {
     .filter(m => m.target === target && (m.session || '') === (session || '') && (m.who === 'user' || m.who === agentId))
     .slice(-40)
     .map(m => ({ role: m.who === 'user' ? 'user' : 'assistant', text: m.text, time: m.time }));
+}
+
+function memberStepsFor(s, taskIds, agentId) {
+  return (s.feed || [])
+    .filter(f => f && f.agent === agentId && (!f.task || taskIds.has(f.task)))
+    .slice(-12)
+    .map(f => ({
+      type: f.type,
+      kind: f.kind || f.type,
+      title: f.title || f.stage || '',
+      detail: f.detail || '',
+      target: f.target || '',
+      time: Number(f.time) || 0
+    }));
 }
 
 function findNativeSessionFor(nativeSessions = {}, target, session, agentId) {
@@ -50,23 +78,35 @@ class AutoCompactManager {
     getNormalChat,
     compactFn = compactSession,
     checkpointFn = null,
+    writeDevamFn = writeDevamFile,
+    beforeCompact = null,
+    nowFn = () => Date.now(),
     changed = () => {},
     save = () => {},
     expiryMs = EXPIRY_MS,
+    earlyLeadMs = EARLY_LEAD_MS,
     pollMs = DEFAULT_POLL_MS
   } = {}) {
     this.getOffice = getOffice;
     this.getNormalChat = getNormalChat;
     this.compactFn = compactFn;
     this.checkpointFn = checkpointFn;
+    this.writeDevamFn = writeDevamFn;
+    this.beforeCompact = beforeCompact;
+    this.nowFn = nowFn;
     this.changed = changed;
     this.save = save;
     this.expiryMs = expiryMs;
+    this.earlyLeadMs = Math.max(0, Math.min(expiryMs, Number(earlyLeadMs) || 0));
     this.pollMs = pollMs;
     this.inFlight = new Set();
     this.handledCycle = new Map();
     this.pendingAfterTurn = new Set();
     this.timer = null;
+  }
+
+  triggerAfterMs() {
+    return Math.max(0, this.expiryMs - this.earlyLeadMs);
   }
 
   start() {
@@ -81,9 +121,19 @@ class AutoCompactManager {
     try {
       const cp = await this.checkpointFn(req);
       if (!cp?.text) return null;
-      return { text: String(cp.text).slice(0, 4000), time: Date.now(), source: String(cp.source || 'local'), saved: Boolean(cp.saved) };
+      return { text: String(cp.text).slice(0, 4000), time: this.nowFn(), source: String(cp.source || 'local'), saved: Boolean(cp.saved) };
     } catch {
       return null;
+    }
+  }
+
+  // Sıkıştırmadan önce devam.md yazar; yazma hatası sıkıştırmayı engellemez ama caller'a raporlanır.
+  writeDevam(workdir, req) {
+    if (typeof this.writeDevamFn !== 'function' || !workdir) return { ok: false, path: '', error: '' };
+    try {
+      return this.writeDevamFn(workdir, req, { now: this.nowFn() }) || { ok: false, path: '', error: 'devam.md yazılamadı.' };
+    } catch (err) {
+      return { ok: false, path: '', error: String(err?.message || err).slice(0, 240) };
     }
   }
 
@@ -93,12 +143,12 @@ class AutoCompactManager {
     this.pendingAfterTurn.clear();
   }
 
-  notifyTurnEnded(now = Date.now()) {
+  notifyTurnEnded(now = this.nowFn()) {
     if (!this.pendingAfterTurn.size) return;
     void this.tick(now);
   }
 
-  async tick(now = Date.now()) {
+  async tick(now = this.nowFn()) {
     const office = this.getOffice?.();
     if (!office?.s) return [];
     const promises = [];
@@ -150,7 +200,8 @@ class AutoCompactManager {
       Number(lastReply.steps?.at(-1)?.time) || 0,
       Number(lastReply.time) || 0
     );
-    if (!lastActiveAt || now - lastActiveAt < this.expiryMs) return null;
+    const elapsed = now - lastActiveAt;
+    if (!lastActiveAt || elapsed < this.triggerAfterMs()) return null;
 
     if (this.handledCycle.get(key) === lastActiveAt || chat.compaction?.handledFor === lastActiveAt) return null;
 
@@ -160,31 +211,47 @@ class AutoCompactManager {
       return null;
     }
 
+    const triggerSource = elapsed < this.expiryMs ? 'cache-early' : 'cache-expiry';
     this.pendingAfterTurn.delete(key);
     this.inFlight.add(key);
     this.handledCycle.set(key, lastActiveAt);
 
     const prev = chat.compaction || { count: 0, lastDoneAt: 0 };
     const workdir = ncMgr?.workdir?.(chat) || chat.worktree?.path || projectDir || '';
-    chat.compaction = { ...prev, state: 'running', time: now, source: 'cache-expiry', handledFor: lastActiveAt };
+    chat.compaction = { ...prev, state: 'running', time: now, source: triggerSource, handledFor: lastActiveAt };
     this.changed();
 
     return (async () => {
       try {
-        const checkpoint = await this.writeCheckpoint({
+        const cpReq = {
           kind: 'normal',
           key: 'normal:' + chat.id,
           title: chat.title || '',
           messages: chat.messages || [],
+          todos: lastReply.todos || null,
+          steps: lastReply.steps || [],
+          files: lastReply.edited || [],
+          error: lastReply.error || '',
+          verification: lastReply.verification || null,
           agent: { engine: chat.engine, model: chat.model || '' },
           cwd: workdir
+        };
+        const checkpoint = await this.writeCheckpoint(cpReq);
+        const devamRes = this.writeDevam(workdir, {
+          ...cpReq,
+          engine: chat.engine || '',
+          checkpointText: checkpoint?.text || ''
         });
+        const devamOk = Boolean(devamRes?.ok);
+        const devamError = devamOk ? '' : String(devamRes?.error || '');
+
+        try { this.beforeCompact?.(key, chat.nativeSessionId); } catch {}
         const res = await this.compactFn(chat.engine, {
           sessionId: chat.nativeSessionId,
           cwd: workdir,
           model: chat.model || ''
         });
-        const doneAt = Date.now();
+        const doneAt = this.nowFn();
         if (res?.ok && res?.confirmed) {
           if (res.sessionId) chat.nativeSessionId = String(res.sessionId).slice(0, 160);
           chat.compaction = {
@@ -192,15 +259,21 @@ class AutoCompactManager {
             time: doneAt,
             lastDoneAt: doneAt,
             count: (prev.count || 0) + 1,
-            source: 'cache-expiry',
+            source: triggerSource,
             handledFor: lastActiveAt,
+            devamWritten: devamOk,
+            ...(devamOk ? { devamPath: devamRes.path, resumeHintPending: true } : { resumeHintPending: false }),
+            ...(devamError ? { lastError: devamError, devamError } : {}),
             ...(checkpoint ? { checkpoint } : {})
           };
+          const baseText = triggerSource === 'cache-early'
+            ? 'Önbellek süresi dolmadan önce sohbetin bağlamı otomatik olarak sıkıştırıldı.'
+            : '60 dakikalık önbellek süresi dolduğu için sohbetin bağlamı otomatik olarak sıkıştırıldı.';
           chat.messages.push({
             id: id(),
             role: 'system',
             kind: 'compaction',
-            text: '60 dakikalık önbellek süresi dolduğu için sohbetin bağlamı otomatik olarak sıkıştırıldı.' + checkpointSuffix(checkpoint),
+            text: baseText + handoffSuffix(devamOk, checkpoint),
             time: doneAt
           });
         } else if (res?.unsupported) {
@@ -209,15 +282,19 @@ class AutoCompactManager {
             ...prev,
             state: 'unsupported',
             time: doneAt,
-            source: 'cache-expiry',
+            source: triggerSource,
             reason,
-            handledFor: lastActiveAt
+            handledFor: lastActiveAt,
+            devamWritten: devamOk,
+            ...(devamOk ? { devamPath: devamRes.path, resumeHintPending: true } : { resumeHintPending: false }),
+            ...(devamError ? { lastError: devamError, devamError } : {}),
+            ...(checkpoint ? { checkpoint } : {})
           };
           chat.messages.push({
             id: id(),
             role: 'system',
             kind: 'compaction-unsupported',
-            text: reason,
+            text: reason + handoffSuffix(devamOk, checkpoint),
             time: doneAt
           });
         } else {
@@ -225,17 +302,21 @@ class AutoCompactManager {
             ...prev,
             state: 'failed',
             time: doneAt,
-            source: prev.source || 'cli',
-            lastError: String(res?.reason || 'Sıkıştırma doğrulanamadı.'),
-            handledFor: lastActiveAt
+            source: triggerSource,
+            lastError: mergeErrors(res?.reason || 'Sıkıştırma doğrulanamadı.', devamError),
+            handledFor: lastActiveAt,
+            devamWritten: devamOk,
+            ...(devamOk ? { devamPath: devamRes.path, resumeHintPending: true } : {}),
+            ...(devamError ? { devamError } : {}),
+            ...(checkpoint ? { checkpoint } : {})
           };
         }
       } catch (err) {
         chat.compaction = {
           ...prev,
           state: 'failed',
-          time: Date.now(),
-          source: prev.source || 'cli',
+          time: this.nowFn(),
+          source: triggerSource,
           lastError: String(err?.message || err).slice(0, 240),
           handledFor: lastActiveAt
         };
@@ -243,6 +324,7 @@ class AutoCompactManager {
         this.inFlight.delete(key);
         this.save();
         this.changed();
+        try { ncMgr?.drainQueue?.(chat); } catch {}
       }
     })();
   }
@@ -274,7 +356,8 @@ class AutoCompactManager {
         if (mt > lastActiveAt) lastActiveAt = mt;
       }
     }
-    if (!lastActiveAt || now - lastActiveAt < this.expiryMs) return null;
+    const elapsed = now - lastActiveAt;
+    if (!lastActiveAt || elapsed < this.triggerAfterMs()) return null;
 
     if (this.handledCycle.get(key) === lastActiveAt || prevComp.handledFor === lastActiveAt) return null;
 
@@ -287,6 +370,7 @@ class AutoCompactManager {
       return null;
     }
 
+    const triggerSource = elapsed < this.expiryMs ? 'cache-early' : 'cache-expiry';
     this.pendingAfterTurn.delete(key);
     this.inFlight.add(key);
     this.handledCycle.set(key, lastActiveAt);
@@ -294,13 +378,15 @@ class AutoCompactManager {
     const sessEntry = (s.sessions || []).find(x => x.id === (session || '') && x.target === target);
     const workdir = (sessEntry?.worktree?.path) || s.project || '';
     const actor = actorLabelFor(s, team, agent);
+    const latestTask = scopedTasks.at(-1) || null;
+    const memberSteps = memberStepsFor(s, taskIds, agentId);
 
     s.compactionState ||= {};
     s.compactionState[compKey] = {
       ...prevComp,
       state: 'running',
       time: now,
-      source: 'cache-expiry',
+      source: triggerSource,
       agent: agentId,
       handledFor: lastActiveAt
     };
@@ -308,20 +394,35 @@ class AutoCompactManager {
 
     return (async () => {
       try {
-        const checkpoint = await this.writeCheckpoint({
+        const cpReq = {
           kind: team ? 'team' : 'agent',
           key: compKey,
-          title: (sessEntry?.title || actor || ''),
+          title: (sessEntry?.title || sessEntry?.name || actor || ''),
           messages: memberTranscript(s, target, session, agentId),
+          todos: latestTask?.todos || null,
+          steps: memberSteps,
+          files: latestTask?.edited || [],
+          error: latestTask?.error || '',
+          verification: latestTask?.verification || null,
           agent: { engine: agent.engine, model: agent.model || '' },
           cwd: workdir
+        };
+        const checkpoint = await this.writeCheckpoint(cpReq);
+        const devamRes = this.writeDevam(workdir, {
+          ...cpReq,
+          engine: agent.engine || '',
+          checkpointText: checkpoint?.text || ''
         });
+        const devamOk = Boolean(devamRes?.ok);
+        const devamError = devamOk ? '' : String(devamRes?.error || '');
+
+        try { this.beforeCompact?.(key, native.sessionId); } catch {}
         const res = await this.compactFn(agent.engine, {
           sessionId: native.sessionId,
           cwd: workdir,
           model: agent.model || ''
         });
-        const doneAt = Date.now();
+        const doneAt = this.nowFn();
         if (res?.ok && res?.confirmed) {
           if (res.sessionId && native.key) s.nativeSessions[native.key] = String(res.sessionId).slice(0, 160);
           s.compactionState[compKey] = {
@@ -329,16 +430,19 @@ class AutoCompactManager {
             time: doneAt,
             lastDoneAt: doneAt,
             count: (prevComp.count || 0) + 1,
-            source: 'cache-expiry',
+            source: triggerSource,
             agent: agentId,
             handledFor: lastActiveAt,
+            devamWritten: devamOk,
+            ...(devamOk ? { devamPath: devamRes.path, resumeHintPending: true } : { resumeHintPending: false }),
+            ...(devamError ? { lastError: devamError, devamError } : {}),
             ...(checkpoint ? { checkpoint } : {})
           };
           const msgText = (team && team.lead === agentId
             ? 'Takım liderinin bağlamı sıkıştırıldı.'
             : (team
               ? `${actor} üyesinin bağlamı sıkıştırıldı.`
-              : `${actor} ajanının bağlamı sıkıştırıldı.`)) + checkpointSuffix(checkpoint);
+              : `${actor} ajanının bağlamı sıkıştırıldı.`)) + handoffSuffix(devamOk, checkpoint);
           s.messages.push({
             id: id(),
             time: doneAt,
@@ -350,17 +454,21 @@ class AutoCompactManager {
             text: msgText
           });
           s.messages = s.messages.slice(-1200);
-          office.event?.('compaction', msgText, agentId, '', '60 dakikalık önbellek sayacı doldu');
+          office.event?.('compaction', msgText, agentId, '', triggerSource === 'cache-early' ? 'Önbellek süresi dolmadan erken sıkıştırma' : '60 dakikalık önbellek sayacı doldu');
         } else if (res?.unsupported) {
           const reason = String(res.reason || COMPACTION_SUPPORT[agent.engine]?.reason || 'Bu CLI aynı oturumda programatik sıkıştırmayı desteklemiyor; mevcut oturum korundu.');
           s.compactionState[compKey] = {
             ...prevComp,
             state: 'unsupported',
             time: doneAt,
-            source: 'cache-expiry',
+            source: triggerSource,
             agent: agentId,
             reason,
-            handledFor: lastActiveAt
+            handledFor: lastActiveAt,
+            devamWritten: devamOk,
+            ...(devamOk ? { devamPath: devamRes.path, resumeHintPending: true } : { resumeHintPending: false }),
+            ...(devamError ? { lastError: devamError, devamError } : {}),
+            ...(checkpoint ? { checkpoint } : {})
           };
           s.messages.push({
             id: id(),
@@ -370,7 +478,7 @@ class AutoCompactManager {
             who: 'system',
             kind: 'compaction-unsupported',
             agent: agentId,
-            text: `${actor}: ${reason}`
+            text: `${actor}: ${reason}` + handoffSuffix(devamOk, checkpoint)
           });
           s.messages = s.messages.slice(-1200);
         } else {
@@ -378,18 +486,22 @@ class AutoCompactManager {
             ...prevComp,
             state: 'failed',
             time: doneAt,
-            source: prevComp.source || 'cli',
+            source: triggerSource,
             agent: agentId,
-            lastError: String(res?.reason || 'Sıkıştırma doğrulanamadı.'),
-            handledFor: lastActiveAt
+            lastError: mergeErrors(res?.reason || 'Sıkıştırma doğrulanamadı.', devamError),
+            handledFor: lastActiveAt,
+            devamWritten: devamOk,
+            ...(devamOk ? { devamPath: devamRes.path, resumeHintPending: true } : {}),
+            ...(devamError ? { devamError } : {}),
+            ...(checkpoint ? { checkpoint } : {})
           };
         }
       } catch (err) {
         s.compactionState[compKey] = {
           ...prevComp,
           state: 'failed',
-          time: Date.now(),
-          source: prevComp.source || 'cli',
+          time: this.nowFn(),
+          source: triggerSource,
           agent: agentId,
           lastError: String(err?.message || err).slice(0, 240),
           handledFor: lastActiveAt
@@ -403,4 +515,4 @@ class AutoCompactManager {
   }
 }
 
-module.exports = { AutoCompactManager, EXPIRY_MS, findNativeSessionFor, actorLabelFor };
+module.exports = { AutoCompactManager, EXPIRY_MS, EARLY_LEAD_MS, findNativeSessionFor, actorLabelFor };
