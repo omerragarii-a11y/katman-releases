@@ -623,6 +623,9 @@ main.is-board .lane .taskcard.is-selected::before{
   overflow-wrap:anywhere;
 }
 .taskcard-error .ico{width:13px;height:13px;margin-top:1px;flex-shrink:0}
+.taskcard-failure{flex-shrink:0;font-size:10px;font-weight:600;padding:0 5px;border-radius:4px;background:rgba(255,255,255,.08);white-space:nowrap}
+.taskcard-error[data-failure="quota"] .taskcard-failure{color:#f5b84b}
+.taskcard-error[data-failure="cancelled"] .taskcard-failure{opacity:.7}
 
 /* Kart alt bilgi alanı */
 .taskcard-foot{

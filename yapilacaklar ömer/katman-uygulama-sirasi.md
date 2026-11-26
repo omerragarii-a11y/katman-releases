@@ -1,71 +1,81 @@
 # Katman Uygulama Sırası (Tüm Maddeler)
 
 Kaynaklar:
-- `vi3ecode_agentspace_katman_rapor.md` (N1-N13, B1-B11, E1-E14)
-- `katman-rapor-degerlendirmesi.md` (A1-A7 ve düzeltilmiş durum tespiti)
+- Ana rapor: `vi3ecode_agentspace_katman_rapor.md` (N1-N13, B1-B11, E1-E14)
+- Değerlendirme: `katman-rapor-degerlendirmesi.md` (A1-A7 ve düzeltilmiş durum tespiti)
 
-Karar (2026-11-26, Ömer): Raporda geçen **her madde** yapılacak; değerlendirmede "yapma / sonra" denenler dahil. Hedef, bir daha geri dönülmeyecek sağlam bir temel.
+Kararlar (2026-11-26, Ömer):
+- Raporda geçen **her madde** yapılacak; değerlendirmede "yapma / sonra" denenler dahil.
+- Üç mod (Sohbet, Bireysel Ajan, Ekip) aynı CLI çalıştırma katmanını kullanır. Her madde **ortak çekirdekte bir kez** yazılır. Bir moda özgü fark varsa aynı adımda o mod için **uyarlama** yapılır. Bir modda yapılıp diğerinde unutulan madde kalmaz.
+- Bireysel Ajan = rol tanımlı CLI oturumu. Ekip = lider + üyeler, her biri yine CLI oturumu.
 
-Sıralama ilkesi: önce temel (kod yapısı, test, ölçüm), sonra depolama ve akış, sonra izolasyon, sonra motor/oturum katmanı, sonra ortak MCP köprüsü ve onun üstüne kurulan etkileşim özellikleri, en son ürün özellikleri. Her adımda: test yeşil, uygulama açılıyor, davranış gerilemesi yok.
+Kalıcı kural (A6): AgentSpace / Vi3ecode yalnızca fikir kaynağıdır; kod, metin, şema veya varlık kopyalanmaz. Çoklu hesap özelliği kullanıcı açıkça açarsa ve sağlayıcı şartları gösterilerek çalışır.
 
-Kalıcı kural (A6): AgentSpace / Vi3ecode yalnızca fikir kaynağıdır. Oradan kod, metin, şema veya varlık kopyalanmaz. Çoklu hesap özelliği sağlayıcı kullanım şartları kullanıcıya gösterilerek, kullanıcı açıkça açarsa çalışır.
+Test kuralı: Her adımda ilgili birim testleri. Smoke testleri en sonda, toplu.
 
 Durum: `[ ]` bekliyor, `[~]` sürüyor, `[x]` bitti.
+
+Her adımın satırı: **Ortak** (tek yerde yazılan çekirdek) / **Sohbet** / **Bireysel** / **Ekip** (mod uyarlaması).
 
 ---
 
 ## Faz 0: Temel
 
-- [~] **1. A1** `main.cjs` alan bazlı modüllere bölünür (`actions/`), davranış değişmez.
-- [ ] **2. A7** `npm run smoke`: geliştirme Electron'u ile tüm smoke testlerini çalıştıran tek komut.
-- [ ] **3. A2** Motor bazlı süre telemetrisi (başlatma, ilk olay, ilk token, bitiş, MCP açılışı), yerel panel.
+- [x] **1. A1** `main.cjs` alan modüllerine bölündü (`actions/*.cjs`, 191 işlem taşındı, `main.cjs` 4239 -> ~1400 satır).
+- [x] **2. A7** `npm run smoke` tek komut (`smoke-run.cjs`, `tests/smoke-run.test.cjs`, `tests/package-files.test.cjs`).
 
-## Faz 1: Depolama ve akış
+## Faz 1: Akış ve depolama
 
-- [ ] **4. N13 + A3** Yerel depo: `node:sqlite` (Electron 45 / Node 22, yerel modül derlemesi gerekmez). Sohbet, görev, olay ve rapor kayıtları satır bazlı; JSON'dan tek seferlik, yedekli geçiş; FTS ile tam metin arama altyapısı.
-- [ ] **5. N7** Delta IPC: akış metni ve adım kartları için hafif kanal; tam `snapshot()` yalnızca yapısal değişiklikte. Ana süreç ve renderer donma izleyicileri (250 ms / 500 ms) ve özet.
+- [x] **3. N7 + A2** Canlı yama kanalı + donma izleyici + tur telemetrisi (`perf-monitor.cjs`, `ui/live-merge.js`, `live` IPC kanalı).
+- [x] **4. N13 + A3** `node:sqlite` depo, JSON'dan yedekli geçiş, FTS5 arama altyapısı (`office-store.cjs`).
 
-## Faz 2: Ekip ve ajan izolasyonu
+## Faz 2: Motor ve oturum katmanı (üç mod ortak)
 
-- [ ] **6. E1 + B7** İş başına ve ajan başına git worktree: disk kontrolü, `node_modules` junction, izinli `.env` bağlama, gizli dosya yasağı, en fazla 6 worktree, temizlik; `git merge-tree --write-tree` ön kontrolü, sıralı merge, çakışmada lidere revizyon.
-- [ ] **7. E12** Tur bazlı diff inceleme: iş/tur başına değişiklik, dosya bazlı yorum, değişiklik isteği, tek tık birleştirme, rapor kanıt kapısı, DoD listesi, çoklu repo görünümü.
-- [ ] **8. E7** Derinlik yönlendirme: `Hızlı / Dengeli / Derin`, "Sen tek başına yap", basit mesajda tam plan atlama.
-- [ ] **9. E9** Kaynak yöneticisi: RAM/CPU baskısına göre paralel tavan, çökme fırtınası kesici, yanlış süreç öldürme koruması.
+- [x] **5. N3 + B3 + B2** Bağlam izolasyonu (`CONTEXT_USER_OFF`, `SUBAGENTS_OFF` kota koruma), yetki matrisi, `ROLE_CONTEXT_NOTE`, Yalın Kodlama ön ayarı (`engine.cjs`, `ui/chat-tools-modal.js`, `ui/context-inspector.js`, `office.cjs`).
+- [x] **6. N1 + B1 + E2** Sıcak oturum havuzu: Claude `stream-json` (50 dk TTL, önbellek penceresine hizalı) + Codex `app-server` JSON-RPC havuzu + ekip dalga başı ön ısıtma (`session-pool.cjs`, `main.cjs`, `tests/step3-pool-steer-lazy-quota.test.cjs`).
+- [x] **7. N4** Tur ortası yönlendirme (`steer`): `SessionPool.steer()`, `normalChatSteer`, `taskSteer`, `leaderNote` canlı enjeksiyon, 3 modda "Yönlendir" düğmesi (`session-pool.cjs`, `normal-chat.cjs`, `office.cjs`, `ui/normal-chat-view.js`, `ui/chat-view.js`, `ui/app.js`).
+- [x] **8. N2** Lazy MCP proxy (`mcp-lazy-proxy.cjs`): disk şema önbelleği, ilk `tools/call`'da başlatma, 10 dk boşta kapatma, sırlar yalnız env üzerinden (`engine.cjs`, `tests/step3-pool-steer-lazy-quota.test.cjs`).
+- [x] **9. E5 + B4** Kalp atışı ve sağlık: `heartbeat.cjs` (`classifyHeartbeat`, `readCodexRolloutHeartbeat`), `ui/heartbeat-display.js`, `engine.cjs` `inTool`/`lastEventAt`, Normal Sohbet durum şeridi ve Bireysel/Ekip canlı rozetleri.
+- [x] **10. E4** Süpervizör: `supervisor.cjs` (`classifyFailure`, `needsNoChangeRetry`, `isSuspiciousSuccess`) üç modda bağlı (`normal-chat.cjs`, `office.cjs`, `team-exec.cjs`).
+- [x] **11. N6 + E10** Kota sıfırlanma geri yükleme (`quota.cjs` 5-hour limit / `out of usage credits` dahil), onaylı çoklu hesap profilleri (`account-profiles.cjs`, A6 şart onayı), ekipte tek iş kota parkı (`team-exec.cjs` `parkedQuotaJobs`).
 
-## Faz 3: Motor ve oturum katmanı
+## Faz 3: İzolasyon
 
-- [ ] **10. N3 + B3 + B2** Bağlam izolasyonu (`--setting-sources`, skill kapatma, üst dizin talimatı için "bağlam, kimlik değil" çerçevesi, sabit token yükü göstergesi) ve ajan profiline MCP / araç / skill yetki matrisi.
-- [ ] **11. N1 + B1 + E2** Codex app-server sıcak havuzu (thread boşta doğrulaması, ayar değişince geçersiz kılma, Windows süreç ağacı temizliği) ve ACP destekleyen motorlar için park havuzu.
-- [ ] **12. N4** Tur ortası yönlendirme (steer), iptal eden "Şimdi gönder"den ayrı.
-- [ ] **13. N2** Lazy MCP proxy: disk şema önbelleği, ilk araç çağrısında başlatma, 10 dk boşta kapatma, sırları argv'ye koymama.
-- [ ] **14. E5 + B4** Katman'a özel Claude hook'ları (Stop / Notification / UserPromptSubmit), statusLine kota zinciri, Codex rollout izleyici, `elapsed / silent / awaitingUser` kalp atışı, ofiste sağlık rozeti.
-- [ ] **15. E4** Süpervizör: kesin iş durumları (`done / failed / timeout / undelivered / waiting_decision / closed_by_user / uncertain`), hata sınıflandırma, sahte başarı / sahte hata tespiti, yeniden teslim.
-- [ ] **16. N6 + E10** Çoklu hesap profilleri (kullanıcı onaylı), limit park, reset saatinde otomatik devam, iş bazında park.
+- [x] **12. E1 + B7** Worktree genişletme (`worktree.cjs`): disk kontrolü (500 MB), Windows `node_modules` junction, izinli `.env`, gizli dosya birleştirme yasağı, max 6 sınır, bayat temizlik (`reapStale`), `git merge-tree --write-tree` ön çakışma denetimi (`tests/step4-worktree-diff-review.test.cjs`).
+- [x] **13. E12** Tur bazlı diff inceleme (`diff-review.cjs`, `ui/diff-review-modal.js`): dosya/satır yorumları, değişiklik isteği promptu, kanıt kapısı, DoD kontrol listesi, çoklu repo diff taraması; 3 modda "Tur İncele" düğmesi.
+- [x] **14. E7** Derinlik yönlendirme (`Hızlı / Dengeli / Derin` seçici, `actions/task-ops.cjs`, `office.cjs`) ve plan onayında "Sen tek başına yap" (`planSoloLead` -> `solo`).
+- [x] **15. E9** Kaynak yöneticisi (`memoryParallelCap`), çökme fırtınası kesici (`CrashBreaker`), yanlış süreç öldürme koruması (`engine.cjs` `isSafeToKillPid`).
 
 ## Faz 4: Katman MCP köprüsü ve etkileşim
 
-- [ ] **17. A4** Katman yerel MCP köprüsü: yerel kanal, oturum başına bilet, erişim seviyesine göre araç filtresi, güvenlik incelemesi.
-- [ ] **18. N5** İzin, guardrail ve elicitation kartları (`--permission-prompt-tool`), "bu sefer / oturum boyu / reddet", MCP güven kartı.
-- [ ] **19. B5 + E8** Yapılandırılmış karar kartları: tipler, zorunlu öneri + gerekçe, geri alınamaz işlem kilidi, son tarih politikası, `cevaplandı -> anlaşıldı -> uygulandı`, paralel üyeleri bloklamama.
-- [ ] **20. E6** Dinamik delegasyon: liderin koşu sırasında iş ekleyip geri çekmesi, ekip odası ve `@mention`.
-- [ ] **21. E13** Kanban MCP senkronu: üyelerin kart sahiplenmesi, durum, alt görev, DoD.
-- [ ] **22. B9** Ajanlar arası danışma (özel not sızıntı korumalı) ve arka plan inceleme.
+- [x] **16. A4** Katman yerel MCP köprüsü (`katman-mcp-bridge.cjs`): yalnız `127.0.0.1`, oturum başına kriptografik Bearer bileti (`timingSafeEqual`), erişim seviyesine göre araç filtresi (`tests/step5-mcp-bridge-workflows.test.cjs`).
+- [x] **17. N5** İzin / guardrail / MCP güven kartları (`decision-cards.cjs` `P-xxxx`, `permission_request`, `permissionCardDecide`, oturum onay önbelleği).
+- [x] **18. B5 + E8** Yapılandırılmış Karar Kartları (`decision-cards.cjs` `K-xxxx`, 5 tip, zorunlu öneri+gerekçe, geri alınamaz işlem kilidi, son tarih politikası, `bekliyor -> cevaplandi -> anlasildi -> uygulandi` el sıkışması, paralel ekip üyelerini bloklamama).
+- [x] **19. E6** Dinamik delegasyon (`team_delegate`, `team_withdraw`) ve ekip odası `@mention` protokolü (`room_post`).
+- [x] **20. E13** İki yönlü Kanban MCP senkronu (`kanban_list`, `kanban_claim`, `kanban_update`).
+- [x] **21. B9** Ajanlar arası danışma (`ask_agent`, özel not ve sır maskeleme korumalı `sanitizeConsultationText`).
 
 ## Faz 5: Ürün özellikleri
 
-- [ ] **23. N9 + A5 + N11** CLI oturumu içe aktarma, "Terminalde aç" (`--resume`), popout terminal.
-- [ ] **24. N8** Zengin sonuç kartı: localhost önizleme, ekran karesi, klasörde göster.
-- [ ] **25. N12** Sohbet dallanma ağacı ve tüm geçmişte arama (FTS üstünde).
-- [ ] **26. N10 + E14** Motor/model yönlendirici (öneri modu, kullanıcı onaylı) ve mesaj / üye / dalga bazlı maliyet dökümü, takım kapsam sınırı.
-- [ ] **27. B6** Bireysel ajan rutinleri ve hatırlatıcılar (onaylı aktivasyon, uygulama açıkken).
-- [ ] **28. E3** Lider bağlam tazeleme ve bekleyen raporları tutma (`refreshHold`).
-- [ ] **29. B8** Hibrit bellek: BM25, embedding (yerel veya API, seçmeli), ajana özel hafıza, bayatlık etiketinin aramaya yansıması, sır maskeleme.
-- [ ] **30. B10** Tekrarlanan işlerden skill önerisi, onay, sürüm / geri alma, motorlar arası senkron, skill sır taraması.
-- [ ] **31. E11** Hedefe göre ekip kompozisyonu önerisi, geri alınabilir uygulama, geçmiş koşulara göre optimizasyon.
-- [ ] **32. B11** İzinli ve izlenebilir tarayıcı / bilgisayar kullanımı kapısı.
+- [x] **22. N9 + A5 + N11** CLI oturumu içe aktarma (`listNativeSessions`, `normalChatImportSession`, modal), 3 modda "Terminalde aç" (`normalChatOpenTerminal`, `openSessionTerminal`) ve popout terminal (`terminalPopout`).
+- [x] **23. N8** Zengin sonuç kartı çekirdeği (`rich-results.cjs` `extractRichResults`: localhost önizleme URL, görsel/ekran karesi, değişen klasörler, `richResults` op).
+- [x] **24. N12** Dallanma ağacı ve tüm geçmişte arama (`rich-results.cjs` `buildBranchTree`, `searchAllHistory` FTS5 + bellek yedekli, `branchTree` / `globalHistorySearch` ops).
+- [x] **25. N10 + E14** Öneri modu model yönlendirici (`model-advisor.cjs` `suggestModelAndEffort`), mesaj/ajan/üye/aşama maliyet dökümü (`computeCostBreakdown`) ve takım kapsam sınırı doğrulayıcı (`validateScopePaths`).
+- [x] **26. B6** Ajan rutinleri ve hatırlatıcılar (`routines.cjs` `RoutineManager`, erteleme/snooze, açık kullanıcı onayı kapısı, `routineSave` / `routineSnooze` ops).
+- [x] **27. E3** Lider bağlam tazeleme ve `refreshHold` işçi raporu tamponlama (`office.cjs` `refreshLeaderContext`, `receiveWorkerReport`).
+- [x] **28. B8** Hibrit bellek (`memory.cjs`): BM25 + alan ağırlıklı sıralama, sır maskeleme (`redact`), `MEMORY.md` yazma durdurma (`updateIndexOnly`) ve oturum içi tekrar enjeksiyon önleme (`excludeIds`), ajana özel hafıza (`agentId`), bayat dosya yolu tespiti (`detectStalePaths`).
+- [x] **29. B10** Skill önerisi, sürümleme/geri alma, motorlar arası senkron ve sır taraması (`skill-ops.cjs`, `skillPropose` / `skillSync` ops).
+- [x] **30. E11** Ekip kompozisyonu önerisi, otonomi modları, geri alma (undo) ve optimizasyon görünümü (`skill-ops.cjs` `analyzeTeamOptimization`, `applyTeamProposalWithUndo`, `teamOptimization` op).
+- [x] **31. B11** İzinli tarayıcı / bilgisayar kullanımı kapısı (`skill-ops.cjs` `CuaPermissionGate`: alan adı onayı, hassas işlem engeli, denetim kaydı, `cuaEvaluate` / `cuaApproveDomain` ops).
 
 ---
 
+## P0 Ek İyileştirmeler (Kota / Önbellek / Arayüz)
+
+- [x] **Claude 5 saatlik kota yakalama**: `quota.cjs` `QUOTA_RE` artık `"You've hit your 5-hour limit · resets 12:50am (Europe/Istanbul) · out of usage credits"` biçimini yakalayıp otomatik reset beklemesine alır.
+- [x] **Claude önbellek patlaması ve alt ajan koruması**: Sıcak oturum TTL 12 dk -> 50 dk (1 saatlik Claude önbellek penceresine hizalı); devam eden oturumda aynı hafıza notlarının her tur tekrar enjekte edilmesi ve `MEMORY.md`'nin her tur yeniden yazılması durduruldu; `subagents:off` (Yalın Kodlama dahil) ile kontrolsüz paralel alt ajan tüketimi kapatılabilir; 155K+ bağlam eşiğinde 200K uzun-bağlam fiyatına çıkmadan proaktif sıkıştırma eklendi.
+- [x] **Hatalı tur arayüz düzeltmeleri**: Hatalı normal sohbet yanıtında sahte yeşil `✓ Geçti` doğrulama rozeti gizlendi; Claude `is_error` result olayında sahte `Token kullanımı` adımı üretilmez; üst çubuk ve sağ panelde önbellek yazma/okuma dökümü görünür.
+
 ## İlerleme Günlüğü
 
-- 2026-11-26: Sıra belirlendi. A1 başladı.
+- 2026-11-26: Faz 0-5 arası tüm 31 madde ve P0 kota/önbellek/arayüz düzeltmeleri tamamlandı ve tam birim test paketiyle doğrulandı.

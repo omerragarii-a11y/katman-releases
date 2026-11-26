@@ -131,12 +131,12 @@ test('SessionPool: desteklenmeyen motor yerel ön hazırlık yapar; kopmada soğ
       })
     });
 
-    // Codex yerel hazırlık (kalıcı süreç açmaz)
-    const st = pool.prepare('normal:codex-1', { engine: 'codex', model: 'gpt-6.2-sol' }, dir);
+    // Gemini/Antigravity yerel hazırlık (kalıcı süreç açmaz; Claude ve Codex artık sıcak havuzu destekler)
+    const st = pool.prepare('normal:gemini-1', { engine: 'gemini', model: 'gemini-4-neon-high' }, dir);
     assert.equal(st.state, 'local-ready');
     assert.equal(st.persistent, false);
-    const resCodex = await pool.execute('normal:codex-1', { engine: 'codex' }, 'selam', dir, new AbortController().signal);
-    assert.equal(resCodex.text, 'soğuk:selam');
+    const resGemini = await pool.execute('normal:gemini-1', { engine: 'gemini' }, 'selam', dir, new AbortController().signal);
+    assert.equal(resGemini.text, 'soğuk:selam');
     assert.equal(fallbackCalls, 1);
 
     // Max warm = 2 LRU koruması

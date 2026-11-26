@@ -14,6 +14,8 @@ import { verifyBadge } from './verify.js';
 import { fileLink, projectRel } from './file-link.js';
 import { liveDiff, changesDockHtml, collectSessionChanges, formatRichReport, extractSummary } from './chat-view.js';
 import { buildInterleavedSegments, renderInterleavedTimelineHtml, renderRichStepRows, bgTaskCardHtml } from './interleaved-stream.js';
+import { heartbeatStatusLineHtml } from './heartbeat-display.js';
+import { richResultStripHtml, interactionCardsHtml } from './interaction-cards.js';
 
 const stampClock = t => new Date(t).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const duration = ms => {
@@ -120,6 +122,7 @@ export function normalSummaryLiveHtml(s, chat) {
     : '';
   const liveStreamTxt = String(liveMsg.liveStream || '').trim();
   const liveSnippet = liveStreamTxt ? liveStreamTxt.slice(-260).replace(/\s+/g, ' ') : '';
+  const hbHtml = liveMsg.heartbeat ? `<span class="summary-live-dot" aria-hidden="true">·</span>${heartbeatStatusLineHtml(liveMsg.heartbeat)}` : '';
   return `<div class="summary-live-stack is-normal-summary-live" role="status" aria-live="polite" aria-label="Canlı CLI durumu">`
     + narrationHtml
     + `<div class="summary-live-row is-normal" data-status="${st.id}" data-anim="${esc(st.anim)}">`
@@ -135,6 +138,7 @@ export function normalSummaryLiveHtml(s, chat) {
     + (fileHint ? `<code class="summary-live-file" title="${esc(fileHint)}">${esc(fileHint)}</code>` : '')
     + `<span class="summary-live-dot" aria-hidden="true">·</span>`
     + `<time class="summary-live-elapsed" data-since="${since}" data-compact-time="1">${duration(Date.now() - since)}</time>`
+    + hbHtml
     + `<button type="button" class="summary-live-peek" data-activity-view="detayli" title="Detaylı adımları aç" aria-label="Detaylı adımları aç">${icon('chevron-right')}</button>`
     + `</div>`
     + (liveSnippet ? `<div class="summary-live-stream">${esc(liveSnippet)}</div>` : '')
@@ -173,8 +177,13 @@ export function normalInspectorHtml(s, chat) {
   const modelObj = models.find(m => m.id === chat.model);
   const msgs = chat.messages || [];
   const tokens = msgs.reduce((n, m) => n + (Number(m.tokens) || 0), 0);
+  const cacheReadSum = msgs.reduce((n, m) => n + (Number(m.usageBreakdown?.cacheRead) || 0), 0);
+  const cacheWriteSum = msgs.reduce((n, m) => n + (Number(m.usageBreakdown?.cacheWrite) || 0), 0);
   const cost = msgs.reduce((n, m) => n + (typeof m.cost === 'number' ? m.cost : 0), 0);
   const hasCost = msgs.some(m => typeof m.cost === 'number');
+  const cacheTooltip = (cacheReadSum || cacheWriteSum)
+    ? `Doğrudan: ${tokens.toLocaleString('tr-TR')} · Önbellek yazma: ${cacheWriteSum.toLocaleString('tr-TR')} · Önbellek okuma: ${cacheReadSum.toLocaleString('tr-TR')}`
+    : 'Bu oturumdaki toplam token kullanımı';
   const edited = [...new Set(msgs.flatMap(m => m.edited || []))];
   const lastReply = [...msgs].reverse().find(m => m.role === 'assistant');
   const recentSteps = (lastReply?.steps || []).slice(-10).reverse();
@@ -245,10 +254,10 @@ export function normalInspectorHtml(s, chat) {
           <span class="ni-stat-lbl">CLI Modu</span>
           <strong class="ni-stat-val"><span class="ni-mode-tag ${modeTone}">${esc(modeEntry[2])}</span></strong>
         </div>
-        <div class="ni-stat-tile">
+        <div class="ni-stat-tile" title="${esc(cacheTooltip)}">
           <span class="ni-stat-lbl">Kullanım</span>
           <strong class="ni-stat-val mono">${esc(tokenText)}</strong>
-          <small class="ni-stat-sub mono">${hasCost ? esc(costText) : 'token'}</small>
+          <small class="ni-stat-sub mono">${hasCost ? esc(costText) : 'token'}${cacheWriteSum > 50000 ? ' · önbellek yazma ' + Math.round(cacheWriteSum / 1000) + 'K' : ''}</small>
         </div>
         <div class="ni-stat-tile is-wide ni-worktime-tile${liveStart ? ' is-live' : ''}">
           <span class="ni-stat-lbl">${icon('clock')}<span>Toplam çalışma süresi</span></span>
@@ -307,8 +316,13 @@ export function normalChatView(s, chat, draft, ctx, directory) {
   const cliModeEntry = CLI_MODE_META.find(([k]) => k === chat.cliMode) || CLI_MODE_META[1];
   const msgs = chat.messages || [];
   const totalTokens = msgs.reduce((n, m) => n + (Number(m.tokens) || 0), 0);
+  const totalCacheRead = msgs.reduce((n, m) => n + (Number(m.usageBreakdown?.cacheRead) || 0), 0);
+  const totalCacheWrite = msgs.reduce((n, m) => n + (Number(m.usageBreakdown?.cacheWrite) || 0), 0);
   const totalCost = msgs.reduce((n, m) => n + (typeof m.cost === 'number' ? m.cost : 0), 0);
   const hasCost = msgs.some(m => typeof m.cost === 'number');
+  const usagePillTitle = (totalCacheRead || totalCacheWrite)
+    ? `Doğrudan girdi+çıktı: ${totalTokens.toLocaleString('tr-TR')} · Önbellek yazma: ${totalCacheWrite.toLocaleString('tr-TR')} · Önbellek okuma: ${totalCacheRead.toLocaleString('tr-TR')}`
+    : 'Bu CLI oturumundaki toplam kullanım';
   const lastReply = [...msgs].reverse().find(m => m.role === 'assistant');
   const queue = chat.queue || [];
 
@@ -380,7 +394,7 @@ export function normalChatView(s, chat, draft, ctx, directory) {
       : (!isDetailed && collapsible
         ? `<p class="report-headline">${esc(headline)}</p><div class="report-divider"></div><details class="report-accordion" data-report-id="nrp-${esc(m.id)}"><summary>${icon('chevron-right')}<span>Yanıtın tamamı</span></summary><div class="report-full-body">${richBody}</div></details>`
         : `<div class="report-full-body">${richBody}</div>`);
-    const vTask = m.verification || m.edited?.length ? { status: 'Bitti', verification: m.verification, edited: m.edited } : null;
+    const vTask = !m.error && (m.verification || m.edited?.length) ? { status: 'Bitti', verification: m.verification, edited: m.edited } : null;
     const metaTag = [m.model || '', m.effort || '', m.durationMs ? duration(m.durationMs) : ''].filter(Boolean).join(' · ');
     return `<div class="agent-turn is-normal-turn">
       ${traceHtml}
@@ -399,6 +413,7 @@ export function normalChatView(s, chat, draft, ctx, directory) {
             </div>
             ${cardBody}
           </div>
+          ${richResultStripHtml(m.text, m.edited)}
           ${turnChangesHtml}
           ${turnMetaBarHtml}
           ${m.text ? `<div class="reply-tools">${btn('normalReplyCopy', 'Kopyala', 'copy', 'mini', 'data-id="' + esc(chat.id) + '" data-message="' + esc(m.id) + '"')}${btn('normalChatFork', 'Buradan çatalla', 'git-branch', 'mini', 'data-id="' + esc(chat.id) + '" data-message="' + esc(m.id) + '"')}${btn('normalReplyMemory', 'Hafızaya ekle', 'brain', 'mini', 'data-id="' + esc(chat.id) + '" data-message="' + esc(m.id) + '"')}</div>` : ''}
@@ -447,7 +462,7 @@ export function normalChatView(s, chat, draft, ctx, directory) {
     </div>
   </details>`;
 
-  const sendBtn = `<span class="send-btn-group">${running ? `<button type="button" id="normalSendNowBtn" class="send-now-icon-btn" title="Mevcut işlemi durdur ve şimdi gönder" aria-label="Mevcut işlemi durdur ve şimdi gönder">${icon('zap')}</button>` : ''}<button type="submit" class="primary conversation-send" title="${running ? 'Sıraya ekle' : 'Gönder'}">${icon(running ? 'list-ordered' : 'send')}<span>${running ? 'Sıraya ekle' : 'Gönder'}</span></button></span>`;
+  const sendBtn = `<span class="send-btn-group">${running ? `<button type="button" id="normalSteerBtn" class="send-now-icon-btn" title="Turu kesmeden canlı yönlendir" aria-label="Turu kesmeden canlı yönlendir">${icon('navigation')}</button><button type="button" id="normalSendNowBtn" class="send-now-icon-btn" title="Mevcut işlemi durdur ve şimdi gönder" aria-label="Mevcut işlemi durdur ve şimdi gönder">${icon('zap')}</button>` : ''}<button type="submit" class="primary conversation-send" title="${running ? 'Sıraya ekle' : 'Gönder'}">${icon(running ? 'list-ordered' : 'send')}<span>${running ? 'Sıraya ekle' : 'Gönder'}</span></button></span>`;
 
   const inspTab = ctx?.inspectorTab === 'context' ? 'context' : 'status';
   const ctxSnap = computeContextSnapshot(s, { mode: 'normal', chat });
@@ -478,9 +493,12 @@ export function normalChatView(s, chat, draft, ctx, directory) {
         <div class="chat-header-actions">
           <div class="chat-toolbar-capsule">
             ${btn('normalChatWorktree', chat.worktree ? 'Yalıtılmış ⑂' : 'Yalıt', 'git-branch', 'mini' + (chat.worktree ? ' is-active-wt' : ''), idAttr(chat.id) + ' title="Bu CLI sohbetini ayrı git çalışma ağacında yürüt"')}
+            ${btn('normalChatImport', 'İçe aktar', 'download', 'mini', idAttr(chat.id) + ' title="Yerel Claude Code veya Codex oturumunu içe aktar"')}
+            ${chat.nativeSessionId ? btn('normalChatOpenTerminal', 'Terminalde aç', 'terminal', 'mini', idAttr(chat.id) + ' title="Bu CLI oturumunu terminalde aç"') : ''}
             ${btn('normalChatInstruction', chat.instruction ? 'Talimat ✓' : 'Talimat', 'scroll-text', 'mini' + (chat.instruction ? ' is-active-inst' : ''), idAttr(chat.id) + ' title="Bu CLI sohbetine sabit talimat ekle"')}
             ${btn('normalChatTools', disabledToolsCount ? 'Araçlar · ' + disabledToolsCount + ' kapalı' : 'Araçlar', 'wrench', 'mini' + (disabledToolsCount ? ' is-active-tools' : ''), idAttr(chat.id) + ' title="Bu CLI oturumu için MCP sunucuları, beceriler ve eklentileri aç/kapat"')}
-            <span class="normal-usage-pill" title="Bu CLI oturumundaki toplam kullanım">${icon('gauge')}${totalTokens ? totalTokens.toLocaleString('tr-TR') + ' token' : (msgs.some(m => m.role === 'assistant' && !m.running) ? 'Token bilinmiyor' : '—')}${hasCost ? ' · $' + totalCost.toFixed(3) : ''}</span>
+            ${btn('openGlobalSearch', 'Ara & Dallar', 'search', 'mini', 'title="Tüm geçmişte FTS5 arama ve sohbet dallanma ağacı"')}
+            <button type="button" class="normal-usage-pill" data-action="openCostBreakdown" title="${esc(usagePillTitle)}">${icon('gauge')}${totalTokens ? totalTokens.toLocaleString('tr-TR') + ' token' : (msgs.some(m => m.role === 'assistant' && !m.running) ? 'Token bilinmiyor' : '—')}${hasCost ? ' · $' + totalCost.toFixed(3) : ''}</button>
           </div>
           ${running ? btn('normalChatStop', 'Durdur', 'square', 'mini danger', idAttr(chat.id)) : ''}
           <div class="chat-toolbar-icons">
@@ -499,7 +517,7 @@ export function normalChatView(s, chat, draft, ctx, directory) {
             <div id="normalSummaryLive">${normalSummaryLiveHtml(s, chat)}</div>
             <div id="normalSteps">${normalStepsHtml(s, chat)}</div>
             <div id="chatChangesDock">${changesDockHtml(s, { running, items: liveChangeItems, open: ctx?.changesOpen !== false, scopeLabel: 'Aktif görev', id: 'live', compact: true })}</div>
-            ${quotaBar}${errorBar}
+            ${interactionCardsHtml(s, { sessionKey: 'normal:' + chat.id })}${quotaBar}${errorBar}
           </div>
         </div>
         <button type="button" id="btnScrollBottom" class="chat-scroll-btn" title="En alta in" aria-label="En alta in" hidden>${icon('arrow-down')}</button>
@@ -515,6 +533,7 @@ export function normalChatView(s, chat, draft, ctx, directory) {
           <div class="composer-scope normal-scope">
             <span class="normal-scope-tag">${icon('terminal')} Bağımsız CLI</span>
             <span title="${esc(s.project)}">${icon('folder-open')} ${esc(s.projects?.find(p => p.folder === s.project)?.name || s.project.split(/[\\/]/).at(-1))}</span>
+            ${chat.engine === 'claude' ? (() => { const subOff = Array.isArray(chat.disabled) && chat.disabled.includes('subagents:off'); return `<button type="button" class="session-warm-pill ${subOff ? 'is-local' : 'is-warn'}" data-action="normalChatTools" title="${subOff ? 'Kota koruma etkin: Claude paralel alt ajan (Agent/Task) başlatamaz' : 'Uyarı: Claude bu sohbette paralel alt ajan başlatabilir. Kota koruması için tıkla ve kapat.'}">${icon(subOff ? 'shield-check' : 'alert-triangle')}<span>${subOff ? 'Alt ajan kapalı' : 'Alt ajan açık'}</span></button>`; })() : ''}
             ${warmPillHtml}
           </div>
           <textarea id="chatInput" data-normal-id="${esc(chat.id)}" placeholder="${esc(provider.name)} ile doğrudan konuş… · Enter ile gönder" aria-label="Mesaj" required rows="2">${esc(draft || '')}</textarea>

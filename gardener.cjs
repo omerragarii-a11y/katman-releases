@@ -114,7 +114,7 @@ function estimatePlanTokens(notes,plan){
 
 function agentOf(opts){
  const engine=str(opts?.engine,20);if(!engine)throw Error('Bahçıvan için motor seç.');
- return {engine,model:str(opts.model,120)||undefined,effort:str(opts.effort,40)||undefined,access:'read',write:false,disabled:[]};
+ return {engine,model:str(opts.model,120)||undefined,effort:str(opts.effort,40)||undefined,access:'read',write:false,noMcp:true,disabled:['mcp:*','skills:*','context:user','subagents:off']};
 }
 
 async function analyze(root,project,runner,opts,signal,onActivity){

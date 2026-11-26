@@ -590,7 +590,9 @@ export function computeContextSnapshot(s,opts={}){
   const windowSize=Number(telemetry?.contextWindow)>0?Number(telemetry.contextWindow):contextWindowFor(engine,effectiveModel);
 
   // Diskteki gerçek dosya boyutlarından (CLAUDE.md, AGENTS.md, MEMORY.md, SKILL.md başlıkları) taban ölçüm
-  const diskMemFiles=caps.footprint?.memoryFiles||[];
+  // Yalnız proje bağlamı açıksa (Claude) kullanıcı düzeyi talimat dosyaları sabit yüke girmez.
+  const userContextOff=engine==='claude'&&(disabledList||[]).includes('context:user');
+  const diskMemFiles=(caps.footprint?.memoryFiles||[]).filter(f=>!(userContextOff&&(f.scope==='user'||String(f.name||'').startsWith('~/'))));
   const memoryNotes=(s?.notes||[]).filter(n=>n?.text||n?.body);
   const diskMemTokens=diskMemFiles.reduce((sum,f)=>sum+(Number(f.tokens)||0),0);
   const noteTokens=memoryNotes.reduce((sum,n)=>sum+estimateTextTokens(n.text||n.body||''),0);
@@ -718,7 +720,7 @@ export function inspectorTabBar(activeTab='status',usedPct=0){
 
 const CHECKPOINT_MODES=[['off','Kapalı'],['local','Yerel özet (hızlı)'],['agent','Ajanın kendi modeli'],['model','Seçilen motor/model']];
 export function checkpointSettingsHtml(s,isTeam=false){
-  const cfg=s?.compactionCheckpoint||{normal:'agent',team:'local',engine:'',model:''};
+  const cfg=s?.compactionCheckpoint||{normal:'local',team:'local',engine:'',model:''};
   const field=isTeam?'team':'normal';
   const opts=CHECKPOINT_MODES.map(([v,l])=>`<option value="${v}"${cfg[field]===v?' selected':''}>${esc(l)}</option>`).join('');
   const engineOpts=[['','Ajanın motoru'],...Object.entries(registry).map(([k,r])=>[k,r.name])]

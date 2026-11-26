@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "1.5.6"
+  #define MyAppVersion "1.6.0"
 #endif
 #ifndef MyElectronVersion
   #define MyElectronVersion "0"

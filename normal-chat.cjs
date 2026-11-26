@@ -1,9 +1,11 @@
 const {randomUUID:id}=require('node:crypto');
 const fs=require('node:fs');
-const {engines,execute,activityKind,FALLBACK_MODELS,canRecoverContext}=require('./engine.cjs');
+const {engines,execute,activityKind,FALLBACK_MODELS,canRecoverContext,computeSmartLeanDisabled}=require('./engine.cjs');
 const {editedPath,editedPaths,extractInlineDiff}=require('./office.cjs');
-const {quotaHit,planQuotaWait,QUOTA_POLL_MS}=require('./quota.cjs');
+const {quotaHit,planQuotaWait,restoreQuotaWait,QUOTA_POLL_MS}=require('./quota.cjs');
 const memory=require('./memory.cjs');
+const {classifyHeartbeat}=require('./heartbeat.cjs');
+const {classifyFailure}=require('./supervisor.cjs');
 const {workflowHints}=require('./workflow-hints.cjs');
 const {reconcileTodos,settleStaleTodos,mergeResumedTodos,buildContinuityContext}=require('./continuity.cjs');
 const {resumeSection,devamResumeLine}=require('./compaction-checkpoint.cjs');
@@ -87,6 +89,7 @@ function normalizeNormalChats(list){
       webMode:['default','on','off'].includes(c.webMode)?c.webMode:'default',
       cliMode,
       nativeSessionId:String(c.nativeSessionId||'').slice(0,160),
+      ...(restoreQuotaWait(c.quotaWait)?{quotaWait:restoreQuotaWait(c.quotaWait),quotaTries:Number(c.quotaTries)||1}:{}),
       instruction:String(c.instruction||'').slice(0,4000),
       disabled:normalizeDisabled(c.disabled),
       worktree:c.worktree&&typeof c.worktree.path==='string'?c.worktree:null,
@@ -274,19 +277,35 @@ class NormalChatManager{
     const prev=reply.steps?.at(-1);
     if(prev?.type==='quota'){prev.time=step.time;prev.title=step.title;prev.detail=step.detail}
     else{reply.steps=[...(reply.steps||[]),step];if(reply.steps.length>MAX_STEPS_PER_TURN)reply.steps=reply.steps.slice(-MAX_STEPS_PER_TURN)}
-    const delay=Math.max(100,wait.state.until-Date.now());
+    this.armQuotaTimer(chat,reply);
+    this.onQuotaWait?.(chat,reply,chat.quotaWait,wait.title);
+    return true;
+  }
+
+  armQuotaTimer(chat,reply){
+    clearTimeout(this.quotaTimers.get(chat.id));
+    const delay=Math.max(100,Number(chat.quotaWait?.until)-Date.now()||100);
     const timer=setTimeout(()=>{
       this.quotaTimers.delete(chat.id);
       if(!this.list().includes(chat)||!chat.quotaWait||this.runs.has(chat.id))return;
       chat.quotaWait={...chat.quotaWait,checking:true};
       this.changed();
       try{this.resume(chat.id,{fromQuota:true})}
-      catch(err){this.clearQuota(chat);reply.error=String(err?.message||err);this.changed()}
+      catch(err){this.clearQuota(chat);if(reply)reply.error=String(err?.message||err);this.changed()}
     },delay);
     timer.unref?.();
     this.quotaTimers.set(chat.id,timer);
-    this.onQuotaWait?.(chat,reply,chat.quotaWait,wait.title);
-    return true;
+  }
+
+  // Uygulama açılışında diskten geri gelen kota beklemelerinin zamanlayıcılarını kurar.
+  rearmQuota(){
+    let n=0;
+    for(const chat of this.list()){
+      if(!chat.quotaWait||this.quotaTimers.has(chat.id))continue;
+      const reply=chat.messages.find(m=>m.id===chat.quotaWait.replyId)||chat.messages.at(-1);
+      this.armQuotaTimer(chat,reply);n++;
+    }
+    return n;
   }
 
   list(){
@@ -348,7 +367,10 @@ class NormalChatManager{
     const webMode=['default','on','off'].includes(input.webMode)?input.webMode:(defaults.webMode||'default');
     const fast=String(input.fast??(defaults.engine===engine?defaults.fast:'')??'').slice(0,40);
     const title=String(input.title||'').trim().slice(0,80);
-    const defaultDisabled=defaults?.disabledByEngine&&Array.isArray(defaults.disabledByEngine[engine])?defaults.disabledByEngine[engine]:[];
+    const hasSavedEngineDefaults=Boolean(defaults?.disabledByEngine&&Array.isArray(defaults.disabledByEngine[engine]));
+    const defaultDisabled=hasSavedEngineDefaults
+      ?defaults.disabledByEngine[engine]
+      :computeSmartLeanDisabled(engine,this.getEngineData?.()?.[engine]);
     const disabled=input.disabled!==undefined?normalizeDisabled(input.disabled):normalizeDisabled(defaultDisabled);
     const now=Date.now();
     const entry={
@@ -480,13 +502,14 @@ class NormalChatManager{
     if(run)run.ctl.abort();
   }
 
-  abortAll(){
+  // keepQuota: çıkışta bekleyen kota devamı diske yazılsın diye alanlar korunur (zamanlayıcılar yine durur).
+  abortAll({keepQuota=false}={}){
     this.preemptNext.clear();
     for(const t of this.quotaTimers.values())clearTimeout(t);
     this.quotaTimers.clear();
     for(const t of this.bgTimers.values())clearTimeout(t);
     this.bgTimers.clear();
-    for(const c of this.list()){delete c.quotaWait;delete c.quotaTries;delete c.bgWait;delete c.bgAutoTries;delete c.activeBg}
+    for(const c of this.list()){if(!keepQuota){delete c.quotaWait;delete c.quotaTries}delete c.bgWait;delete c.bgAutoTries;delete c.activeBg}
     for(const run of this.runs.values())run.ctl.abort();
   }
 
@@ -634,7 +657,7 @@ class NormalChatManager{
     this.clearBgWait(chat);
     delete chat.bgAutoTries;
     const blocker=this.workdirBlocker(chat,plan);
-    const compacting=chat.compaction?.state==='running'&&(chat.compaction?.source==='cache-early'||chat.compaction?.source==='cache-expiry');
+    const compacting=chat.compaction?.state==='running'&&['cache-early','cache-expiry','context-threshold'].includes(chat.compaction?.source);
     const waitInfo=blocker||(compacting?{reason:'compaction',text:'Otomatik bağlam sıkıştırması bitince mesajın hemen gönderilecek.'}:null);
     if(this.runs.has(chat.id)||waitInfo){
       chat.queue||=[];
@@ -644,6 +667,30 @@ class NormalChatManager{
       return {queued:true,waiting:Boolean(waitInfo),waitInfo,chat};
     }
     return this.runTurn(chat,{text:text||'Eklere bak.',files,folders,plan,kanbanTaskId});
+  }
+
+  steer(input={}){
+    const chat=this.find(input.id);
+    const text=String(input.text||'').trim().slice(0,4000);
+    if(!text)throw Error('Yönlendirme metni boş olamaz.');
+    if(!this.runs.has(chat.id)){
+      return {steered:false,live:false,result:this.send({id:chat.id,text})};
+    }
+    const res=this.sessionPool?.steer?.('normal:'+chat.id,text);
+    const runRec=this.runs.get(chat.id);
+    const liveReply=runRec?chat.messages.find(m=>m.id===runRec.replyId):null;
+    if(res?.ok&&res?.live){
+      if(liveReply){
+        liveReply.steps=[...(liveReply.steps||[]),{id:id(),time:Date.now(),type:'cli',title:'Tur ortası yönlendirme',detail:text.slice(0,400)}];
+      }
+      this.liveChanged();
+      return {steered:true,live:true,chat};
+    }
+    chat.queue||=[];
+    if(chat.queue.length>=MAX_QUEUED)throw Error('Sırada en fazla '+MAX_QUEUED+' mesaj bekleyebilir.');
+    chat.queue.unshift({id:id(),text:'[Öncelikli yönlendirme] '+text,files:[],folders:[],plan:false,steer:true,time:Date.now()});
+    this.changed();
+    return {steered:true,live:false,queued:true,chat};
   }
 
   sendNow(input={}){
@@ -677,7 +724,7 @@ class NormalChatManager{
   drainQueue(chat){
     if(this.runs.has(chat.id)||!chat.queue?.length)return false;
     if(chat.queuePausedForInterrupted)return false;
-    if(chat.compaction?.state==='running'&&(chat.compaction?.source==='cache-early'||chat.compaction?.source==='cache-expiry'))return false;
+    if(chat.compaction?.state==='running'&&['cache-early','cache-expiry','context-threshold'].includes(chat.compaction?.source))return false;
     const peek=chat.queue[0];
     if(!peek)return false;
     const blocker=this.workdirBlocker(chat,!!peek.plan);
@@ -784,18 +831,24 @@ class NormalChatManager{
 
     const projectRoot=startProject;
     const memState=projectRoot?memory.read(projectRoot):{active:false};
-    const injected=!resuming&&memState.active?memory.inject(projectRoot,text):{text:'',ids:[],tokens:0};
-    if(injected.ids.length){try{memory.record(projectRoot,injected.ids)}catch{}}
-    const memGuide=memState.active?memory.guidance(projectRoot):'';
-    const memPrompt=memState.active?memory.prompt:'';
-    // Checklist/narration rules only matter for a fresh, non-trivial request (prompt path only).
-    const wantsProgress=!resuming&&String(text||'').trim().length>PROGRESS_HINT_MIN_CHARS;
     const replyIdx=chat.messages.indexOf(reply);
     const priorCut=replyIdx>0?Math.max(0,replyIdx-(resuming?1:1)):Math.max(0,chat.messages.length-2);
     const priorMessages=chat.messages.slice(0,priorCut);
     const lastPrevAssistant=[...priorMessages].reverse().find(m=>m&&m.role==='assistant'&&!m.running);
     const lastAssistantTime=Number(lastPrevAssistant?.time)||0;
     const compactedSinceLast=Boolean(chat.compaction?.lastDoneAt&&chat.compaction.lastDoneAt>=lastAssistantTime);
+    // Aynı sıkıştırılmamış native oturumda daha önce enjekte edilen hafıza notlarını her turda tekrarlama (bağlam şişmesini ve önbellek maliyetini azaltır).
+    if(!chat.nativeSessionId||compactedSinceLast)chat.injectedMemoryIds=[];
+    const alreadyInjected=chat.nativeSessionId&&!compactedSinceLast&&Array.isArray(chat.injectedMemoryIds)?chat.injectedMemoryIds:[];
+    const injected=!resuming&&memState.active?memory.inject(projectRoot,text,{excludeIds:alreadyInjected}):{text:'',ids:[],tokens:0};
+    if(injected.ids.length){
+      chat.injectedMemoryIds=[...new Set([...(Array.isArray(chat.injectedMemoryIds)?chat.injectedMemoryIds:[]),...injected.ids])].slice(-80);
+      try{memory.record(projectRoot,injected.ids)}catch{}
+    }
+    const memGuide=memState.active?memory.guidance(projectRoot):'';
+    const memPrompt=memState.active?memory.prompt:'';
+    // Checklist/narration rules only matter for a fresh, non-trivial request (prompt path only).
+    const wantsProgress=!resuming&&String(text||'').trim().length>PROGRESS_HINT_MIN_CHARS;
     const devamHint=devamResumeLine(chat.compaction);
     if(devamHint&&chat.compaction){chat.compaction.resumeHintPending=false;chat.compaction.resumeHintConsumedAt=now}
     const useCheckpoint=Boolean(chat.compaction?.checkpoint&&(compactedSinceLast||devamHint));
@@ -808,7 +861,8 @@ class NormalChatManager{
           messages:priorMessages,
           compacted:compactedSinceLast||Boolean(devamHint),
           recovered:Boolean(chat.lastRecovery),
-          idleMs
+          idleMs,
+          hasNativeSession:!useHistory
         }),
         devamHint,
         useCheckpoint?resumeSection(chat.compaction.checkpoint):''
@@ -862,6 +916,10 @@ class NormalChatManager{
     const onActivity=(detail)=>{
       if(isStale())return;
       const t=Date.now();
+      reply.lastEventAt=t;
+      if(typeof detail==='string')reply.inTool=true;
+      else if(detail?.toolDone||detail?.delta||detail?.say)reply.inTool=false;
+      reply.heartbeat=classifyHeartbeat({startedAt:now,lastEventAt:t,inTool:Boolean(reply.inTool)},t);
       if(detail?.bgTask){
         const bt=detail.bgTask;
         reply.bgTasks||=[];
@@ -1101,6 +1159,7 @@ class NormalChatManager{
         reply.liveStream='';
         reply.durationMs=Date.now()-now;
         reply.error=cancelled?'Çalışma durduruldu.':String(e?.message||e);
+        reply.failure=cancelled?{class:'cancelled',label:'Durduruldu'}:classifyFailure(e);
         if(reply.todos?.items?.length){
           reply.todos=reconcileTodos(reply.todos,{steps:reply.steps,verification:reply.verification,reportText:reply.text||'',completed:false,stopped:cancelled,error:reply.error});
         }

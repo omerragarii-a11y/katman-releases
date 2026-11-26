@@ -2,8 +2,10 @@
 import {esc,icon,btn,label,stamp,registry} from './shared.js';
 import {modal} from './forms.js';
 import {graph,bindGraph} from './note-graph.js';
+import {advancedHeadButton,renderAdvancedTab,handleAdvancedClick,handleAdvancedChange,resetAdvancedState} from './advanced-settings-tabs.js';
 
-const TABS={engines:'Motorlar',code:'Kod araçları',mcp:'MCP sunucuları'};
+const TABS={engines:'Motorlar',code:'Kod araçları',mcp:'MCP sunucuları',accounts:'Hesaplar',routines:'Rutinler',skills:'Beceri senkronu',teamopt:'Ekip optimizasyon',cua:'CUA kapısı'};
+const ADV_TABS=new Set(['accounts','routines','skills','teamopt','cua']);
 const NAMES={
  rtk:'RTK',
  graft:'Graft',
@@ -39,11 +41,12 @@ export const toolsTab=()=>tab;
 const act=(op,text,ico,extra='',cls='mini')=>btn('',text,ico,cls,'data-tools="'+op+'" '+extra).replace(' data-action=""','');
 const chip=(text,kind='')=>'<span class="badge tool-chip '+kind+'">'+esc(text)+'</span>';
 
-export function initTools(c){ctx=c;document.addEventListener('click',onClick)}
+export function initTools(c){ctx=c;document.addEventListener('click',onClick);document.addEventListener('change',onChange)}
 export function toolTabs(){
  return '<nav class="page-seg tools-tabs" role="tablist">'+Object.entries(TABS).map(([k,v])=>'<button type="button" data-tools-tab="'+k+'" '+(k===tab?'aria-current="page"':'')+'>'+v+'</button>').join('')+'</nav>';
 }
 export function toolsHeadButton(){
+ if(ADV_TABS.has(tab))return advancedHeadButton(tab);
  if(tab==='code'){
   const updCount=(plugins||[]).filter(t=>t.update&&t.available).length;
   return act('bulkUpdate',updCount?`Toplu güncelle (${updCount})`:'Toplu güncelle','download','',updCount?'mini primary':'mini')
@@ -85,7 +88,8 @@ function scanBannerHtml(){
 }
 export function toolsBody(s){
  lastState=s||lastState;
- if(s?.project&&s.project!==lastProject){lastProject=s.project;plugins=null;projectScan=null}
+ if(s?.project&&s.project!==lastProject){lastProject=s.project;plugins=null;projectScan=null;resetAdvancedState()}
+ if(ADV_TABS.has(tab))return renderAdvancedTab(tab,s,ctx);
  if(tab==='mcp')return mcpView(s);
  if(!plugins){void load();return '<p class="info-text tools-loading">Araçlar algılanıyor…</p>'}
  return scanBannerHtml()+'<div class="grid-cards tools-grid">'+plugins.map(toolCard).join('')+'</div>';
@@ -610,9 +614,17 @@ function openInstallModal(tool){
  sync();
 }
 
+async function onChange(e){
+ const el=e.target?.closest?.('[data-adv-check],[data-adv-select]');
+ if(!el)return;
+ await handleAdvancedChange(el,lastState,ctx);
+}
+
 async function onClick(e){
  const t=e.target.closest('[data-tools-tab]');
  if(t){tab=t.dataset.toolsTab;if(tab==='code')void load();return ctx.rerender?.()}
+ const advBtn=e.target.closest('[data-adv]');
+ if(advBtn){await handleAdvancedClick(advBtn,lastState,ctx);return}
  const b=e.target.closest('[data-tools]');if(!b)return;
  const op=b.dataset.tools,id=b.dataset.id;
  try{

@@ -536,6 +536,7 @@ class CouncilManager {
     const s = this.getState();
     const root = s.project || c.project;
     const useMem = c.contextOptions?.memory !== false;
+    const deepInspect = c.contextOptions?.deepInspect !== false;
     const guide = useMem && this.memory?.guidance ? this.memory.guidance(root) : '';
     return {
       engine: p.engine,
@@ -544,6 +545,9 @@ class CouncilManager {
       access: 'read',
       write: false,
       normalChat: true,
+      // Önbellek tutarlılığı için aynı katılımcının tüm turlarında sabit yalın ayar: alt ajanlar kapalı; hızlı modda MCP'ler kapalı.
+      noMcp: !deepInspect,
+      disabled: ['subagents:off'],
       resumeId: resume && p.sessionId ? p.sessionId : undefined,
       systemHint: [
         `Sen Katman Zihin Konseyi'nde "${p.name}" adlı katılımcısın. Birden çok yapay zekâ motoru aynı proje için birlikte en iyi mimari planı çıkarıyor.`,

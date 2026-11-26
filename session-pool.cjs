@@ -28,7 +28,8 @@ const {
 const { accessOf } = require('./profiles.cjs');
 
 const MAX_WARM_SESSIONS = 4;
-const WARM_IDLE_TTL_MS = 12 * 60 * 1000;
+// Claude 1 saatlik önbellek penceresiyle (ve 55 dk erken sıkıştırmayla) uyumlu: ara yeniden başlatmada prefix_mismatch önlenir.
+const WARM_IDLE_TTL_MS = 50 * 60 * 1000;
 const INIT_TIMEOUT_MS = 25 * 1000;
 const INTERRUPT_GRACE_MS = 1500;
 const DEFAULT_THINK_IDLE_MS = 8 * 60 * 1000;
@@ -50,11 +51,25 @@ function sessionSignature(agent = {}, workdir = '') {
     webMode: agent.webMode || 'default',
     access: accessOf(agent),
     normalChat: Boolean(agent.normalChat),
+    noMcp: Boolean(agent.noMcp),
+    lazyMcp: Boolean(agent.lazyMcp),
     workdir: String(workdir || ''),
     disabled: [...(Array.isArray(agent.disabled) ? agent.disabled : [])].sort(),
     memoryMcp: (agent.memoryMcp || []).map(m => `${m.name}:${m.url}`).sort(),
     systemHint: hashStr(agent.systemHint || '')
   });
+}
+
+function buildWarmCodexFlags(agent, workdir) {
+  const { flags, extraEnv } = invocation(agent, '', workdir, []);
+  const overrides = [];
+  for (let i = 0; i < flags.length; i++) {
+    if (flags[i] === '-c' && i + 1 < flags.length) {
+      overrides.push('-c', flags[i + 1]);
+      i++;
+    }
+  }
+  return { flags: overrides, extraEnv };
 }
 
 function buildWarmClaudeFlags(agent, workdir) {
@@ -175,10 +190,10 @@ class SessionPool {
     const changedLocal = !prevLocal || prevLocal.sig !== sig || prevLocal.state !== localRecord.state;
     this.localMeta.set(key, localRecord);
 
-    // 2) Kalıcı sıcak süreç (şimdilik Claude Code, boşta ve şemasız oturumlarda).
-    if (this.enabled && persistent && agent.engine === 'claude' && !agent.schema && tool && dirOk) {
+    // 2) Kalıcı sıcak süreç (Claude Code stream-json + Codex app-server, boşta ve şemasız oturumlarda).
+    if (this.enabled && persistent && (agent.engine === 'claude' || agent.engine === 'codex') && !agent.schema && tool && dirOk) {
       const existing = this.warm.get(key);
-      if (existing && !existing.closed && existing.sig === sig) {
+      if (existing && !existing.closed && existing.sig === sig && existing.engine === agent.engine) {
         if (!agent.resumeId || !existing.sessionId || existing.sessionId === agent.resumeId) {
           existing.lastUsedAt = Date.now();
           this.armIdleTimer(existing);
@@ -186,7 +201,8 @@ class SessionPool {
         }
         this.closeEntry(key, 'Oturum kimliği değişti.');
       }
-      this.spawnWarmClaude(key, agent, workdir, sig, tool);
+      if (agent.engine === 'claude') this.spawnWarmClaude(key, agent, workdir, sig, tool);
+      else this.spawnWarmCodex(key, agent, workdir, sig, tool);
       return this.stateOf(key);
     }
 
@@ -571,29 +587,334 @@ class SessionPool {
     });
   }
 
+  spawnWarmCodex(key, agent, workdir, sig, tool) {
+    this.evictIfNeeded(key);
+    let codexFlags = [], extraEnv = {};
+    try {
+      ({ flags: codexFlags, extraEnv } = buildWarmCodexFlags(agent, workdir));
+    } catch {
+      codexFlags = [];
+      extraEnv = {};
+    }
+    const startedAt = Date.now();
+    const proc = this.spawnFn(tool.file, [...tool.args, 'app-server', ...codexFlags], {
+      cwd: workdir,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+      env: buildChildCliEnv(extraEnv)
+    });
+
+    let resolveReady, rejectReady;
+    const readyPromise = new Promise((res, rej) => { resolveReady = res; rejectReady = rej; });
+    void readyPromise.catch(() => {});
+
+    const entry = {
+      key,
+      engine: 'codex',
+      model: agent.model || '',
+      effort: agent.effort || '',
+      sig,
+      workdir,
+      proc,
+      startedAt,
+      lastUsedAt: startedAt,
+      readyAt: 0,
+      readyMs: 0,
+      state: 'warming',
+      closed: false,
+      sessionId: agent.resumeId || '',
+      threadId: agent.resumeId || '',
+      resolvedModel: agent.model || '',
+      mcpCount: 0,
+      rpcSeq: 1,
+      rpcPending: new Map(),
+      turn: null,
+      idleTimer: null,
+      initTimer: null,
+      readyPromise,
+      resolveReady,
+      rejectReady,
+      stderrBuf: '',
+      send: obj => {
+        if (entry.closed || !proc.stdin || proc.stdin.destroyed || !proc.stdin.writable) {
+          throw Error('Sıcak Codex oturumu kapandı.');
+        }
+        proc.stdin.write(JSON.stringify(obj) + '\n');
+      },
+      rpc: (method, params = {}) => new Promise((res, rej) => {
+        const rpcId = ++entry.rpcSeq;
+        entry.rpcPending.set(rpcId, { resolve: res, reject: rej });
+        try {
+          entry.send({ jsonrpc: '2.0', id: rpcId, method, params });
+        } catch (err) {
+          entry.rpcPending.delete(rpcId);
+          rej(err);
+        }
+      })
+    };
+
+    const markReady = () => {
+      if (entry.closed || entry.state === 'ready') return;
+      entry.state = 'ready';
+      entry.readyAt = Date.now();
+      entry.readyMs = Math.max(0, entry.readyAt - entry.startedAt);
+      clearTimeout(entry.initTimer);
+      entry.initTimer = null;
+      entry.resolveReady(entry);
+      this.armIdleTimer(entry);
+      this.emitChange();
+    };
+
+    entry.initTimer = setTimeout(() => {
+      if (!entry.closed && entry.state === 'warming') {
+        this.closeEntry(key, 'Codex sıcak oturum başlangıç zaman aşımı.');
+      }
+    }, this.initTimeoutMs);
+    entry.initTimer.unref?.();
+
+    const rl = createInterface({ input: proc.stdout });
+    rl.on('line', line => {
+      if (entry.closed || !line.trim()) return;
+      let m;
+      try { m = JSON.parse(line); } catch { return; }
+      if (m.id === 1 && m.result) {
+        try { entry.send({ jsonrpc: '2.0', method: 'initialized' }); } catch {}
+        markReady();
+        return;
+      }
+      if (m.id != null && entry.rpcPending.has(m.id)) {
+        const slot = entry.rpcPending.get(m.id);
+        entry.rpcPending.delete(m.id);
+        if (m.error) slot.reject(Error(String(m.error.message || 'Codex RPC hatası')));
+        else slot.resolve(m.result);
+        return;
+      }
+      if (entry.turn) {
+        this.handleCodexNotification(entry, entry.turn, m);
+      }
+    });
+
+    proc.stderr?.on('data', b => { entry.stderrBuf = (entry.stderrBuf + b).slice(-4000); });
+    proc.stdin?.on('error', () => {});
+    proc.once('error', err => this.closeEntry(key, err?.message || 'Codex süreç hatası.'));
+    proc.once('close', code => this.closeEntry(key, code ? 'Codex kapandı (kod ' + code + ').' : 'Codex kapandı.'));
+
+    this.warm.set(key, entry);
+    this.emitChange();
+    try {
+      entry.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { clientInfo: { name: 'katman', title: 'Katman', version: '1.0.0' }, capabilities: { experimentalApi: true } } });
+    } catch (err) {
+      this.closeEntry(key, err?.message || 'Codex initialize gönderilemedi.');
+      return null;
+    }
+    return entry;
+  }
+
+  handleCodexNotification(entry, turn, m) {
+    if (turn.settled) return;
+    const method = String(m.method || '');
+    const params = m.params || {};
+    const { onActivity, tracker } = turn;
+
+    if (method === 'item/agentMessage/delta' && typeof params.delta === 'string') {
+      turn.output = (turn.output + params.delta).slice(-240000);
+      tracker.onEvent({ type: 'item/agentMessage/delta', delta: params.delta });
+      onActivity({ delta: params.delta });
+      turn.rearmIdle();
+      return;
+    }
+    if (method === 'item/started' && params.item) {
+      const it = params.item;
+      if (it.type === 'commandExecution' || it.type === 'command_execution') {
+        turn.inTool = true;
+        onActivity('Shell · ' + String(it.command || it.id || 'komut').slice(0, 260));
+      } else if (it.type === 'fileChange' || it.type === 'file_change') {
+        turn.inTool = true;
+        onActivity('Edit · ' + String(it.path || it.file || 'dosya').slice(0, 260));
+      }
+      turn.rearmIdle();
+      return;
+    }
+    if (method === 'item/completed' && params.item) {
+      const it = params.item;
+      turn.inTool = false;
+      if ((it.type === 'agentMessage' || it.type === 'agent_message') && typeof it.text === 'string' && it.text.trim()) {
+        turn.output = it.text.slice(-240000);
+      }
+      turn.rearmIdle();
+      return;
+    }
+    if (method === 'turn/completed') {
+      const status = String(params.turn?.status || '');
+      const u = params.turn?.usage || params.usage || null;
+      if (u) {
+        turn.usage = u;
+        const cx = normalizeContextTelemetry('codex', u, turn.contextState);
+        if (cx) { turn.contextState = cx; onActivity({ context: { ...turn.contextState } }); }
+      }
+      if (status === 'failed' || status === 'interrupted') {
+        const msg = String(params.turn?.error?.message || (status === 'interrupted' ? 'Çalışma durduruldu.' : 'Codex turu başarısız oldu.'));
+        turn.finish(false, Error(msg));
+        return;
+      }
+      const text = String(turn.output || '').trim();
+      if (!text) turn.finish(false, Error(entry.stderrBuf.trim() || 'Motor yanıt üretmedi.'));
+      else turn.finish(true, {
+        text,
+        usage: turn.usage,
+        context: turn.contextState.reported ? turn.contextState : null,
+        sessionId: entry.threadId || entry.sessionId || undefined,
+        cost: turn.cost,
+        timings: tracker.summary()
+      });
+    }
+  }
+
+  runOnWarmCodexEntry(entry, agent, prompt, signal, onActivity) {
+    return new Promise((resolve, reject) => {
+      if (signal?.aborted) return reject(Error('Çalışma durduruldu.'));
+      if (entry.closed || entry.turn) return reject(Error('Sıcak oturum müsait değil.'));
+      if (entry.idleTimer) { clearTimeout(entry.idleTimer); entry.idleTimer = null; }
+
+      const tracker = createTurnTracker('codex', { warmHit: true });
+      const cfg = agent._timeouts || {};
+      const thinkIdleMs = Number(cfg.thinkIdleMs) || DEFAULT_THINK_IDLE_MS;
+      const toolIdleMs = Number(cfg.toolIdleMs) || DEFAULT_TOOL_IDLE_MS;
+      let idleTimer = null, interruptTimer = null;
+
+      const turn = {
+        agent,
+        onActivity,
+        tracker,
+        contextState: { engine: 'codex', reported: false, ...(agent.model ? { resolvedModel: agent.model } : {}) },
+        output: '',
+        usage: undefined,
+        cost: undefined,
+        turnId: '',
+        inTool: false,
+        settled: false,
+        rearmIdle: () => {
+          clearTimeout(idleTimer);
+          if (turn.settled) return;
+          idleTimer = setTimeout(() => {
+            if (!turn.settled) this.closeEntry(entry.key, 'Zaman aşımı: sıcak Codex oturumu yanıt vermedi.');
+          }, turn.inTool ? toolIdleMs : thinkIdleMs);
+        },
+        finish: (ok, val) => {
+          if (turn.settled) return;
+          turn.settled = true;
+          clearTimeout(idleTimer);
+          clearTimeout(interruptTimer);
+          signal?.removeEventListener('abort', onAbort);
+          if (entry.turn === turn) entry.turn = null;
+          entry.lastUsedAt = Date.now();
+          if (!entry.closed) this.armIdleTimer(entry);
+          this.emitChange();
+          if (ok) resolve(val); else reject(val);
+        }
+      };
+
+      const onAbort = () => {
+        if (turn.settled) return;
+        if (entry.threadId && turn.turnId) {
+          try { entry.send({ jsonrpc: '2.0', id: ++entry.rpcSeq, method: 'turn/interrupt', params: { threadId: entry.threadId, turnId: turn.turnId } }); } catch {}
+        }
+        interruptTimer = setTimeout(() => {
+          if (!turn.settled) this.closeEntry(entry.key, 'Çalışma durduruldu.');
+        }, INTERRUPT_GRACE_MS);
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+
+      entry.turn = turn;
+      this.emitChange();
+      onActivity({ info: { title: 'CLI başlatıldı', text: engines.codex.name + ' sıcak app-server oturumu · model: ' + (agent.model || 'varsayılan') + (entry.proc.pid ? ' · PID ' + entry.proc.pid : '') } });
+      turn.rearmIdle();
+
+      (async () => {
+        try {
+          if (agent.resumeId && entry.threadId !== agent.resumeId) {
+            const res = await entry.rpc('thread/resume', { threadId: agent.resumeId, cwd: entry.workdir });
+            entry.threadId = String(res?.thread?.id || res?.threadId || agent.resumeId);
+            entry.sessionId = entry.threadId;
+            onActivity({ session: entry.threadId });
+          } else if (!entry.threadId) {
+            const access = accessOf(agent);
+            const res = await entry.rpc('thread/start', {
+              cwd: entry.workdir,
+              ...(agent.model ? { model: agent.model } : {}),
+              sandbox: { read: 'read-only', write: 'workspace-write', full: 'danger-full-access' }[access] || 'workspace-write'
+            });
+            entry.threadId = String(res?.thread?.id || res?.threadId || '');
+            if (entry.threadId) {
+              entry.sessionId = entry.threadId;
+              onActivity({ session: entry.threadId });
+            }
+          }
+          const tRes = await entry.rpc('turn/start', {
+            threadId: entry.threadId,
+            input: [{ type: 'text', text: prompt }],
+            ...(agent.model ? { model: agent.model } : {}),
+            ...(agent.effort ? { effort: agent.effort } : {})
+          });
+          turn.turnId = String(tRes?.turn?.id || tRes?.turnId || '');
+        } catch (err) {
+          turn.finish(false, err);
+        }
+      })();
+    });
+  }
+
+  // Tur ortası yönlendirme (N4): çalışan sıcak Claude veya Codex oturumuna turu kesmeden not iletir.
+  steer(key, text) {
+    const note = String(text || '').trim().slice(0, 4000);
+    if (!key || !note) return { ok: false, live: false, reason: 'Boş yönlendirme.' };
+    const entry = this.warm.get(key);
+    if (!entry || entry.closed || !entry.turn || entry.turn.settled) {
+      return { ok: false, live: false, reason: 'Aktif sıcak oturum yok.' };
+    }
+    try {
+      if (entry.engine === 'claude') {
+        entry.send({ type: 'user', message: { role: 'user', content: '[Kullanıcı tur ortası yönlendirmesi]: ' + note } });
+        entry.turn.onActivity?.({ info: { title: 'Tur ortası yönlendirme', text: note.slice(0, 260) } });
+        return { ok: true, live: true, engine: 'claude' };
+      }
+      if (entry.engine === 'codex' && entry.threadId) {
+        entry.send({ jsonrpc: '2.0', id: ++entry.rpcSeq, method: 'turn/steer', params: { threadId: entry.threadId, ...(entry.turn.turnId ? { turnId: entry.turn.turnId } : {}), input: [{ type: 'text', text: note }] } });
+        entry.turn.onActivity?.({ info: { title: 'Tur ortası yönlendirme', text: note.slice(0, 260) } });
+        return { ok: true, live: true, engine: 'codex' };
+      }
+    } catch (err) {
+      return { ok: false, live: false, reason: String(err?.message || err) };
+    }
+    return { ok: false, live: false, reason: 'Motor canlı yönlendirmeyi desteklemiyor.' };
+  }
+
   async execute(key, agent, prompt, workdir, signal, onActivity = () => {}, files = []) {
-    if (!this.enabled || !key || agent?.engine !== 'claude' || agent?.schema) {
+    const isWarmEngine = agent?.engine === 'claude' || (agent?.engine === 'codex' && !(Array.isArray(files) && files.length));
+    if (!this.enabled || !key || !isWarmEngine || agent?.schema) {
       return this.fallbackExecute(agent, prompt, workdir, signal, onActivity, files);
     }
 
     const sig = sessionSignature(agent, workdir);
     let entry = this.warm.get(key);
 
-    // Oturum kimliği farklıysa (ör. kullanıcı eski başka bir oturuma döndü veya yeni resumeId geldi) sıcak süreci yenile.
+    // Oturum kimliği veya motor farklıysa sıcak süreci yenile.
     if (entry && !entry.closed) {
       const sidMismatch = Boolean(agent.resumeId && entry.sessionId && entry.sessionId !== agent.resumeId);
-      if (entry.sig !== sig || sidMismatch || entry.turn) {
+      if (entry.sig !== sig || entry.engine !== agent.engine || sidMismatch || entry.turn) {
         if (!entry.turn) this.closeEntry(key, 'Oturum ayarları değişti.');
         entry = null;
       }
     }
 
     if (!entry || entry.closed) {
-      const tool = this.resolveToolFn('claude');
+      const tool = this.resolveToolFn(agent.engine);
       if (!tool || !workdir || !fs.existsSync(workdir)) {
         return this.fallbackExecute(agent, prompt, workdir, signal, onActivity, files);
       }
-      entry = this.spawnWarmClaude(key, agent, workdir, sig, tool);
+      entry = agent.engine === 'claude'
+        ? this.spawnWarmClaude(key, agent, workdir, sig, tool)
+        : this.spawnWarmCodex(key, agent, workdir, sig, tool);
     }
 
     if (!entry || entry.closed) {
@@ -624,7 +945,9 @@ class SessionPool {
     }
 
     try {
-      return await this.runOnWarmEntry(entry, agent, prompt, signal, onActivity);
+      return entry.engine === 'codex'
+        ? await this.runOnWarmCodexEntry(entry, agent, prompt, signal, onActivity)
+        : await this.runOnWarmEntry(entry, agent, prompt, signal, onActivity);
     } catch (err) {
       if (signal?.aborted) throw Error('Çalışma durduruldu.');
       // Sıcak süreç ilk yanıt öncesi koptuysa soğuk yola düş (yan etki oluşmadıysa).
@@ -644,6 +967,10 @@ class SessionPool {
     clearTimeout(entry.idleTimer); entry.idleTimer = null;
     clearTimeout(entry.initTimer); entry.initTimer = null;
     entry.rejectReady(Error(reason));
+    if (entry.rpcPending?.size) {
+      for (const [, slot] of entry.rpcPending.entries()) slot.reject(Error(reason));
+      entry.rpcPending.clear();
+    }
     if (entry.turn) {
       entry.turn.finish(false, Error(reason));
     }
@@ -690,6 +1017,7 @@ module.exports = {
   SessionPool,
   sessionSignature,
   buildWarmClaudeFlags,
+  buildWarmCodexFlags,
   MAX_WARM_SESSIONS,
   WARM_IDLE_TTL_MS
 };

@@ -326,7 +326,7 @@ function create(K) {
       const description = K.str(p.description, 40000), title = K.str(p.title, 240) || K.required(description, 100).split('\n')[0];
       const folders = [...new Set((Array.isArray(p.folders) ? p.folders : []).map(v => { const dir = K.inside(v); if (!fs.statSync(dir).isDirectory()) throw Error('Klasör bulunamadı.'); return path.relative(K.root(), dir) || '.' }))];
       const session = p.session || old?.session || ''; if (session && !(old?.session === session && old.target === p.target) && !s.sessions.some(v => v.id === session && v.target === p.target)) throw Error('Oturum hedefi geçersiz.');
-      const task = { id: old?.id || randomUUID(), session, title, description, files, folders, markdownPath: K.str(p.markdownPath ?? old?.markdownPath, 500), normalChatId: K.str(p.normalChatId ?? old?.normalChatId, 80), approval: ['read', 'write', 'full'].includes(p.approval) ? p.approval : old?.approval, autoHandoff: typeof p.autoHandoff === 'boolean' ? p.autoHandoff : old?.autoHandoff, autoApprove: typeof p.autoApprove === 'boolean' ? p.autoApprove : old?.autoApprove, plan: !!p.plan, goal: K.str(p.goal, 2000), status: K.statuses.includes(p.status) ? p.status : 'Yapılacak', target: K.str(p.target, 80), created: old?.created || Date.now(), error: old?.error || '' };
+      const task = { id: old?.id || randomUUID(), session, title, description, files, folders, markdownPath: K.str(p.markdownPath ?? old?.markdownPath, 500), normalChatId: K.str(p.normalChatId ?? old?.normalChatId, 80), approval: ['read', 'write', 'full'].includes(p.approval) ? p.approval : old?.approval, autoHandoff: typeof p.autoHandoff === 'boolean' ? p.autoHandoff : old?.autoHandoff, autoApprove: typeof p.autoApprove === 'boolean' ? p.autoApprove : old?.autoApprove, plan: !!p.plan, depth: ['hızlı', 'dengeli', 'derin'].includes(p.depth) ? p.depth : (old?.depth || 'dengeli'), goal: K.str(p.goal, 2000), status: K.statuses.includes(p.status) ? p.status : 'Yapılacak', target: K.str(p.target, 80), created: old?.created || Date.now(), error: old?.error || '' };
       const responder = K.str(p.responder, 80); if (responder && responder !== task.target) { if (!s.agents.some(a => a.id === task.target)) throw Error('Ajan değiştirme yalnız bireysel sohbette yapılabilir.'); if (!s.agents.some(a => a.id === responder && a.enabled)) throw Error('Seçilen ajan bulunamadı veya kapalı.'); task.responder = responder }
       const mention = K.str(p.mention, 80); if (mention) { const team = s.teams.find(t => t.id === task.target); if (!team) throw Error('Üye etiketi yalnız takım sohbetinde kullanılabilir.'); if (!team.members.includes(mention) || team.paused?.includes(mention) || !s.agents.some(a => a.id === mention && a.enabled)) throw Error('Etiketlenen üye takımda değil veya kapalı.'); task.mention = mention; if (p.soloConsult === true) task.soloConsult = true }
       if (p.run) {
@@ -385,6 +385,7 @@ function create(K) {
         autoHandoff: typeof p.autoHandoff === 'boolean' ? p.autoHandoff : old?.autoHandoff,
         autoApprove: typeof p.autoApprove === 'boolean' ? p.autoApprove : old?.autoApprove,
         plan: !!p.plan,
+        depth: ['hızlı', 'dengeli', 'derin'].includes(p.depth) ? p.depth : (old?.depth || 'dengeli'),
         goal: K.str(p.goal, 2000),
         status: 'Yapılacak',
         target: '',
@@ -493,6 +494,9 @@ function create(K) {
     stop: async (p, s, op) => {
       K.office.runs.get(p.id)?.ctl.abort(); return;
     },
+    taskSteer: async (p, s, op) => {
+      return K.office.steerTask(K.required(p.task, 80), K.required(p.text, 1000));
+    },
     leaderNote: async (p, s, op) => {
       K.office.leaderNote(K.required(p.task, 80), K.required(p.text, 1000)); return;
     },
@@ -553,6 +557,73 @@ function create(K) {
       const jobs = p.action === 'edit' ? (Array.isArray(p.jobs) ? p.jobs.slice(0, 30) : []).map(j => ({ id: K.required(j?.id, 40), agent: K.required(j?.agent, 80), task: K.required(j?.task, 4000), after: (Array.isArray(j?.after) ? j.after : []).slice(0, 30).map(k => K.required(k, 40)) })) : undefined;
       K.office.planReview(d.id, p.action, jobs, K.str(p.note, 4000)); return;
     }
+    },
+    diffReviewGet: async (p, s, op) => {
+      const dr = require('../diff-review.cjs');
+      const rev = dr.getOrCreateReview(s, K.required(p.key, 120), { files: p.files, title: K.str(p.title, 200), verification: p.verification || null });
+      const gate = dr.checkEvidenceGate(rev, { editedCount: rev.files.length, verification: rev.verification });
+      return { review: rev, gate };
+    },
+    diffReviewComment: async (p, s, op) => {
+      const dr = require('../diff-review.cjs');
+      const rev = dr.getOrCreateReview(s, K.required(p.key, 120), {});
+      const comment = dr.addFileComment(rev, { file: p.file, line: p.line, text: p.text, author: p.author || 'Kullanıcı' });
+      K.save(); K.changed();
+      return { review: rev, comment };
+    },
+    diffReviewToggleDod: async (p, s, op) => {
+      const dr = require('../diff-review.cjs');
+      const rev = dr.getOrCreateReview(s, K.required(p.key, 120), {});
+      const item = dr.toggleDodItem(rev, K.required(p.dodId, 60), !!p.done);
+      const gate = dr.checkEvidenceGate(rev, { editedCount: rev.files.length });
+      K.save(); K.changed();
+      return { review: rev, item, gate };
+    },
+    diffReviewRequestChanges: async (p, s, op) => {
+      const dr = require('../diff-review.cjs');
+      const rev = dr.getOrCreateReview(s, K.required(p.key, 120), {});
+      const prompt = dr.buildChangeRequestPrompt(rev, K.str(p.note, 2000));
+      K.save(); K.changed();
+      return { review: rev, prompt };
+    },
+    multiRepoDiff: async (p, s, op) => {
+      const dr = require('../diff-review.cjs');
+      return { repos: dr.scanMultiRepoDiffs(K.root()) };
+    },
+    decisionCardAnswer: async (p, s, op) => {
+      const dc = require('../decision-cards.cjs');
+      const card = (s.decisionCards || []).find(c => c.id === K.required(p.id, 40));
+      if (!card) throw Error('Karar kartı bulunamadı.');
+      dc.answerDecision(card, p.value, { confirmIrreversible: !!p.confirmIrreversible, by: p.by || 'user' });
+      K.save(); K.changed();
+      return card;
+    },
+    decisionCardAck: async (p, s, op) => {
+      const dc = require('../decision-cards.cjs');
+      const card = (s.decisionCards || []).find(c => c.id === K.required(p.id, 40));
+      if (!card) throw Error('Karar kartı bulunamadı.');
+      dc.acknowledgeDecision(card);
+      K.save(); K.changed();
+      return card;
+    },
+    decisionCardApply: async (p, s, op) => {
+      const dc = require('../decision-cards.cjs');
+      const card = (s.decisionCards || []).find(c => c.id === K.required(p.id, 40));
+      if (!card) throw Error('Karar kartı bulunamadı.');
+      dc.markDecisionApplied(card, K.str(p.evidence, 1000));
+      K.save(); K.changed();
+      return card;
+    },
+    permissionCardDecide: async (p, s, op) => {
+      const dc = require('../decision-cards.cjs');
+      const card = (s.permissionCards || []).find(c => c.id === K.required(p.id, 40));
+      if (!card) throw Error('İzin kartı bulunamadı.');
+      dc.decidePermissionCard(card, K.required(p.decision, 30), { by: 'user' });
+      if (card.state === 'approved_session' && K.mcpBridge) {
+        K.mcpBridge.recordSessionApproval(card.sessionKey, card.toolName);
+      }
+      K.save(); K.changed();
+      return card;
     },
   };
   return ops;

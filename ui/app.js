@@ -31,6 +31,7 @@ import { busyRun, queueList, sendButton } from './queue.js';
 import { tickQuota } from './resume.js';
 import { contextInspectorHtml, computeContextSnapshot } from './context-inspector.js';
 import { openChatToolsModal } from './chat-tools-modal.js';
+import { openDiffReviewModal } from './diff-review-modal.js';
 import { bindTurnRail } from './turn-rail.js';
 import { quotaDockHtml, quotaDockEngines, toggleQuotaDockEngine, toggleQuotaDockCollapsed } from './quota-dock.js';
 import { initSplash, replaySplash } from './splash.js';
@@ -708,7 +709,7 @@ function board() {
       <div class="taskcard-head"><span class="taskcard-title">${esc(titleStr || 'Başlıksız görev')}</span>${isRunning ? '<span class="taskcard-live"><i class="dot"></i>Çalışıyor</span>' : ''}</div>
       ${showDesc ? '<span class="taskcard-desc">' + esc(descStr.slice(0, 140)) + '</span>' : ''}
       ${todoHtml}
-      ${t.error ? '<div class="taskcard-error">' + icon('triangle-alert') + '<span>' + esc(t.error.slice(0, 95)) + '</span></div>' : ''}
+      ${t.error ? '<div class="taskcard-error" data-failure="' + esc(t.failure?.class || '') + '">' + icon('triangle-alert') + (t.failure?.label ? '<b class="taskcard-failure">' + esc(t.failure.label) + '</b>' : '') + '<span>' + esc(t.error.slice(0, 95)) + '</span></div>' : ''}
       <div class="taskcard-foot">${assigneeHtml}<span class="taskcard-meta">${verifyBadge(t, { compact: true })}${mdName ? '<span class="taskcard-pill is-md" title="' + esc(t.markdownPath) + '">' + icon('file-text') + esc(mdName) + '</span>' : ''}${t.plan ? '<span class="taskcard-pill is-plan" title="Plan modu açık">' + icon('list-checks') + 'Plan</span>' : ''}${fileCount ? '<span class="taskcard-pill" title="' + fileCount + ' ek">' + icon('paperclip') + fileCount + '</span>' : ''}${folderCount ? '<span class="taskcard-pill" title="' + folderCount + ' klasör">' + icon('folder') + folderCount + '</span>' : ''}${tTime ? '<span class="taskcard-time">' + esc(tTime) + '</span>' : ''}</span></div>
     </button>`;
   };
@@ -1325,6 +1326,16 @@ function renderNormalChat(force) {
       } catch (err) { toast(errorMsg(err)) }
     };
     form.onsubmit = async e => { e.preventDefault(); await submitNormal(false) };
+    const steerBtn = $('#normalSteerBtn');
+    if (steerBtn) steerBtn.onclick = () => {
+      const txt = $('#chatInput')?.value?.trim() || '';
+      if (!txt) return toast('Yönlendirme için mesaj yaz.');
+      void api('normalChatSteer', { id: nc.id, text: txt }).then(r => {
+        if (r?.state) apply(r.state);
+        draft.delete(key); if ($('#chatInput')) $('#chatInput').value = '';
+        toast(r?.live ? 'Yönlendirme çalışan tura canlı iletildi.' : 'Yönlendirme öncelikli sıraya alındı.');
+      }).catch(err => toast(errorMsg(err)));
+    };
     const sendNowBtn = $('#normalSendNowBtn');
     if (sendNowBtn) sendNowBtn.onclick = () => void submitNormal(true);
     $('#chatInput').addEventListener('keydown', e => {
@@ -1384,6 +1395,7 @@ function chat(force) {
     if (input.name === 'approval') { ctx.approval = input.value; const details = input.closest('details'); details.querySelector('summary').lastChild.textContent = ' ' + input.nextElementSibling.querySelector('strong').textContent; details.open = false }
     if (input.name === 'autoHandoff') { ctx.autoHandoff = input.checked; $('#chatInput').placeholder = input.checked ? 'Ekibe yaz · Lider yönlendirir · @ ile tek üye seç · / komutlar' : 'Takım liderine yaz · @ ile tek üye seç · / komutlar' }
     if (input.name === 'autoApprove') ctx.autoApprove = input.checked;
+    if (input.name === 'depth') ctx.depth = input.value || 'dengeli';
     if (input.name === 'soloConsult') soloConsultMap.set(key, input.checked);
   };
   const submitAgentTask = async (now = false) => {
@@ -2735,6 +2747,8 @@ async function dispatch(action, d) {
     apply(await api('jobControl', { task: id, job: d.job, action: d.op })); toast('İşleme alındı: ' + d.job); return;
   }
   if (action === 'planApprove') { const d = s.decisions.find(x => x.id === id && x.kind === 'plan' && x.status === 'Onay bekliyor'); if (d) apply(await api('planReview', { decision: d.id, task: d.task, action: 'approve' })); return }
+  if (action === 'planSoloLead') { const d = s.decisions.find(x => x.id === id && x.kind === 'plan' && x.status === 'Onay bekliyor'); if (d) { apply(await api('planReview', { decision: d.id, task: d.task, action: 'solo' })); toast('Görev lidere tek başına devredildi.') } return }
+  if (action === 'planSoloLead') { const d = s.decisions.find(x => x.id === id && x.kind === 'plan' && x.status === 'Onay bekliyor'); if (d) { apply(await api('planReview', { decision: d.id, task: d.task, action: 'solo' })); toast('Lider görevi tek başına yürütüyor.'); } return }
   if (['agent', 'role', 'team', 'floor', 'task', 'report', 'answer', 'plan', 'planReject', 'leaderNote'].includes(action)) return forms(action, s, id, floor, { after: () => { floor = s.floors.length + 1 } });
   if (action === 'taskInLane') return forms('task', s, null, floor, { status: d.status });
   if (action === 'boardClearSearch') { boardQuery = ''; board(); $('#boardSearch')?.focus(); return }
@@ -3034,9 +3048,107 @@ async function dispatch(action, d) {
     const nc = (s.normalChats || []).find(c => c.id === id); if (!nc) return;
     return modal('CLI sohbet talimatı', '<div class="bodytext">Bu normal CLI oturumundaki her mesaja eklenecek özel talimat.</div><label class="field"><span>Talimat</span><textarea name="text" rows="5" maxlength="4000" autofocus>' + esc(nc.instruction || '') + '</textarea></label>', '<button class="primary" type="submit">' + icon('check') + 'Kaydet</button>', async f => { apply(await api('normalChatConfigure', { id: nc.id, instruction: String(f.get('text') || '') })) }, { glyph: 'scroll-text' });
   }
+  if (action === 'openGlobalSearch') {
+    const renderSearch = async q => {
+      const [sr, tr] = await Promise.all([
+        q ? api('globalHistorySearch', { query: q, limit: 30 }) : Promise.resolve({ hits: [] }),
+        api('branchTree', {})
+      ]);
+      const hitsHtml = (sr?.hits || []).length
+        ? sr.hits.map(h => `<div class="dr-comment"><b>[${esc(h.kind)}] ${esc(h.title || '')}</b><p>${esc(h.snippet || '')}</p></div>`).join('')
+        : (q ? '<div class="records-empty">Eşleşen kayıt bulunamadı.</div>' : '<div class="records-empty">Tüm sohbet, görev ve raporlarda aramak için yukarıya yazın.</div>');
+      const renderBranch = (node, depth = 0) => `<div style="padding-left:${depth * 14}px" class="dr-repo-row"><strong>${depth ? '↳ ' : ''}${esc(node.title)}</strong><small class="mono">${esc(node.mode)}${node.engine ? ' · ' + esc(node.engine) : ''}</small></div>` + (node.children || []).map(ch => renderBranch(ch, depth + 1)).join('');
+      const treeHtml = (tr?.roots || []).slice(0, 25).map(r => renderBranch(r, 0)).join('') || '<div class="records-empty">Henüz oturum yok.</div>';
+      const host = $('#gsResults');
+      if (host) host.innerHTML = `<div class="dr-section"><h4>Arama Sonuçları</h4>${hitsHtml}</div><div class="dr-section"><h4>Dallanma Ağacı (${tr?.total || 0})</h4>${treeHtml}</div>`;
+    };
+    modal('Tüm Geçmişte Arama & Dallar', '<div class="ctm-search-wrap"><input type="search" id="gsInput" placeholder="Sohbetler, görevler, raporlar içinde ara…" autofocus></div><div id="gsResults"></div>', '', null, { glyph: 'search' });
+    void renderSearch('');
+    $('#gsInput')?.addEventListener('input', ev => { void renderSearch(ev.target.value.trim()) });
+    return;
+  }
+  if (action === 'openCostBreakdown') {
+    try {
+      const cb = await api('costBreakdown', {});
+      const stages = Object.entries(cb.byStage || {}).filter(([, v]) => v.count > 0).map(([k, v]) => `<div class="dr-repo-row"><strong>${esc(k)}</strong><span>${v.count} tur · ${v.tokens.toLocaleString('tr-TR')} tok · $${v.cost.toFixed(4)}</span></div>`).join('');
+      const agents = (cb.byAgent || []).slice(0, 12).map(a => `<div class="dr-repo-row"><strong>${esc(a.agentId)} (${esc(a.engine)})</strong><span>${a.turns} tur · ${a.tokens.toLocaleString('tr-TR')} tok · $${a.cost.toFixed(4)}</span></div>`).join('');
+      modal('Ayrıntılı Maliyet ve Önbellek Dökümü',
+        `<div class="dr-shell"><div class="dr-head"><b>Toplam: $${Number(cb.totalCost || 0).toFixed(4)}</b><span>Doğrudan: ${Number(cb.totalTokens || 0).toLocaleString('tr-TR')} · Önbellek Yazma: ${Number(cb.totalCacheWrite || 0).toLocaleString('tr-TR')} · Okuma: ${Number(cb.totalCacheRead || 0).toLocaleString('tr-TR')}</span></div>${stages ? '<div class="dr-section"><h4>Aşama Bazlı</h4>' + stages + '</div>' : ''}${agents ? '<div class="dr-section"><h4>Ajan Bazlı</h4>' + agents + '</div>' : ''}</div>`,
+        '', null, { glyph: 'gauge' });
+    } catch (err) { toast(errorMsg(err)) }
+    return;
+  }
+  if (action === 'revealEditedFile') {
+    if (d.path) { api('revealProjectFile', { path: d.path }).catch(err => toast(errorMsg(err))) }
+    return;
+  }
+  if (action === 'permissionDecide') {
+    try { apply(await api('permissionCardDecide', { id, decision: d.decision })); toast('İzin kararı kaydedildi.') }
+    catch (err) { toast(errorMsg(err)) }
+    return;
+  }
+  if (action === 'decisionCardQuickAnswer') {
+    const isIrrev = d.irrev === '1';
+    if (isIrrev && !confirm('Bu işlem geri alınamaz olarak işaretli. Kararı onaylıyor musunuz?')) return;
+    const val = d.val === '__true__' ? true : d.val === '__false__' ? false : d.val;
+    try { apply(await api('decisionCardAnswer', { id, value: val, confirmIrreversible: isIrrev })); toast('Karar kaydedildi: ' + id) }
+    catch (err) { toast(errorMsg(err)) }
+    return;
+  }
+  if (action === 'openDiffReview') {
+    const key = String(id || 'live');
+    const nc = chatId === NORMAL_TARGET ? (s.normalChats || []).find(c => c.id === selectedNormalId) : null;
+    const files = nc ? [...new Set((nc.messages || []).flatMap(m => m.edited || []))] : [...new Set((s.tasks || []).filter(t => t.target === chatId).flatMap(t => t.edited || []))];
+    void openDiffReviewModal({
+      key: (nc ? 'normal:' + nc.id : 'chat:' + chatId) + ':' + key,
+      title: nc ? nc.title : 'Oturum',
+      files,
+      api,
+      toast,
+      onRequestChanges: promptText => {
+        const inp = $('#chatInput');
+        if (inp) { inp.value = promptText; inp.focus(); }
+      }
+    });
+    return;
+  }
   if (action === 'normalChatTools') {
     const nc = (s.normalChats || []).find(c => c.id === (id || selectedNormalId)); if (!nc) return;
     return openChatToolsModal({ s, mode: 'normal', chat: nc, api, apply, toast, errorMsg });
+  }
+  if (action === 'normalChatImport') {
+    const nc = (s.normalChats || []).find(c => c.id === (id || selectedNormalId)); if (!nc) return;
+    try {
+      const listed = await api('listNativeSessions', {});
+      const all = [...(listed?.claude || []), ...(listed?.codex || [])].sort((a, b) => (b.mtime || 0) - (a.mtime || 0));
+      if (!all.length) return toast('Bu proje için yerel Claude veya Codex CLI oturumu bulunamadı.');
+      const rows = all.slice(0, 40).map(item => `<button type="button" class="listbtn" data-import-sid="${esc(item.id)}" data-import-eng="${esc(item.engine)}"><span><b>${esc(item.title || 'Başlıksız oturum')}</b><small class="mono">${esc(item.engine)} · ${esc(item.id.slice(0, 14))}… · ${Number(item.messageCount || 0)} satır</small></span></button>`).join('');
+      modal('CLI oturumu içe aktar', `<div class="bodytext">Mevcut bir Claude Code veya Codex oturumunu bu sohbete bağlayıp kaldığı yerden devam et.</div><div class="chat-recipient-list" id="nativeImportList">${rows}</div>`, '', null, { glyph: 'download' });
+      $('#nativeImportList')?.addEventListener('click', async e => {
+        const b = e.target.closest('[data-import-sid]'); if (!b) return;
+        try {
+          apply(await api('normalChatImportSession', { id: nc.id, sessionId: b.dataset.importSid, engine: b.dataset.importEng }));
+          $('#modal').close();
+          toast('Yerel CLI oturumu içe aktarıldı.');
+        } catch (err) { toast(errorMsg(err)) }
+      });
+    } catch (err) { toast(errorMsg(err)) }
+    return;
+  }
+  if (action === 'normalChatOpenTerminal') {
+    const nc = (s.normalChats || []).find(c => c.id === (id || selectedNormalId)); if (!nc) return;
+    try {
+      const res = await api('normalChatOpenTerminal', { id: nc.id });
+      if (res?.terminalId) { openTerminalDrawer?.(res.terminalId); toast('CLI oturumu terminalde açıldı.') }
+    } catch (err) { toast(errorMsg(err)) }
+    return;
+  }
+  if (action === 'openSessionTerminal') {
+    try {
+      const res = await api('openSessionTerminal', { target: chatId, session: sessionId(), agentId: d.agent || '' });
+      if (res?.terminalId) { openTerminalDrawer?.(res.terminalId); toast('Ajan oturumu terminalde açıldı.') }
+    } catch (err) { toast(errorMsg(err)) }
+    return;
   }
   if (action === 'chatTools') {
     if (chatId === NORMAL_TARGET) {
@@ -3331,7 +3443,7 @@ splash.whenExiting?.().then(() => {
 applyPanels();
 document.body.classList.remove('dir-closed');
 for (const node of document.querySelectorAll('[data-ico]')) node.style.setProperty('--icon', `url('../node_modules/lucide/icons/${node.dataset.ico}.svg')`);
-initTools({ api, toast, rerender: () => { if (page === 'motors') render(true) } });
+initTools({ api, apply, toast, errorMsg, rerender: () => { if (page === 'motors') render(true) } });
 initGlobalImageCopy({ api, toast });
 initGlobalDiffHover({ api });
 window.katman.onState(apply); apply(await api('state'));

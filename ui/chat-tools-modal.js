@@ -89,6 +89,28 @@ export function countDisabledTools(s,engine,disabled=[]){
 const GRAPH_MCPS=['codegraph','codebase-memory-mcp','graft'];
 const HEAVY_SPECIAL_MCPS=new Set(['rea','testsprite','context-mode','token-savior','node_repl','unitymcp','stitch','blender','blockbench']);
 
+// Bağlam kapsamı ve alt ajan kota koruması: üç modda da aynı belirteçler.
+export const CONTEXT_USER_OFF='context:user';
+export const SUBAGENTS_OFF='subagents:off';
+export const LAZY_MCP_ON='mcp:lazy';
+function contextScopeHtml(engine,disabledSet){
+  const supported=engine==='claude',on=supported&&disabledSet.has(CONTEXT_USER_OFF);
+  const subOff=supported&&disabledSet.has(SUBAGENTS_OFF);
+  const lazyOn=supported&&disabledSet.has(LAZY_MCP_ON);
+  const note=supported
+    ?'Kullanıcı düzeyindeki CLAUDE.md, hook, eklenti ve izin ayarları bu oturuma yüklenmez; proje talimatları kalır.'
+    :'Bu motor kullanıcı düzeyi talimatları her zaman yükler; rol tanımlı ajanlarda "proje bağlamı, kimlik değil" çerçevesi uygulanır.';
+  return `<label class="ctm-group-toggle${on?' is-off':''}${supported?'':' is-locked'}">
+    <input type="checkbox" data-ctm-wildcard="${CONTEXT_USER_OFF}" ${on?'checked':''} ${supported?'':'disabled'}>
+    <span><b>Yalnız proje bağlamı</b><small>${esc(note)}</small></span>
+  </label>${supported?`<label class="ctm-group-toggle${subOff?' is-off':''}">
+    <input type="checkbox" data-ctm-wildcard="${SUBAGENTS_OFF}" ${subOff?'checked':''}>
+    <span><b>Alt ajanları kapat (kota koruma)</b><small>Claude normal sohbette Agent/Task ile paralel alt ajan başlatamaz; ani kota ve bağlam patlamasını önler.</small></span>
+  </label><label class="ctm-group-toggle${lazyOn?' is-on':''}">
+    <input type="checkbox" data-ctm-wildcard="${LAZY_MCP_ON}" ${lazyOn?'checked':''}>
+    <span><b>Lazy MCP Proxy (0 ms şema önbelleği)</b><small>MCP sunucularını oturum başında değil yalnızca ilk araç çağrısında başlatır; 10 dk boşta kalınca kapatır.</small></span>
+  </label>`:''}`;
+}
 // Yalın kodlama profili: en fazla 1 kod grafiği MCP'si bırakır, ağır/alakasız MCP'leri kapatır.
 export function computeLeanDisabled(engine,caps={mcp:[],skills:[],plugins:[]}){
   const sup=engineToolSupport(engine);
@@ -250,6 +272,7 @@ export function buildToolsModalHtml({s,mode='normal',engine='claude',disabled=[]
       </div>
     </div>
     ${runningBanner}
+    ${contextScopeHtml(engine,disabledSet)}
     <div class="ctm-tabs" role="tablist">
       ${tabs.map(([k,lbl,cnt,ico])=>`<button type="button" role="tab" class="ctm-tab${tab===k?' is-active':''}" data-ctm-tab="${k}" aria-selected="${tab===k}">${icon(ico)}<span>${esc(lbl)}</span><em class="mono">${esc(cnt)}</em></button>`).join('')}
     </div>
@@ -329,6 +352,7 @@ export function openChatToolsModal({s,mode='normal',chat=null,target='',initialM
         set.clear();
         if(preset==='lean'){
           for(const k of computeLeanDisabled(eng,caps))set.add(k);
+          if(eng==='claude'){set.add(CONTEXT_USER_OFF);set.add(SUBAGENTS_OFF)}
         }
         return renderInner();
       }

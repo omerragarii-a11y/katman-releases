@@ -47,20 +47,26 @@ if (!app || typeof app.whenReady !== 'function') return;
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
 const { randomUUID } = require('node:crypto');
 const { Office, fresh, palette, buildSoloHandoffPackage } = require('./office.cjs');
-const { engines, FALLBACK_MODELS, inspect, scanCapabilities, config: engineDiskConfig, clearConfigCache, claudeQuota, codexQuota, geminiQuota, call, resolveTool, observedQuota, execute, stopHandshakes, activityKind: engineActivityKind } = require('./engine.cjs');
+const { engines, FALLBACK_MODELS, inspect, scanCapabilities, config: engineDiskConfig, clearConfigCache, claudeQuota, codexQuota, geminiQuota, call, resolveTool, observedQuota, execute, stopHandshakes, activityKind: engineActivityKind, computeSmartLeanDisabled } = require('./engine.cjs');
 const { SessionPool } = require('./session-pool.cjs');
+const { KatmanMcpBridge } = require('./katman-mcp-bridge.cjs');
+const { CuaPermissionGate } = require('./skill-ops.cjs');
+const { RoutineManager } = require('./routines.cjs');
+const accountProfiles = require('./account-profiles.cjs');
 const { workflowHints } = require('./workflow-hints.cjs');
 const { NormalChatManager, normalizeNormalChats } = require('./normal-chat.cjs');
 const { CouncilManager, normalizeCouncils } = require('./council.cjs');
 const { settleStaleTodos } = require('./continuity.cjs');
 const { WorkspaceGuard } = require('./workspace-guard.cjs');
-const { planQuotaWait, mergeQuotaWindows, createQuotaTracker, TRACKED_QUOTA_ENGINES } = require('./quota.cjs');
+const { planQuotaWait, restoreQuotaWait, mergeQuotaWindows, createQuotaTracker, TRACKED_QUOTA_ENGINES } = require('./quota.cjs');
 const notify = require('./notify.cjs');
 const { createPerfMonitor } = require('./perf-monitor.cjs');
+const { openStore, updateProjectDocument, projectKey } = require('./office-store.cjs');
+let store = null;
 const perf = createPerfMonitor();
 if (process.env.KATMAN_PROFILE) app.setPath('userData', path.resolve(process.env.KATMAN_PROFILE));
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
-let win, tray, quitting = false, updateTimer, office, normalChat, council, workspaceGuard, autoCompactor, sessionPool, engineData = {}, scan, saveTimer, sendTimer, documentFile, preferences, lastScan = 0;
+let win, tray, quitting = false, updateTimer, office, normalChat, council, workspaceGuard, autoCompactor, sessionPool, mcpBridge, cuaGate = new CuaPermissionGate(), routineManager, engineData = {}, scan, saveTimer, sendTimer, documentFile, preferences, lastScan = 0;
 const terminals = new Map();
 function showWindow() { if (!win || win.isDestroyed()) return; if (win.isMinimized()) win.restore(); win.show(); win.focus() }
 if (!app.requestSingleInstanceLock()) { app.exit(0); return }
@@ -153,7 +159,7 @@ function prewarmNormalChat(chat) {
     resumeId: chat.nativeSessionId || undefined,
     normalChat: true,
     systemHint: hints.system,
-    disabled: Array.isArray(chat.disabled) ? chat.disabled : []
+    disabled: Array.isArray(chat.disabled) ? [...new Set(chat.disabled.filter(x => typeof x === 'string' && x.trim()).map(x => x.trim().slice(0, 300)))] : []
   }, workdir);
 }
 function prewarmTarget(target, session = '') {
@@ -190,8 +196,9 @@ function prewarmTeamMembers(run) {
     const ag = run.byId?.get(job.agent);
     if (!ag || office.busy?.has?.(ag.id)) continue;
     const key = 'agent:' + run.target + ':' + (run.task?.session || '') + ':' + ag.id;
-    // Planlanan ekip üyeleri için yerel ön hazırlık (binary + envanter); fazla süreç açmadan hazırla.
-    sessionPool.prepare(key, { ...ag, memoryMcp: s.memoryMcp || [] }, workdir, { persistent: false });
+    // Planlanan ekip üyeleri için yerel ön hazırlık (binary + envanter); en fazla ilk 2 üye için sıcak süreç aç.
+    const canPersist = seen.size <= 2 && (ag.engine === 'claude' || ag.engine === 'codex');
+    sessionPool.prepare(key, { ...ag, memoryMcp: s.memoryMcp || [] }, workdir, { persistent: canPersist });
   }
 }
 const root = () => office.s.project;
@@ -215,7 +222,12 @@ const assistantApiHints = () => {
   const keys = preferences?.assistantApiKeys || {};
   return Object.fromEntries(Object.entries(keys).map(([k, v]) => [k, assistantMod.maskKey(v)]));
 };
-const snapshot = () => ({ ...office.s, todoPlanner: todoMod.ensureTodoState(office.s), appVersion: app.getVersion(), appUpdate: getAppUpdate(false), assistantApiHints: assistantApiHints(), assistantApiModels: preferences?.assistantApiModels || {}, gardenRunning: gardenJob.running && gardenJob.project === root(), gardenReady: Boolean(gardenJob.result && gardenJob.project === root()), normalChats: office.s.normalChats || [], normalChatRunning: normalChat ? [...normalChat.runs.keys()] : [], councils: office.s.councils || [], councilRunning: council ? [...council.runs.keys()] : [], normalChatDefaults: preferences.normalChatDefaults || null, compactionCheckpoint: compactionCheckpoint.normalizeSettings(preferences?.compactionCheckpoint), workspaceRuns: workspaceGuard ? workspaceGuard.snapshot().runs : [], sessionWarmth: sessionPool ? sessionPool.snapshot() : {}, perf: perf.summary(), fallbackModels: FALLBACK_MODELS, projects: preferences.projects, busy: Object.fromEntries(office.busy), running: [...office.runs.keys()], engines: Object.fromEntries(Object.entries(engineData).map(([id, e]) => [id, { ...e, quota: { ...e.quota, ...observedQuota(id) } }])), scanning: !!scan, terminals: [...terminals.values()].map(({ id, label, cwd, closed, startedAt, exitCode, engine, model, effort, profile, working, workSince, activity }) => ({ id, label, cwd, closed, startedAt, exitCode, engine, model, effort, profile, working: !!working, workSince: workSince || 0, activity: activity || '' })) });
+const cuaSnapshot = () => {
+  if (!cuaGate) return { approvedDomains: {}, auditLog: [] };
+  const approvedDomains = Object.fromEntries([...cuaGate.approvedDomains.entries()].map(([k, set]) => [k, [...set].sort()]));
+  return { approvedDomains, auditLog: cuaGate.auditLog.slice(-60).reverse() };
+};
+const snapshot = () => ({ ...office.s, todoPlanner: todoMod.ensureTodoState(office.s), appVersion: app.getVersion(), appUpdate: getAppUpdate(false), assistantApiHints: assistantApiHints(), assistantApiModels: preferences?.assistantApiModels || {}, gardenRunning: gardenJob.running && gardenJob.project === root(), gardenReady: Boolean(gardenJob.result && gardenJob.project === root()), normalChats: office.s.normalChats || [], normalChatRunning: normalChat ? [...normalChat.runs.keys()] : [], councils: office.s.councils || [], councilRunning: council ? [...council.runs.keys()] : [], normalChatDefaults: preferences.normalChatDefaults || null, compactionCheckpoint: compactionCheckpoint.normalizeSettings(preferences?.compactionCheckpoint), accountProfiles: accountProfiles.validateConfigState(preferences?.accountProfiles), routines: office.s.routines || [], teamUndoSnapshots: office.s.teamUndoSnapshots || {}, cuaState: cuaSnapshot(), workspaceRuns: workspaceGuard ? workspaceGuard.snapshot().runs : [], sessionWarmth: sessionPool ? sessionPool.snapshot() : {}, perf: perf.summary(), fallbackModels: FALLBACK_MODELS, projects: preferences.projects, busy: Object.fromEntries(office.busy), running: [...office.runs.keys()], engines: Object.fromEntries(Object.entries(engineData).map(([id, e]) => [id, { ...e, quota: { ...e.quota, ...observedQuota(id) } }])), scanning: !!scan, terminals: [...terminals.values()].map(({ id, label, cwd, closed, startedAt, exitCode, engine, model, effort, profile, working, workSince, activity }) => ({ id, label, cwd, closed, startedAt, exitCode, engine, model, effort, profile, working: !!working, workSince: workSince || 0, activity: activity || '' })) });
 const emit = (channel, data) => { if (win && !win.isDestroyed()) win.webContents.send(channel, data) };
 function savePreferences() {
   const file = path.join(app.getPath('userData'), 'preferences.json'), tmp = file + '.' + randomUUID();
@@ -223,10 +235,6 @@ function savePreferences() {
   finally { fs.rmSync(tmp, { force: true }) }
 }
 function shared() { return preferences.sharedProfiles ||= { agents: [], teams: [], roles: [] } }
-function projectDocument(folder) {
-  const key = require('node:crypto').createHash('sha256').update(folder).digest('hex').slice(0, 24);
-  return path.join(app.getPath('userData'), 'office-' + key + '.json');
-}
 function removeAgentReferences(state, ids) {
   for (const a of state.agents) if (a.handoffs) a.handoffs = a.handoffs.filter(id => !ids.has(id));
   for (const t of state.teams) {
@@ -243,37 +251,34 @@ function cleanupOtherProjectTeams(agentId) {
   const library = shared();
   for (const project of preferences.projects) {
     if (project.folder === root()) continue;
-    const file = projectDocument(project.folder);
-    if (!fs.existsSync(file)) continue;
-    let saved;
-    try { saved = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { continue; }
-    if (!Array.isArray(saved.teams) || !saved.teams.length) continue;
-    let dirty = false;
-    const allAgents = [...(saved.agents || []), ...(library.agents || [])];
-    const nextTeams = [];
-    for (const team of saved.teams) {
-      if (team.scope === 'global') { nextTeams.push(team); continue; }
-      const hadMember = Array.isArray(team.members) && team.members.includes(agentId);
-      const wasLead = team.lead === agentId;
-      if (!hadMember && !wasLead) { nextTeams.push(team); continue; }
-      dirty = true;
-      team.members = (team.members || []).filter(m => m !== agentId);
-      if (Array.isArray(team.paused)) team.paused = team.paused.filter(m => m !== agentId);
-      if (team.roleOverrides && agentId in team.roleOverrides) delete team.roleOverrides[agentId];
-      if (!team.members.length) continue; // Tek üyeli takım boşaldıysa temizce kaldır
-      if (wasLead) {
-        const nextLead = team.members.find(mid => allAgents.find(a => a.id === mid && a.enabled !== false)) || team.members[0];
-        team.lead = nextLead;
-        if (Array.isArray(team.paused)) team.paused = team.paused.filter(m => m !== nextLead);
-      }
-      nextTeams.push(team);
-    }
-    if (dirty) {
-      saved.teams = nextTeams;
-      const tmp = file + '.tmp';
-      try { fs.writeFileSync(tmp, JSON.stringify(saved)); fs.renameSync(tmp, file); } catch { }
-    }
+    try { updateProjectDocument(app.getPath('userData'), project.folder, saved => removeAgentFromTeams(saved, agentId, library)) }
+    catch (err) { console.warn('Diğer proje takımları güncellenemedi:', err.message) }
   }
+}
+function removeAgentFromTeams(saved, agentId, library) {
+  if (!Array.isArray(saved.teams) || !saved.teams.length) return false;
+  let dirty = false;
+  const allAgents = [...(saved.agents || []), ...(library.agents || [])];
+  const nextTeams = [];
+  for (const team of saved.teams) {
+    if (team.scope === 'global') { nextTeams.push(team); continue; }
+    const hadMember = Array.isArray(team.members) && team.members.includes(agentId);
+    const wasLead = team.lead === agentId;
+    if (!hadMember && !wasLead) { nextTeams.push(team); continue; }
+    dirty = true;
+    team.members = (team.members || []).filter(m => m !== agentId);
+    if (Array.isArray(team.paused)) team.paused = team.paused.filter(m => m !== agentId);
+    if (team.roleOverrides && agentId in team.roleOverrides) delete team.roleOverrides[agentId];
+    if (!team.members.length) continue; // Tek üyeli takım boşaldıysa temizce kaldır
+    if (wasLead) {
+      const nextLead = team.members.find(mid => allAgents.find(a => a.id === mid && a.enabled !== false)) || team.members[0];
+      team.lead = nextLead;
+      if (Array.isArray(team.paused)) team.paused = team.paused.filter(m => m !== nextLead);
+    }
+    nextTeams.push(team);
+  }
+  if (dirty) saved.teams = nextTeams;
+  return dirty;
 }
 function shareRole(s, id) {
   const role = s.roles.find(r => r.id === id); if (role) upsert(shared().roles, role);
@@ -282,7 +287,12 @@ function save() {
   clearTimeout(saveTimer); saveTimer = null; if (!office) return;
   const { agents, teams, roles, ...rest } = office.s, library = shared();
   const local = { ...rest, agents: agents.filter(a => a.scope !== 'global'), teams: teams.filter(t => t.scope !== 'global'), roles: roles.filter(r => !library.roles.some(g => g.id === r.id)) };
-  const tmp = documentFile + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(local)); fs.renameSync(tmp, documentFile);
+  try { store.save(local); store.backup(local) }
+  catch (err) {
+    // Depo yazılamadıysa veri kaybetmemek için acil JSON kopyası bırak.
+    console.error('Ofis durumu kaydedilemedi:', err.message);
+    try { const tmp = documentFile + '.emergency.tmp'; fs.writeFileSync(tmp, JSON.stringify(local)); fs.renameSync(tmp, documentFile + '.emergency') } catch { }
+  }
 }
 function mergeShared(state) {
   const library = shared();
@@ -362,14 +372,45 @@ function setProject(folder) {
   liveAssistantTurn?.controller.abort();
   closeAssistantSession();
   const base = app.getPath('userData');
-  const f = projectDocument(folder); let s;
-  if (fs.existsSync(f)) { s = JSON.parse(fs.readFileSync(f, 'utf8')); for (const task of s.tasks) if (['Yapılıyor', 'Kontrol'].includes(task.status) && task.active) { task.status = 'Beklemede'; task.active = false; task.interrupted = true; task.error = 'Yarım kaldı: uygulama kapandı.' } for (const task of s.tasks) if (task.todos?.items?.length && task.todos.owner !== 'leader' && (task.status === 'Bitti' || task.error)) task.todos = settleStaleTodos(task.todos, { steps: (s.feed || []).filter(e => e.task === task.id), verification: task.verification, reportText: (s.reports || []).findLast(r => r.task === task.id)?.text || '', failed: task.status !== 'Bitti', error: task.error || '' }); for (const task of s.tasks) if (task.queued) { delete task.queued; task.status = 'Beklemede'; task.error = 'Sıradayken uygulama kapandı.' } for (const task of s.tasks) if (task.quotaWait) { delete task.quotaWait; delete task.quotaTries } for (const d of s.decisions) if (['Yanıt bekleniyor', 'Onay bekliyor', 'Lider karar veriyor'].includes(d.status)) d.status = 'Oturum kapandı' } else {
+  const nextStore = openStore(base, folder, { log: m => console.warn('[depo]', m) }), loaded = nextStore.load(); let s;
+  if (loaded) { s = loaded; for (const task of s.tasks) if (['Yapılıyor', 'Kontrol'].includes(task.status) && task.active) { task.status = 'Beklemede'; task.active = false; task.interrupted = true; task.error = 'Yarım kaldı: uygulama kapandı.' } for (const task of s.tasks) if (task.todos?.items?.length && task.todos.owner !== 'leader' && (task.status === 'Bitti' || task.error)) task.todos = settleStaleTodos(task.todos, { steps: (s.feed || []).filter(e => e.task === task.id), verification: task.verification, reportText: (s.reports || []).findLast(r => r.task === task.id)?.text || '', failed: task.status !== 'Bitti', error: task.error || '' }); for (const task of s.tasks) if (task.queued) { delete task.queued; task.status = 'Beklemede'; task.error = 'Sıradayken uygulama kapandı.' } for (const task of s.tasks) if (task.quotaWait) { const kept = task.status === 'Beklemede' && restoreQuotaWait(task.quotaWait); if (kept) task.quotaWait = kept; else { delete task.quotaWait; delete task.quotaTries } } for (const d of s.decisions) if (['Yanıt bekleniyor', 'Onay bekliyor', 'Lider karar veriyor'].includes(d.status)) d.status = 'Oturum kapandı' } else {
     s = fresh(folder, { empty: true }); s.setup = !!preferences.setup;
   }
-  if (office) save(); normalChat?.abortAll(); council?.abortAll(); workspaceGuard?.clear(); autoCompactor?.stop(); sessionPool?.clear(); s.normalChats = normalizeNormalChats(s.normalChats); s.councils = normalizeCouncils(s.councils); mergeShared(s); documentFile = f;
+  if (office) save(); normalChat?.abortAll(); council?.abortAll(); workspaceGuard?.clear(); autoCompactor?.stop(); sessionPool?.clear(); s.normalChats = normalizeNormalChats(s.normalChats); s.councils = normalizeCouncils(s.councils); mergeShared(s); store?.close(); store = nextStore; documentFile = path.join(base, 'office-' + projectKey(folder) + '.json');
   sessionPool = new SessionPool({ fallbackExecute: execute, onChange: () => changed() });
   office = new Office(s, changed, executeWithPool);
   office.onLive = liveChanged;
+  office.sessionPool = sessionPool;
+  void mcpBridge?.stop();
+  mcpBridge = new KatmanMcpBridge({
+    getState: () => office?.s || {},
+    onChanged: () => changed(),
+    onSave: () => save(),
+    onDelegate: async (ctx, job) => office.dynamicDelegate(ctx.taskId, job),
+    onWithdraw: async (ctx, req) => office.dynamicWithdraw(ctx.taskId, req),
+    onConsultAgent: async (_ctx, targetAgent, question) => {
+      const r = await execute({ ...targetAgent, access: 'read', write: false }, 'Kısa uzman danışma sorusu (salt okunur yanıtla):\n' + question, root(), new AbortController().signal, () => {});
+      return r?.text || '';
+    }
+  });
+  void mcpBridge.start().catch(() => {});
+  routineManager?.stop();
+  routineManager = new RoutineManager({
+    getRoutines: () => office?.s?.routines || [],
+    onChanged: () => changed(),
+    onDue: r => {
+      if (!r?.prompt) return;
+      if (r.mode === 'normal' && normalChat) {
+        const ch = normalChat.list()[0] || normalChat.create({ title: r.title });
+        try { normalChat.send({ id: ch.id, text: r.prompt }); } catch {}
+      } else if (r.target && office?.s) {
+        const t = { id: randomUUID(), session: '', title: r.title, description: r.prompt, files: [], folders: [], status: 'Yapılacak', target: r.target, created: Date.now(), error: '' };
+        office.s.tasks.push(t);
+        try { runTask(t, r.target); } catch {}
+      }
+    }
+  });
+  routineManager.start();
   office.onPrewarmMembers = run => prewarmTeamMembers(run);
   council = new CouncilManager({
     getState: () => office.s,
@@ -514,6 +555,9 @@ function setProject(folder) {
   });
   autoCompactor.start();
   normalChat.onLive = liveChanged; council.onLive = liveChanged;
+  // Uygulama kapalıyken bekleyen kota devamları: sıfırlanma saatinde kaldığı yerden sürer.
+  normalChat.sessionPool = sessionPool;
+  rearmTaskQuotas(); normalChat.rearmQuota();
   preferences.folder = folder;
   preferences.projects ||= [{ id: randomUUID(), name: path.basename(folder), description: '', folder, operations: [] }];
   savePreferences(); changed();
@@ -935,16 +979,24 @@ function scheduleQuota(old, task, target) {
   task.quotaTries = wait.tries;
   task.quotaWait = wait.state;
   old.event('quota', wait.title, null, task.id, String(task.error || '').slice(0, 240));
+  armQuotaTimer(old, task, target);
+  return true;
+}
+// Kota bekleyen görevi sıfırlanma saatinde yeniden başlatır (yeni bekleme ve açılışta geri kurulan bekleme ortak).
+function armQuotaTimer(old, task, target) {
+  clearTimeout(quotaTimers.get(task.id));
   const timer = setTimeout(() => {
     quotaTimers.delete(task.id);
     if (old !== office || !task.quotaWait || task.status !== 'Beklemede' || office.runs.has(task.id)) return;
     task.quotaWait = { ...task.quotaWait, checking: true };
     changed();
     try { runTask(task, target, { resume: true, fromQuota: true }) } catch (e) { clearQuota(task); task.error = e.message; changed() }
-  }, Math.max(100, wait.state.until - Date.now()));
+  }, Math.max(100, (Number(task.quotaWait?.until) || 0) - Date.now()));
   timer.unref?.();
   quotaTimers.set(task.id, timer);
-  return true;
+}
+function rearmTaskQuotas() {
+  for (const task of office.s.tasks) if (task.quotaWait && task.target && !quotaTimers.has(task.id)) armQuotaTimer(office, task, task.target);
 }
 function runTask(task, target, options) {
   if (!target) throw Error('Ajan veya takım seç.');
@@ -1033,6 +1085,9 @@ const K = {
   get savePreferences() { return savePreferences },
   get sendState() { return sendState },
   get sessionPool() { return sessionPool },
+  get mcpBridge() { return mcpBridge },
+  get cuaGate() { return cuaGate },
+  get routineManager() { return routineManager },
   get sessionTitle() { return sessionTitle },
   get setGitIdentity() { return setGitIdentity },
   get setProject() { return setProject },
@@ -1063,6 +1118,8 @@ async function action(op, p = {}) {
   const s = office.s;
   if (domainOps[op]) return domainOps[op](p, s, op);
   switch (op) {
+    case 'searchHistory': return store ? store.search(str(p.q, 200), p.limit) : [];
+    case 'storageInfo': return { kind: store?.kind || 'yok', reason: store?.reason || '', file: store?.file || '' };
     case 'perfStall': { perf.rendererStalls(p.stalls); return { ok: true } }
     case 'refreshContext': { refreshFootprints(root(), true); return snapshot() }
     case 'checkAppUpdate': { const u = getAppUpdate(true); changed(); return u }
@@ -1247,7 +1304,11 @@ async function action(op, p = {}) {
       const template = roleTemplates.find(r => r.id === roleId);
       if (!s.roles.some(r => r.id === roleId) && !template) throw Error('Rol seç.');
       const effectiveAccess = !isExistingInTeam ? 'full' : (p.access || undefined);
-      const a = require('./profiles.cjs').agentProfile(s, { ...p, role: roleId, access: effectiveAccess }, { id: p.id || randomUUID(), name: required(p.name, 48), engine: p.engine, role: roleId, floor, model: str(p.model, 200), effort: str(p.effort, 40), fast: str(p.fast, 40), enabled: !!p.enabled, disabled: Array.isArray(p.disabled) ? p.disabled.map(x => str(x, 300)) : [] });
+      const existingDisabled = s.agents.find(x => x.id === p.id)?.disabled;
+      const resolvedDisabled = Array.isArray(p.disabled)
+        ? p.disabled.map(x => str(x, 300))
+        : (p.id && Array.isArray(existingDisabled) ? existingDisabled : computeSmartLeanDisabled(p.engine, engineData[p.engine]));
+      const a = require('./profiles.cjs').agentProfile(s, { ...p, role: roleId, access: effectiveAccess }, { id: p.id || randomUUID(), name: required(p.name, 48), engine: p.engine, role: roleId, floor, model: str(p.model, 200), effort: str(p.effort, 40), fast: str(p.fast, 40), enabled: !!p.enabled, disabled: resolvedDisabled });
       if (template && !s.roles.some(r => r.id === roleId)) s.roles.push({ ...template });
       a.scope = scope; upsert(s.agents, a); if (Array.isArray(s.hiddenGlobalAgents)) s.hiddenGlobalAgents = s.hiddenGlobalAgents.filter(x => x !== a.id); shareAgent(s, a); savePreferences(); save(); break
     }
@@ -1335,7 +1396,7 @@ async function action(op, p = {}) {
         usedNames.push(name);
         const createdAgent = {
           ...agentProfile(s, { look: i, description: str(entry.description, 4000) || role.functionName, roleDefinition: str(entry.roleDefinition, 16000) || role.instructions, access: role.kind === 'work' ? (entry.access === 'read' ? 'read' : 'write') : 'read' },
-            { id: randomUUID(), name, engine: entry.engine, role: role.id, floor, model: str(entry.model, 200), effort: str(entry.effort, 40), enabled: true, disabled: [] }), scope
+            { id: randomUUID(), name, engine: entry.engine, role: role.id, floor, model: str(entry.model, 200), effort: str(entry.effort, 40), enabled: true, disabled: computeSmartLeanDisabled(entry.engine, engineData[entry.engine]) }), scope
         };
         created.push(createdAgent); memberIds.push(createdAgent.id); pickedIds.add(createdAgent.id);
       });
@@ -1380,6 +1441,12 @@ app.whenReady().then(() => {
   const base = app.getPath('userData'); fs.mkdirSync(base, { recursive: true }); preferences = {}; memory.setGlobal(memory.globalRoot(base)); assistantMod.configureVoice({ userData: base });
   assistantMod.setWakeEventHandler(ev => emit('assistant-stream', { wakeEvent: ev }));
   const pref = path.join(base, 'preferences.json'); if (fs.existsSync(pref)) preferences = JSON.parse(fs.readFileSync(pref, 'utf8'));
+  if (preferences?.cuaApprovedDomains && typeof preferences.cuaApprovedDomains === 'object') {
+    for (const [sk, list] of Object.entries(preferences.cuaApprovedDomains)) {
+      if (!Array.isArray(list)) continue;
+      for (const dom of list) { try { cuaGate.approveDomain(sk, dom, { by: 'saved' }); } catch { } }
+    }
+  }
   const scratch = path.join(base, 'Stüdyo'); fs.mkdirSync(scratch, { recursive: true }); setProject(preferences.folder && fs.existsSync(preferences.folder) ? preferences.folder : scratch);
   app.setAppUserModelId('Katman.AgentStudio');
   win = new BrowserWindow({ title: 'Katman — Ajan Ofisi', icon: path.join(__dirname, 'assets', 'katman.png'), width: 1530, height: 940, minWidth: 920, minHeight: 640, show: false, backgroundColor: '#0d100e', autoHideMenuBar: true, webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false } });
@@ -1416,7 +1483,7 @@ app.whenReady().then(() => {
 });
 app.on('before-quit', e => {
   if (!quitting && (office?.runs.size || normalChat?.isBusy()) && dialog.showMessageBoxSync(win, { type: 'question', buttons: ['Çıkışı iptal et', 'Görevleri durdur ve çık'], defaultId: 0, cancelId: 0, message: 'Katman’dan çıkmak çalışan ajan görevlerini ve aktif CLI sohbetlerini durdurur.' }) === 0) { e.preventDefault(); return }
-  quitting = true; clearInterval(updateTimer); autoCompactor?.stop(); sessionPool?.clear(); tray?.destroy(); for (const r of office?.runs.values() || []) r.ctl.abort(); normalChat?.abortAll(); council?.abortAll(); stopHandshakes(); closeAssistantSession(); assistantMod.stopVoiceWorker(); endTerminal(); save()
+  quitting = true; clearInterval(updateTimer); autoCompactor?.stop(); sessionPool?.clear(); void mcpBridge?.stop(); routineManager?.stop(); tray?.destroy(); for (const r of office?.runs.values() || []) r.ctl.abort(); normalChat?.abortAll({ keepQuota: true }); council?.abortAll(); stopHandshakes(); closeAssistantSession(); assistantMod.stopVoiceWorker(); endTerminal(); save(); store?.close()
 });
 app.on('window-all-closed', () => app.quit());
 

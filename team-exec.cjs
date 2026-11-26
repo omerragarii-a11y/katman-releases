@@ -2,7 +2,8 @@
 // Takım işlerinin yürütülmesi: dalga planlama, çakışma, QA kapısı, proje testi ve iş yeniden denemeleri.
 const {randomUUID:id}=require('node:crypto');
 const {observedQuota}=require('./engine.cjs');
-const {requireEdge}=require('./profiles.cjs');
+const {requireEdge,accessOf}=require('./profiles.cjs');
+const supervisor=require('./supervisor.cjs');
 const prompts=require('./team-prompts.cjs');
 function unpack(text){
   let data;try{data=JSON.parse(text.trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,''))}catch{}
@@ -41,11 +42,50 @@ function splitConflicts(ready,canWrite=()=>true){
   return {run,wait};
 }
 const QUOTA_SERIAL_PCT=90,DEFAULT_MAX_PARALLEL=3,CHECKPOINT_OUTPUT_CHARS=6000;
-// Bir dalgada aynı anda kaç iş koşar: sıralı modda 1, kotası dolmak üzere olan motor varsa 1, yoksa takım sınırı.
-function waveSize(limits={},agents=[],quotaOf=observedQuota){
+// Kaynak yönetimi: bellek ve çökme fırtınası
+const MEM_FREE_1_THRESHOLD=1.5*1024*1024*1024;  // 1.5 GB
+const MEM_FREE_2_THRESHOLD=3*1024*1024*1024;    // 3 GB
+const CRASH_WINDOW_MS=15000;                     // 15 saniye
+const CRASH_LIMIT=3;                             // 3 çökme
+const CRASH_COOLDOWN_MS=30000;                   // 30 saniye cool-down
+
+// Bellek durumuna göre paralel tavanı daralt
+function memoryParallelCap(baseCap=DEFAULT_MAX_PARALLEL,os_freemem=null,os_totalmem=null){
+  const freemem=os_freemem?.();
+  if(!freemem)return baseCap;
+  if(freemem<MEM_FREE_1_THRESHOLD)return 1;
+  if(freemem<MEM_FREE_2_THRESHOLD)return Math.min(baseCap,2);
+  return baseCap;
+}
+
+// Çökme fırtınası kesici
+class CrashBreaker{
+  constructor(){this.crashes=[];this.paused=false;this.pausedUntil=0}
+  recordCrash(now=Date.now()){
+    this.crashes.push(now);
+    this.crashes=this.crashes.filter(t=>now-t<CRASH_WINDOW_MS);
+    if(this.crashes.length>=CRASH_LIMIT){
+      this.paused=true;
+      this.pausedUntil=now+CRASH_COOLDOWN_MS;
+    }
+  }
+  checkCooldown(now=Date.now()){
+    if(this.paused&&now>=this.pausedUntil){
+      this.paused=false;
+      this.crashes=[];
+    }
+    return !this.paused;
+  }
+  isPaused(){return this.paused}
+}
+
+// Bir dalgada aynı anda kaç iş koşar: sıralı modda 1, kotası dolmak üzere olan motor varsa 1, bellek az ise azalt, yoksa takım sınırı.
+function waveSize(limits={},agents=[],quotaOf=observedQuota,memCap=DEFAULT_MAX_PARALLEL,os_freemem=null,os_totalmem=null){
   if(limits.parallel===false)return 1;
   const tight=agents.some(a=>Object.values(quotaOf(a.engine)||{}).some(w=>Number(w?.usedPercent)>=QUOTA_SERIAL_PCT));
-  return tight?1:Math.max(1,Number(limits.maxParallel)||DEFAULT_MAX_PARALLEL);
+  const baseCap=tight?1:Math.max(1,Number(limits.maxParallel)||DEFAULT_MAX_PARALLEL);
+  const withMem=memoryParallelCap(baseCap,os_freemem,os_totalmem);
+  return Math.max(1,Math.min(baseCap,withMem));
 }
 const TEST_TIMEOUT_MS=10*60000,TEST_OUTPUT_CHARS=4000,CONFLICT_RETRIES=2;
 const FINAL_TEST_NOTE='Katman ran the project tests itself';
@@ -144,13 +184,51 @@ Object.assign(Office.prototype,{
     const jobSignal=AbortSignal.any([signal,stop.signal,...(timer?[timer]:[])]);
     (run.jobCtl||=new Map()).set(j.agent,{job:j.id,stop});
     const seq=run.jobSeq=(run.jobSeq||0)+1,solo=run.active.size===1;
-    const dir=this.trackGit&&!qa?this.workdir(task):null,before=dir?await gitSnapshot(dir):null;
+    let jobWt=null;
+    const baseDir=this.workdir(task);
+    if(team.limits?.jobWorktrees&&!qa&&accessOf(a)!=='read'){
+      try{jobWt=require('./worktree.cjs').create(baseDir,'job-'+task.id.slice(0,6)+'-'+j.id)}catch(wtErr){run.notes.push('İş worktree açılamadı ('+j.id+'): '+(wtErr?.message||wtErr))}
+    }
+    const dir=jobWt?jobWt.path:(this.trackGit&&!qa?baseDir:null),before=dir?await gitSnapshot(dir):null;
     try{
-      const out=await this.turn(a,task,j.task+'\nHanded over work:\n'+upstream+'\n'+feedback+instruction,qa?'Teslimatı test ediyor':'Görevi yürütüyor',jobSignal,target,{...run.link(j.id,[...new Set(['@plan',...j.after,...rework])]),exec:true,...(qa?{schema:QA_SCHEMA}:{})});
+      const jobPrompt=j.task+'\nHanded over work:\n'+upstream+'\n'+feedback+instruction,turnOpts={...run.link(j.id,[...new Set(['@plan',...j.after,...rework])]),exec:true,...(qa?{schema:QA_SCHEMA}:{})};
+      let out=await this.turn(a,task,jobPrompt,qa?'Teslimatı test ediyor':'Görevi yürütüyor',jobSignal,target,turnOpts);
       // Paralel bir iş araya girdiyse değişiklik kime ait belli olmaz; o durumda yalnız CLI olaylarına güvenilir.
-      if(before&&solo&&run.jobSeq===seq&&run.active.size===1){const rels=snapshotDiff(before,await gitSnapshot(dir));if(rels.length)this.recordJobFiles(task.id,j.agent,rels)}
+      if(before&&solo&&run.jobSeq===seq&&run.active.size===1){
+        let rels=snapshotDiff(before,await gitSnapshot(dir));
+        // Süpervizör: düzenleme isteyen iş hiç dosya değiştirmeden "bitti" dediyse bir kez yeniden teslim istenir (döngü yok).
+        if(!rels.length&&!(run.noChangeRetried||=new Set()).has(j.id)&&supervisor.needsNoChangeRetry({access:accessOf(a),jobText:j.task,output:out})){
+          run.noChangeRetried.add(j.id);
+          this.event('handoff','Dosya değişikliği yok; iş bir kez yeniden teslim isteniyor',a.id,task.id,j.id);
+          out=await this.turn(a,task,jobPrompt+'\n'+supervisor.NO_CHANGE_NOTE,'Yeniden teslim ediyor',jobSignal,target,turnOpts);
+          rels=snapshotDiff(before,await gitSnapshot(dir));
+        }
+        if(rels.length){
+          this.recordJobFiles(task.id,j.agent,rels);
+          if(team.limits?.allowPaths?.length||team.limits?.denyPaths?.length){
+            const sc=require('./model-advisor.cjs').validateScopePaths(rels,{allowPaths:team.limits.allowPaths,denyPaths:team.limits.denyPaths});
+            if(!sc.ok){
+              const msg='Kapsam sınırı uyarısı ('+j.id+'): '+sc.violations.map(v=>v.file+' ('+v.reason+')').join(', ');
+              run.notes.push(msg);
+              this.event('error','Takım kapsam sınırı ihlali',a.id,task.id,msg.slice(0,300));
+            }
+          }
+        }
+      }
+      if(jobWt){
+        try{
+          require('./worktree.cjs').merge(baseDir,jobWt,'Ekip işi '+j.id+': '+task.title);
+          this.event('handoff','İş çalışma ağacı birleştirildi',a.id,task.id,j.id);
+        }catch(mErr){
+          run.notes.push('Worktree birleştirme çakışması ('+j.id+'): '+String(mErr?.message||mErr));
+          this.event('conflict','İş worktree birleştirme çakışması · lidere iletildi',a.id,task.id,String(mErr?.message||mErr).slice(0,300));
+          try{require('./worktree.cjs').remove(baseDir,jobWt)}catch{}
+        }
+        jobWt=null;
+      }
       return out;
     }catch(e){
+      if(jobWt){try{require('./worktree.cjs').remove(baseDir,jobWt)}catch{} jobWt=null}
       if(signal.aborted)throw e;
       if(stop.signal.reason?.user)throw Object.assign(Error(j.id+': '+prompts.USER_STOPPED),{userAction:stop.signal.reason.user});
       if(stop.signal.aborted)throw Object.assign(Error(j.id+' işi dosya çakışması nedeniyle durduruldu.'),{conflict:stop.signal.reason});
@@ -213,7 +291,7 @@ Object.assign(Office.prototype,{
     const roster=members.map(a=>({id:a.id,name:a.name,role:this.s.roles.find(r=>r.id===a.role)?.name||'',access:a.access}));
     this.event('handoff','Lider kurtarma planı hazırlıyor',lead.id,task.id,[...failed.keys()].join(', '));
     let plan;
-    try{plan=unpack(await this.turn(lead,task,prompts.recover(failures,roster),'Kurtarma planı hazırlıyor',signal,target,{...run.link('@recover',[...failed.keys()]),schema:RECOVER_SCHEMA}))}
+    try{plan=unpack(await this.turn(lead,task,prompts.recover(failures,roster),'Kurtarma planı hazırlıyor',signal,target,{...run.link('@recover',[...failed.keys()]),schema:RECOVER_SCHEMA,noMcp:true}))}
     catch(e){if(signal.aborted)throw e;this.event('error','Kurtarma planı alınamadı',lead.id,task.id,String(e?.message||e).slice(0,300));return false}
     let changed=false;
     for(const r of Array.isArray(plan?.recover)?plan.recover:[])if(this.applyRecovery(run,failed,r))changed=true;
@@ -248,7 +326,7 @@ Object.assign(Office.prototype,{
     return true;
   },
   failJob(run,failed,j,reason,title){
-    const msg=reason?.message||String(reason);
+    const msg=reason?.message||String(reason); const cls=supervisor.classifyFailure(reason,msg); run.task.jobFailures||={}; run.task.jobFailures[j.id]={class:cls.class,label:cls.label,message:msg.slice(0,300),time:Date.now()};
     failed.set(j.id,msg);
     run.active?.delete(j.id);run.syncTodos?.();
     this.event('error',title,j.agent,run.task.id,(j.id+': '+msg).slice(0,300));
@@ -259,6 +337,7 @@ Object.assign(Office.prototype,{
     const {members,signal}=run;
     const canWrite=j=>{const a=members.find(x=>x.id===j.agent);return !!a&&a.access!=='read'&&this.roleKind(a)!=='qa'};
     const redo=run.redo||=new Map(),running=new Map(),gates=[],noted=new Set();
+    run.crashBreaker||=new CrashBreaker();
     // redo kaydı: note = iş başarılı olana kadar kalan yönlendirme (lider geri bildirimi, kurtarma notu); extra = son denemeye özel not (çakışma, kesinti).
     const launch=j=>{
       const r=redo.get(j.id),since=Date.now();
@@ -282,6 +361,14 @@ Object.assign(Office.prototype,{
   // Hazır işlerden, çalışanlarla dosya çakışmayan ve ajanı boşta olanları kalan yer kadar başlatır.
   fillSlots(run,failed,running,launch,canWrite,noted){
     const {task,team,jobs}=run;
+    run.crashBreaker||=new CrashBreaker();
+    // Çökme fırtınası kesici cool-down kontrol
+    if(!run.crashBreaker.checkCooldown()){
+      if(!run.crashPausedNoted){
+        run.crashPausedNoted=true;
+        this.event('system','Çökme fırtınası: işler sırayla çalışıyor (cool-down: '+Math.ceil((run.crashBreaker.pausedUntil-Date.now())/1000)+'s)',team.lead,task.id,'3+ işlem çöktü 15 saniyede');
+      }
+    }
     const live=jobs.filter(j=>running.has(j.id)),used=new Set(live.map(j=>j.agent));
     const ready=jobs.filter(j=>!running.has(j.id)&&!run.outputs.has(j.id)&&!failed.has(j.id)&&j.after.every(k=>run.outputs.has(k))&&!used.has(j.agent)&&used.add(j.agent));
     if(!ready.length)return;
@@ -291,9 +378,12 @@ Object.assign(Office.prototype,{
       if(running.has(x.job.id)||noted.has(key))continue;
       noted.add(key);this.event('conflict','Dosya çakışması önlendi',team.lead,task.id,x.job.id+' işi '+x.with+' bitene kadar bekliyor ('+x.file+')');
     }
-    const size=waveSize(team.limits,[...live,...start].map(j=>run.byId.get(j.agent)).filter(Boolean));
-    if(size===1&&team.limits?.parallel!==false&&live.length+start.length>1&&!run.quotaNoted){run.quotaNoted=true;this.event('quota','Kota sınırına yakın: işler sırayla çalışıyor',team.lead,task.id,'Kullanım %'+QUOTA_SERIAL_PCT+' üzerinde')}
-    start.slice(0,Math.max(0,size-live.length)).forEach(launch);
+    const agents=[...live,...start].map(j=>run.byId.get(j.agent)).filter(Boolean);
+    const crashPaused=!run.crashBreaker.checkCooldown();
+    const size=waveSize(team.limits,agents,undefined,undefined,()=>(require('node:os').freemem?.()));
+    if(size===1&&!crashPaused&&team.limits?.parallel!==false&&live.length+start.length>1&&!run.quotaNoted){run.quotaNoted=true;this.event('quota','Kota sınırına yakın: işler sırayla çalışıyor',team.lead,task.id,'Kullanım %'+QUOTA_SERIAL_PCT+' üzerinde')}
+    const slotCount=Math.max(0,crashPaused?1:size-live.length);
+    start.slice(0,slotCount).forEach(launch);
   },
   settleJob(run,failed,{j,r,since},gates){
     const task=run.task,redo=run.redo,prev=redo.get(j.id);
@@ -304,10 +394,27 @@ Object.assign(Office.prototype,{
     const c=r.status==='rejected'&&r.reason?.conflict,tries=prev?.tries||0;
     if(c&&tries<CONFLICT_RETRIES){redo.set(j.id,{...prev,tries:tries+1,extra:prompts.conflictRedo(c.file,c.with)});this.event('conflict','Çakışan iş durduruldu, yeniden koşacak',j.agent,task.id,j.id+' / '+c.with+' ('+c.file+')');return}
     const t=prev?.transient||0;
-    if(r.status==='rejected'&&t<TRANSIENT_RETRIES&&isTransient(r.reason)){redo.set(j.id,{...prev,transient:t+1,extra:prompts.INTERRUPTED});this.event('retry','Geçici hata, iş yeniden deneniyor',j.agent,task.id,(j.id+': '+(r.reason?.message||r.reason)).slice(0,300));return}
-    if(r.status==='rejected'){this.failJob(run,failed,j,r.reason,'İş başarısız oldu');return}
+    if(r.status==='rejected'&&t<TRANSIENT_RETRIES&&isTransient(r.reason)){
+      // Crash records are tracked for storm breaker
+      if(/spawn|fork|execFile|ENOENT|ESRCH/.test(String(r.reason?.message||r.reason))){
+        (run.crashBreaker||=new CrashBreaker()).recordCrash();
+      }
+      redo.set(j.id,{...prev,transient:t+1,extra:prompts.INTERRUPTED});this.event('retry','Geçici hata, iş yeniden deneniyor',j.agent,task.id,(j.id+': '+(r.reason?.message||r.reason)).slice(0,300));return
+    }
+    if(r.status==='rejected'){
+      const cls=supervisor.classifyFailure(r.reason,String(r.reason?.message||r.reason||''));
+      if(cls.class==='quota'){
+        const {nextWait}=require('./quota.cjs');
+        const w=nextWait(String(r.reason?.message||r.reason||''),0);
+        run.task.parkedQuotaJobs||={};
+        run.task.parkedQuotaJobs[j.id]={agent:j.agent,resetAt:w?.resetAt||null,until:w?.until||null,reason:String(r.reason?.message||r.reason||'').slice(0,240),time:Date.now()};
+        this.failJob(run,failed,j,r.reason,'Kota doldu · yalnız bu iş park edildi');
+        return;
+      }
+      this.failJob(run,failed,j,r.reason,'İş başarısız oldu');return
+    }
     if(this.roleKind(run.byId.get(j.agent))==='qa'){gates.push({j,out:r.value,since});return}
-    this.record(run,j.id,r.value);redo.delete(j.id);
+    this.receiveWorkerReport(run,j.id,r.value);redo.delete(j.id);
   },
   // QA onayı alınamazsa takım durmaz: QA işi düşmüş sayılır, lider kurtarma turunda karar verir.
   async settleQa(run,failed,{j,out,since}){
@@ -316,4 +423,4 @@ Object.assign(Office.prototype,{
   }
 });
 }
-module.exports={installTeamExec,unpack,isTransient,fileMentions,splitConflicts,waveSize,runProjectTest,qaVerdict,gitSnapshot,snapshotDiff,QUOTA_SERIAL_PCT,DEFAULT_MAX_PARALLEL,CHECKPOINT_OUTPUT_CHARS};
+module.exports={installTeamExec,unpack,isTransient,fileMentions,splitConflicts,waveSize,runProjectTest,qaVerdict,gitSnapshot,snapshotDiff,QUOTA_SERIAL_PCT,DEFAULT_MAX_PARALLEL,CHECKPOINT_OUTPUT_CHARS,memoryParallelCap,CrashBreaker,MEM_FREE_1_THRESHOLD,MEM_FREE_2_THRESHOLD,CRASH_WINDOW_MS,CRASH_LIMIT,CRASH_COOLDOWN_MS};

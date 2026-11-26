@@ -1,26 +1,37 @@
-const test=require('node:test');
-const assert=require('node:assert/strict');
-const fs=require('node:fs');
-const path=require('node:path');
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 
-const root=path.join(__dirname,'..');
-const packaged=()=>{
-  const src=fs.readFileSync(path.join(root,'package.cjs'),'utf8');
-  const list=src.match(/for\s*\(\s*const f of\s*\[([^\]]+)\]\s*\)\s*copy\(/);
-  assert.ok(list,'package.cjs dosya listesi bulunamadı');
-  return new Set([...list[1].matchAll(/'([^']+)'/g)].map(m=>m[1]));
-};
+const ROOT = path.join(__dirname, '..');
 
-test('ana süreçteki her yerel require paket listesinde',()=>{
-  const files=packaged(),seen=new Set(),queue=['main.cjs','preload.cjs'];
-  // A file is packaged when it, or one of its parent folders (e.g. 'actions'), is in the list.
-  const listed=f=>f.split('/').some((_,i,parts)=>files.has(parts.slice(0,i+1).join('/')));
-  while(queue.length){
-    const f=queue.shift();if(seen.has(f))continue;seen.add(f);
-    assert.ok(listed(f),f+' package.cjs listesinde yok; paketli uygulama açılışta çöker');
-    const src=fs.readFileSync(path.join(root,f),'utf8');
-    for(const m of src.matchAll(/require\('(\.\.?\/[^']+\.cjs)'\)/g))queue.push(path.posix.normalize(path.posix.join(path.posix.dirname(f),m[1])));
+// package.cjs kopyalanacak kök dosyaları elle listeler; main.cjs'den erişilen her yerel
+// modül listede olmalı, yoksa paketlenmiş uygulama açılışta "Cannot find module" ile çöker.
+function packagedEntries() {
+  const src = fs.readFileSync(path.join(ROOT, 'package.cjs'), 'utf8');
+  const m = src.match(/for\s*\(\s*const\s+f\s+of\s*\[([^\]]+)\]\s*\)\s*copy\s*\(/);
+  assert.ok(m, 'package.cjs dosya listesi bulunamadı');
+  return new Set([...m[1].matchAll(/'([^']+)'/g)].map(x => x[1]));
+}
+
+function localRequires(file) {
+  const src = fs.readFileSync(file, 'utf8');
+  return [...src.matchAll(/require\(\s*['"](\.{1,2}\/[^'"]+)['"]\s*\)/g)].map(x => path.resolve(path.dirname(file), x[1]));
+}
+
+test('main.cjs ile erişilen tüm yerel modüller paket listesinde', () => {
+  const entries = packagedEntries();
+  const seen = new Set();
+  const queue = [path.join(ROOT, 'main.cjs'), path.join(ROOT, 'preload.cjs')];
+  const missing = [];
+  while (queue.length) {
+    let file = queue.pop();
+    if (!fs.existsSync(file) && fs.existsSync(file + '.cjs')) file += '.cjs';
+    if (seen.has(file) || !fs.existsSync(file) || !/\.c?js$/.test(file)) continue;
+    seen.add(file);
+    const top = path.relative(ROOT, file).split(path.sep)[0];
+    if (!entries.has(top)) missing.push(top);
+    queue.push(...localRequires(file));
   }
-  assert.ok(seen.has('actions/chat-ops.cjs'));
-  assert.ok(seen.has('quota.cjs'));
+  assert.deepEqual([...new Set(missing)], []);
 });

@@ -9,7 +9,7 @@ const { randomUUID } = require('node:crypto');
 const { reconcileTodos, extractNumberedLists } = require('./continuity.cjs');
 
 const MODES = ['off', 'local', 'agent', 'model'];
-const DEFAULTS = Object.freeze({ normal: 'agent', team: 'local', engine: '', model: '' });
+const DEFAULTS = Object.freeze({ normal: 'local', team: 'local', engine: '', model: '' });
 const MAX_CHECKPOINT = 4000;
 const TRANSCRIPT_BUDGET = 14000;
 const MODEL_TIMEOUT_MS = 90000;
@@ -234,8 +234,10 @@ function parseEntrySections(blockInner) {
 
 function safeDevamPath(workdir) {
   if (!workdir || typeof workdir !== 'string') throw Error('Çalışma klasörü belirtilmedi.');
+  let st;
+  try { st = fs.lstatSync(workdir); } catch { throw Error('Çalışma klasörü bulunamadı.'); }
+  if (st.isSymbolicLink()) throw Error('Çalışma klasörü sembolik bağlantı olamaz.');
   if (!fs.existsSync(workdir)) throw Error('Çalışma klasörü bulunamadı.');
-  if (fs.lstatSync(workdir).isSymbolicLink()) throw Error('Çalışma klasörü sembolik bağlantı olamaz.');
   const target = path.join(workdir, DEVAM_FILE);
   if (fs.existsSync(target) && fs.lstatSync(target).isSymbolicLink()) {
     throw Error('devam.md sembolik bağlantı olamaz.');
@@ -350,7 +352,14 @@ async function createCheckpoint({ settings, kind = 'normal', title = '', message
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   timer.unref?.();
   try {
-    const runAgent = { ...plan.agent, access: 'read', write: false, disabled: [] };
+    // Model özet turunda MCP, beceri, kullanıcı bağlamı ve alt ajanlar tamamen kapatılır (yalnız döküm özetlenir).
+    const runAgent = {
+      ...plan.agent,
+      access: 'read',
+      write: false,
+      noMcp: true,
+      disabled: ['mcp:*', 'skills:*', 'context:user', 'subagents:off']
+    };
     const res = await runFn(runAgent, checkpointPrompt({ title, messages }), cwd, ctrl.signal);
     const text = clip(res?.text, MAX_CHECKPOINT);
     if (!text) return { text: local, source: 'local', error: 'Model boş not döndürdü.' };

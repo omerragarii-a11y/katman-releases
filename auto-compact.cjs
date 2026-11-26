@@ -6,6 +6,21 @@ const { writeDevamFile } = require('./compaction-checkpoint.cjs');
 const EXPIRY_MS = 60 * 60 * 1000;
 const EARLY_LEAD_MS = 5 * 60 * 1000;
 const DEFAULT_POLL_MS = 30 * 1000;
+// 4 saatten uzun süredir terk edilmiş eski sohbetlerde arka planda soğuk /compact çağırıp kota yakma.
+const MAX_STALE_AUTO_COMPACT_MS = 4 * 60 * 60 * 1000;
+// Bağlam 200K uzun-bağlam fiyat eşiğine ulaşmadan önce (varsayılan 155K veya pencerenin %78'i) proaktif sıkıştırma.
+const CONTEXT_COMPACT_TOKENS = 155_000;
+const CONTEXT_COMPACT_RATIO = 0.78;
+
+function exceedsContextThreshold(engine, ctx, { maxTokens = CONTEXT_COMPACT_TOKENS, maxRatio = CONTEXT_COMPACT_RATIO } = {}) {
+  if (!COMPACTION_SUPPORT[engine]?.supported) return false;
+  const used = Number(ctx?.contextTokens) || 0;
+  if (used <= 0) return false;
+  const win = Number(ctx?.contextWindow) || 0;
+  const ratioLimit = win > 0 ? Math.round(win * maxRatio) : Infinity;
+  const limit = Math.min(maxTokens, ratioLimit);
+  return used >= limit;
+}
 
 function handoffSuffix(devamOk, cp) {
   if (devamOk && cp?.saved) return ' Kaldığın yer devam.md dosyasına ve proje hafızasına kaydedildi.';
@@ -85,6 +100,7 @@ class AutoCompactManager {
     save = () => {},
     expiryMs = EXPIRY_MS,
     earlyLeadMs = EARLY_LEAD_MS,
+    maxStaleMs = MAX_STALE_AUTO_COMPACT_MS,
     pollMs = DEFAULT_POLL_MS
   } = {}) {
     this.getOffice = getOffice;
@@ -98,6 +114,7 @@ class AutoCompactManager {
     this.save = save;
     this.expiryMs = expiryMs;
     this.earlyLeadMs = Math.max(0, Math.min(expiryMs, Number(earlyLeadMs) || 0));
+    this.maxStaleMs = Math.max(expiryMs, Number(maxStaleMs) || MAX_STALE_AUTO_COMPACT_MS);
     this.pollMs = pollMs;
     this.inFlight = new Set();
     this.handledCycle = new Map();
@@ -144,7 +161,6 @@ class AutoCompactManager {
   }
 
   notifyTurnEnded(now = this.nowFn()) {
-    if (!this.pendingAfterTurn.size) return;
     void this.tick(now);
   }
 
@@ -201,7 +217,9 @@ class AutoCompactManager {
       Number(lastReply.time) || 0
     );
     const elapsed = now - lastActiveAt;
-    if (!lastActiveAt || elapsed < this.triggerAfterMs()) return null;
+    const ctxHigh = exceedsContextThreshold(chat.engine, lastReply.context || chat.lastContext);
+    if (!lastActiveAt || (elapsed < this.triggerAfterMs() && !ctxHigh)) return null;
+    if (!ctxHigh && elapsed > this.maxStaleMs) return null;
 
     if (this.handledCycle.get(key) === lastActiveAt || chat.compaction?.handledFor === lastActiveAt) return null;
 
@@ -211,7 +229,9 @@ class AutoCompactManager {
       return null;
     }
 
-    const triggerSource = elapsed < this.expiryMs ? 'cache-early' : 'cache-expiry';
+    const triggerSource = ctxHigh && elapsed < this.triggerAfterMs()
+      ? 'context-threshold'
+      : (elapsed < this.expiryMs ? 'cache-early' : 'cache-expiry');
     this.pendingAfterTurn.delete(key);
     this.inFlight.add(key);
     this.handledCycle.set(key, lastActiveAt);
@@ -266,9 +286,11 @@ class AutoCompactManager {
             ...(devamError ? { lastError: devamError, devamError } : {}),
             ...(checkpoint ? { checkpoint } : {})
           };
-          const baseText = triggerSource === 'cache-early'
-            ? 'Önbellek süresi dolmadan önce sohbetin bağlamı otomatik olarak sıkıştırıldı.'
-            : '60 dakikalık önbellek süresi dolduğu için sohbetin bağlamı otomatik olarak sıkıştırıldı.';
+          const baseText = triggerSource === 'context-threshold'
+            ? 'Bağlam doluluk eşiği aşıldığı için (uzun bağlam maliyetini önlemek adına) oturum otomatik sıkıştırıldı.'
+            : (triggerSource === 'cache-early'
+              ? 'Önbellek süresi dolmadan önce sohbetin bağlamı otomatik olarak sıkıştırıldı.'
+              : '60 dakikalık önbellek süresi dolduğu için sohbetin bağlamı otomatik olarak sıkıştırıldı.');
           chat.messages.push({
             id: id(),
             role: 'system',
@@ -357,7 +379,10 @@ class AutoCompactManager {
       }
     }
     const elapsed = now - lastActiveAt;
-    if (!lastActiveAt || elapsed < this.triggerAfterMs()) return null;
+    const latestCtx = [...scopedTasks].reverse().find(t => t.contextByAgent?.[agentId]?.reported)?.contextByAgent?.[agentId] || null;
+    const ctxHigh = exceedsContextThreshold(agent.engine, latestCtx);
+    if (!lastActiveAt || (elapsed < this.triggerAfterMs() && !ctxHigh)) return null;
+    if (!ctxHigh && elapsed > this.maxStaleMs) return null;
 
     if (this.handledCycle.get(key) === lastActiveAt || prevComp.handledFor === lastActiveAt) return null;
 
@@ -370,7 +395,9 @@ class AutoCompactManager {
       return null;
     }
 
-    const triggerSource = elapsed < this.expiryMs ? 'cache-early' : 'cache-expiry';
+    const triggerSource = ctxHigh && elapsed < this.triggerAfterMs()
+      ? 'context-threshold'
+      : (elapsed < this.expiryMs ? 'cache-early' : 'cache-expiry');
     this.pendingAfterTurn.delete(key);
     this.inFlight.add(key);
     this.handledCycle.set(key, lastActiveAt);
@@ -515,4 +542,4 @@ class AutoCompactManager {
   }
 }
 
-module.exports = { AutoCompactManager, EXPIRY_MS, EARLY_LEAD_MS, findNativeSessionFor, actorLabelFor };
+module.exports = { AutoCompactManager, EXPIRY_MS, EARLY_LEAD_MS, MAX_STALE_AUTO_COMPACT_MS, CONTEXT_COMPACT_TOKENS, CONTEXT_COMPACT_RATIO, exceedsContextThreshold, findNativeSessionFor, actorLabelFor };

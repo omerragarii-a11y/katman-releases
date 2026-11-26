@@ -181,6 +181,24 @@ function create(K) {
       K.save(); return K.snapshot()
     }
     },
+    normalChatSteer: async (p, s, op) => {
+      {
+      const res = K.normalChat.steer({ id: K.required(p.id, 80), text: K.required(p.text, 4000) });
+      K.save(); return { ...res, state: K.snapshot() };
+      }
+    },
+    accountProfiles: async (p, s, op) => {
+      {
+      const ap = require('../account-profiles.cjs');
+      if (p?.mode === 'save') {
+        const next = ap.validateConfigState({ enabled: !!p.enabled, termsAccepted: !!p.termsAccepted, profiles: p.profiles });
+        K.preferences.accountProfiles = next;
+        K.savePreferences();
+        return next;
+      }
+      return ap.validateConfigState(K.preferences.accountProfiles || {});
+      }
+    },
     normalChatSendNow: async (p, s, op) => {
       {
       const files = (p.files || []).filter(f => typeof f.path === 'string' && path.dirname(path.resolve(f.path)) === K.attachDir() && fs.existsSync(f.path)).map(f => ({ path: f.path, name: path.basename(f.path).slice(37), size: fs.statSync(f.path).size }));
@@ -314,6 +332,296 @@ function create(K) {
     },
     normalChatWorktree: async (p, s, op) => {
       { const nid = K.required(p.id, 80); K.sessionPool?.invalidate('normal:' + nid); K.normalChat.worktree(nid, K.required(p.mode, 20), require('../worktree.cjs'), K.root()); const ch = (s.normalChats || []).find(c => c.id === nid); if (ch) K.prewarmNormalChat(ch); K.save(); return K.snapshot() }
+    },
+    listNativeSessions: async (p, s, op) => {
+      {
+      const {listSessions}=require('../cli-sessions.cjs');
+      const result=listSessions(K.root());
+      return {claude:result.claude||[],codex:result.codex||[]};
+      }
+    },
+    normalChatImportSession: async (p, s, op) => {
+      {
+      const {isValidSessionId}=require('../cli-sessions.cjs');
+      const chatId=K.required(p.id,80);
+      const sessionId=K.str(p.sessionId,160);
+      const engine=K.str(p.engine,20);
+      if(!sessionId||!isValidSessionId(sessionId))throw Error('Geçersiz oturum kimliği.');
+      if(!['claude','codex'].includes(engine))throw Error('Geçersiz motor.');
+      if(K.normalChat.isRunning(chatId))throw Error('Sohbet şu anda çalışıyor; oturum içe aktarılamaz.');
+      const chat=K.normalChat.find(chatId);
+      chat.nativeSessionId=sessionId;
+      chat.engine=engine;
+      K.sessionPool?.invalidate('normal:'+chatId);
+      K.save();
+      K.changed();
+      return K.snapshot();
+      }
+    },
+    normalChatOpenTerminal: async (p, s, op) => {
+      {
+      const {isValidSessionId}=require('../cli-sessions.cjs');
+      const {resolveTool}=require('../engine.cjs');
+      const chatId=K.required(p.id,80);
+      const chat=K.normalChat.find(chatId);
+      if(K.normalChat.isRunning(chatId))throw Error('Sohbet şu anda çalışıyor; terminal açılamaz.');
+      if(!chat.nativeSessionId)throw Error('Bu sohbet yerel bir oturuma bağlı değil.');
+      const sessionId=chat.nativeSessionId;
+      if(!isValidSessionId(sessionId))throw Error('Geçersiz oturum kimliği formatı.');
+      const engine=chat.engine||'claude';
+      const cwd=K.root();
+      let terminalId;
+      if(engine==='claude'){
+        const tool=resolveTool(engine);
+        const args=['--resume',sessionId];
+        terminalId=randomUUID();
+        const label='Claude · '+sessionId.slice(0,8)+'...';
+        if(tool){
+          K.makeTerminal(terminalId,label,'',{file:tool.file,argv:[...(tool.args||[]),...args],engine,cwd,cols:p?.cols,rows:p?.rows});
+        }else{
+          K.makeTerminal(terminalId,label,'claude --resume '+sessionId,{engine,cwd,cols:p?.cols,rows:p?.rows});
+        }
+      }else if(engine==='codex'){
+        const tool=resolveTool(engine);
+        const args=['resume',sessionId];
+        terminalId=randomUUID();
+        const label='Codex · '+sessionId.slice(0,8)+'...';
+        if(tool){
+          K.makeTerminal(terminalId,label,'',{file:tool.file,argv:[...(tool.args||[]),...args],engine,cwd,cols:p?.cols,rows:p?.rows});
+        }else{
+          K.makeTerminal(terminalId,label,'codex resume '+sessionId,{engine,cwd,cols:p?.cols,rows:p?.rows});
+        }
+      }else{
+        throw Error('Motor desteklenmiyor: '+engine);
+      }
+      return {ok:true,terminalId};
+      }
+    },
+    openSessionTerminal: async (p, s, op) => {
+      {
+      const {isValidSessionId}=require('../cli-sessions.cjs');
+      const {resolveTool}=require('../engine.cjs');
+      const target=K.required(p.target,90);
+      const session=K.str(p.session,80);
+      const agentId=K.str(p.agentId,80);
+      const team=(s.teams||[]).find(t=>t.id===target);
+      const wantedAgentId=agentId||(team?team.lead:target);
+      const agent=(s.agents||[]).find(a=>a.id===wantedAgentId);
+      if(!agent)throw Error('Ajan bulunamadı.');
+      const entry=Object.entries(s.nativeSessions||{}).find(([k,v])=>{
+        if(!v||typeof v!=='string')return false;
+        try{const arr=JSON.parse(k);return Array.isArray(arr)&&arr[0]===target&&(arr[1]||'')===session&&arr.includes(agent.id)}catch{return false}
+      });
+      if(!entry)throw Error('Bu ajan oturumu henüz yerel bir CLI oturumuna bağlı değil.');
+      const sessionId=entry[1];
+      if(!isValidSessionId(sessionId))throw Error('Geçersiz oturum kimliği formatı.');
+      const engine=agent.engine||'claude';
+      const sessObj=(s.sessions||[]).find(x=>x.id===session&&x.target===target);
+      const cwd=(sessObj?.worktree?.path&&fs.existsSync(sessObj.worktree.path))?sessObj.worktree.path:K.root();
+      const tool=resolveTool(engine);
+      const terminalId=randomUUID();
+      const label=(agent.name||engine)+' · '+sessionId.slice(0,8)+'...';
+      if(engine==='claude'){
+        const args=['--resume',sessionId];
+        if(tool)K.makeTerminal(terminalId,label,'',{file:tool.file,argv:[...(tool.args||[]),...args],engine,cwd,cols:p?.cols,rows:p?.rows});
+        else K.makeTerminal(terminalId,label,'claude --resume '+sessionId,{engine,cwd,cols:p?.cols,rows:p?.rows});
+      }else if(engine==='codex'){
+        const args=['resume',sessionId];
+        if(tool)K.makeTerminal(terminalId,label,'',{file:tool.file,argv:[...(tool.args||[]),...args],engine,cwd,cols:p?.cols,rows:p?.rows});
+        else K.makeTerminal(terminalId,label,'codex resume '+sessionId,{engine,cwd,cols:p?.cols,rows:p?.rows});
+      }else{
+        throw Error('Terminalde açma şu an Claude Code ve Codex için desteklenir: '+engine);
+      }
+      return {ok:true,terminalId,sessionId,engine};
+      }
+    },
+    terminalPopout: async (p, s, op) => {
+      {
+      const {spawn}=require('node:child_process');
+      const cwd=p?.cwd&&fs.existsSync(String(p.cwd))?String(p.cwd):K.root();
+      const engine=K.str(p?.engine,20);
+      const sessionId=K.str(p?.sessionId,160);
+      const {isValidSessionId}=require('../cli-sessions.cjs');
+      let cmdLine='';
+      if(sessionId&&isValidSessionId(sessionId)){
+        if(engine==='claude')cmdLine='claude --resume '+sessionId;
+        else if(engine==='codex')cmdLine='codex resume '+sessionId;
+      }
+      if(process.platform==='win32'){
+        const psCmd=cmdLine
+          ? `Set-Location -LiteralPath '${cwd.replace(/'/g,"''")}'; ${cmdLine}`
+          : `Set-Location -LiteralPath '${cwd.replace(/'/g,"''")}'`;
+        const child=spawn('cmd.exe',['/c','start','Katman Terminal','powershell.exe','-NoExit','-Command',psCmd],{cwd,detached:true,stdio:'ignore',windowsHide:false});
+        child.unref();
+        return {ok:true,popped:true,cwd};
+      }
+      return {ok:false,popped:false,cwd};
+      }
+    },
+    richResults: async (p, s, op) => {
+      const rr = require('../rich-results.cjs');
+      return rr.extractRichResults(K.str(p.text, 100000), { projectRoot: K.root(), edited: Array.isArray(p.edited) ? p.edited : [] });
+    },
+    branchTree: async (p, s, op) => {
+      const rr = require('../rich-results.cjs');
+      return rr.buildBranchTree(s.normalChats || [], s.sessions || []);
+    },
+    globalHistorySearch: async (p, s, op) => {
+      const rr = require('../rich-results.cjs');
+      return { hits: rr.searchAllHistory(s, K.str(p.query, 400), { store: K.store || null, limit: Number(p.limit) || 40 }) };
+    },
+    modelAdvisorSuggest: async (p, s, op) => {
+      const ma = require('../model-advisor.cjs');
+      return ma.suggestModelAndEffort(K.str(p.text, 20000), { engine: K.str(p.engine, 20) || 'claude', currentModel: K.str(p.model, 120), currentEffort: K.str(p.effort, 40) });
+    },
+    costBreakdown: async (p, s, op) => {
+      const ma = require('../model-advisor.cjs');
+      return ma.computeCostBreakdown(s);
+    },
+    validateTeamScope: async (p, s, op) => {
+      const ma = require('../model-advisor.cjs');
+      return ma.validateScopePaths(Array.isArray(p.files) ? p.files : [], { allowPaths: p.allowPaths, denyPaths: p.denyPaths });
+    },
+    accountProfilesSave: async (p, s, op) => {
+      const ap = require('../account-profiles.cjs');
+      const cur = ap.validateConfigState(K.preferences.accountProfiles);
+      const next = ap.validateConfigState({
+        enabled: p?.enabled !== undefined ? Boolean(p.enabled) : cur.enabled,
+        termsAccepted: p?.termsAccepted !== undefined ? Boolean(p.termsAccepted) : cur.termsAccepted,
+        profiles: Array.isArray(p?.profiles) ? p.profiles : cur.profiles
+      });
+      if (p?.enabled && !next.termsAccepted) {
+        throw Error('Çoklu hesap profillerini açmadan önce sağlayıcı kullanım şartları bildirimini onaylamalısın.');
+      }
+      K.preferences.accountProfiles = next;
+      K.savePreferences();
+      K.changed();
+      return K.snapshot();
+    },
+    routineSave: async (p, s, op) => {
+      const rt = require('../routines.cjs');
+      s.routines ||= [];
+      const item = rt.createRoutine(p || {});
+      s.routines.push(item);
+      K.save(); K.changed();
+      return item;
+    },
+    routineApprove: async (p, s, op) => {
+      if (!K.routineManager) throw Error('Rutin yöneticisi aktif değil.');
+      const r = K.routineManager.approve(K.required(p.id, 80));
+      K.save(); return r;
+    },
+    routineSnooze: async (p, s, op) => {
+      const rt = require('../routines.cjs');
+      const item = (s.routines || []).find(r => r.id === K.required(p.id, 80));
+      if (!item) throw Error('Rutin bulunamadı.');
+      rt.snoozeRoutine(item, Number(p.minutes) || 30);
+      K.save(); K.changed();
+      return item;
+    },
+    routineToggle: async (p, s, op) => {
+      const item = (s.routines || []).find(r => r.id === K.required(p.id, 80));
+      if (!item) throw Error('Rutin bulunamadı.');
+      item.enabled = p?.enabled !== undefined ? Boolean(p.enabled) : !item.enabled;
+      if (!item.enabled) item.pendingApproval = false;
+      K.save(); K.changed();
+      return K.snapshot();
+    },
+    routineDelete: async (p, s, op) => {
+      const rid = K.required(p.id, 80);
+      s.routines = (s.routines || []).filter(r => r.id !== rid);
+      K.save(); K.changed();
+      return K.snapshot();
+    },
+    skillPropose: async (p, s, op) => {
+      const sk = require('../skill-ops.cjs');
+      const mem = memory.read(K.root());
+      return { proposals: sk.proposeSkillsFromMemory(mem.notes || [], { minRepeat: Number(p?.minRepeat) || 3 }) };
+    },
+    skillSync: async (p, s, op) => {
+      const sk = require('../skill-ops.cjs');
+      const saved = sk.saveSkillVersion(K.root(), K.required(p.name, 80), K.required(p.content, 60000));
+      const synced = sk.syncSkillAcrossEngines(K.root(), saved.name, K.required(p.content, 60000), Array.isArray(p.engines) ? p.engines : ['claude', 'codex', 'agents']);
+      return { version: saved, synced };
+    },
+    skillVersions: async (p, s, op) => {
+      const sk = require('../skill-ops.cjs');
+      return { versions: sk.listSkillVersions(K.root(), K.required(p.name, 80)) };
+    },
+    skillRollback: async (p, s, op) => {
+      const sk = require('../skill-ops.cjs');
+      const restored = sk.rollbackSkillVersion(K.root(), K.required(p.name, 80), K.required(p.versionId, 80));
+      const synced = sk.syncSkillAcrossEngines(K.root(), restored.name, restored.content, Array.isArray(p.engines) ? p.engines : ['claude', 'codex', 'agents']);
+      return { restored, synced };
+    },
+    teamOptimization: async (p, s, op) => {
+      const sk = require('../skill-ops.cjs');
+      const team = (s.teams || []).find(t => t.id === K.required(p.teamId, 80));
+      if (!team) throw Error('Takım bulunamadı.');
+      return sk.analyzeTeamOptimization(team, s.agents || [], s.tasks || [], s.roles || []);
+    },
+    teamAutonomySet: async (p, s, op) => {
+      const sk = require('../skill-ops.cjs');
+      const team = (s.teams || []).find(t => t.id === K.required(p.teamId, 80));
+      if (!team) throw Error('Takım bulunamadı.');
+      const mode = K.required(p.autonomyMode, 20);
+      if (!sk.AUTONOMY_MODES.includes(mode)) throw Error('Geçersiz otonomi modu.');
+      team.autonomyMode = mode;
+      K.save(); K.changed();
+      return K.snapshot();
+    },
+    teamOptimizationApply: async (p, s, op) => {
+      const sk = require('../skill-ops.cjs');
+      const team = (s.teams || []).find(t => t.id === K.required(p.teamId, 80));
+      if (!team) throw Error('Takım bulunamadı.');
+      const analysis = sk.analyzeTeamOptimization(team, s.agents || [], s.tasks || [], s.roles || []);
+      const proposal = (analysis?.proposals || []).find(x => x.id === K.required(p.proposalId, 80));
+      if (!proposal) throw Error('Uygulanacak ekip önerisi bulunamadı.');
+      const res = sk.applyTeamProposalWithUndo(team, proposal);
+      s.teamUndoSnapshots ||= {};
+      s.teamUndoSnapshots[team.id] = { ...res.undoSnapshot, proposalTitle: proposal.title, at: Date.now() };
+      K.save(); K.changed();
+      return { applied: true, proposal, snapshot: K.snapshot() };
+    },
+    teamOptimizationUndo: async (p, s, op) => {
+      const team = (s.teams || []).find(t => t.id === K.required(p.teamId, 80));
+      if (!team) throw Error('Takım bulunamadı.');
+      const undo = s.teamUndoSnapshots?.[team.id];
+      if (!undo) throw Error('Geri alınacak ekip değişikliği bulunamadı.');
+      if (undo.limits) team.limits = structuredClone(undo.limits);
+      if (Array.isArray(undo.members) && undo.members.length) team.members = [...undo.members];
+      delete s.teamUndoSnapshots[team.id];
+      K.save(); K.changed();
+      return K.snapshot();
+    },
+    cuaEvaluate: async (p, s, op) => {
+      if (!K.cuaGate) throw Error('CUA izin kapısı başlatılmadı.');
+      const res = K.cuaGate.evaluateAction(p || {});
+      K.changed();
+      return res;
+    },
+    cuaApproveDomain: async (p, s, op) => {
+      if (!K.cuaGate) throw Error('CUA izin kapısı başlatılmadı.');
+      const sessionKey = K.required(p.sessionKey, 120);
+      const domain = K.required(p.domain, 160).toLowerCase();
+      K.cuaGate.approveDomain(sessionKey, domain);
+      K.preferences.cuaApprovedDomains ||= {};
+      const list = Array.isArray(K.preferences.cuaApprovedDomains[sessionKey]) ? K.preferences.cuaApprovedDomains[sessionKey] : [];
+      if (!list.includes(domain)) K.preferences.cuaApprovedDomains[sessionKey] = [...list, domain];
+      K.savePreferences();
+      K.changed();
+      return { ok: true, snapshot: K.snapshot() };
+    },
+    cuaRevokeSession: async (p, s, op) => {
+      if (!K.cuaGate) throw Error('CUA izin kapısı başlatılmadı.');
+      const sessionKey = K.required(p.sessionKey, 120);
+      K.cuaGate.revokeSession(sessionKey);
+      if (K.preferences.cuaApprovedDomains && sessionKey in K.preferences.cuaApprovedDomains) {
+        delete K.preferences.cuaApprovedDomains[sessionKey];
+        K.savePreferences();
+      }
+      K.changed();
+      return K.snapshot();
     },
   };
   return ops;

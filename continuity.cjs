@@ -309,7 +309,8 @@ function buildContinuityContext({
   messages = [],
   compacted = false,
   recovered = false,
-  idleMs = 0
+  idleMs = 0,
+  hasNativeSession = false
 } = {}) {
   const prior = (messages || []).filter(m => m && m.role !== 'system' && m.who !== 'system' && !m.running && String(m.text || '').trim());
   const targetNum = detectTargetItemNumber(userText);
@@ -369,7 +370,8 @@ function buildContinuityContext({
       sections.push(`Note: No numbered list containing item #${targetNum} was found in this chat's saved messages. Do not fabricate missing items; clearly inform the user.`);
     }
 
-    if (wantsContinue && lastReport && !wantsReport) {
+    // Aktif, sıkıştırılmamış yerel oturum son raporu zaten bağlamında tutar; yalnız taze/bayat oturumda ekle.
+    if (wantsContinue && lastReport && !wantsReport && (!hasNativeSession || staleSession)) {
       sections.push('Latest saved assistant report from this chat (for continuation context):\n' + String(lastReport.text).trim().slice(0, 2600));
     }
   }

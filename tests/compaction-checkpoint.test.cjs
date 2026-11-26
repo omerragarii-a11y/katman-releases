@@ -14,7 +14,7 @@ const msgs = [
 
 test('normalizeSettings geçersiz modları varsayılana çeker', () => {
   assert.deepEqual(cp.normalizeSettings({ normal: 'x', team: 'off', engine: ' claude ', model: 5 }),
-    { normal: 'agent', team: 'off', engine: 'claude', model: '' });
+    { normal: 'local', team: 'off', engine: 'claude', model: '' });
   assert.deepEqual(cp.normalizeSettings(null), { ...cp.DEFAULTS });
 });
 

@@ -6,7 +6,7 @@ const QUOTA_FALLBACK_MS=QUOTA_POLL_MS;  // saat bulunamazsa kontrol aralığı: 
 const QUOTA_MAX_WAIT_MS=6*60*60*1000;   // en uzun tek bekleme sınırı
 const MIN=60*1000,HOUR=60*MIN,DAY=24*HOUR;
 
-const QUOTA_RE=/usage limit|rate[ _-]?limit|quota|resource[ _]exhausted|too many requests|\b429\b|\b529\b|overloaded[_ ]error|limit (?:reached|exceeded)|hit your (?:usage )?limit|reached your [^\n]{0,40}limit|out of credits|insufficient[_ ]quota|credit balance is too low|capacity exhausted|tokens per minute|requests per minute/i;
+const QUOTA_RE=/usage limit|rate[ _-]?limit|quota|resource[ _]exhausted|too many requests|\b429\b|\b529\b|overloaded[_ ]error|limit (?:reached|exceeded)|hit your [^\n]{0,40}limit|reached your [^\n]{0,40}limit|out of (?:usage )?credits|insufficient[_ ]quota|credit balance is too low|capacity exhausted|tokens per minute|requests per minute/i;
 const quotaHit=message=>QUOTA_RE.test(String(message||''));
 
 const UNITS={s:1000,sec:1000,second:1000,m:MIN,min:MIN,minute:MIN,h:HOUR,hr:HOUR,hour:HOUR,d:DAY,day:DAY,sn:1000,saniye:1000,dk:MIN,dakika:MIN,sa:HOUR,saat:HOUR,'gün':DAY};
@@ -314,8 +314,20 @@ function planQuotaWait(message,{tries=0,engine='',stored,observed,pollMs,now=Dat
   };
 }
 
+
+// Uygulama kapanıp açıldığında bekleyen kota devamını geri kurar.
+// Yalnız sıfırlanma saati bilinen ve makul aralıktaki beklemeler geri gelir; süresi geçtiyse kısa gecikmeyle hemen denenir.
+const RESTORE_DELAY_MS=5000,RESTORE_MAX_AHEAD_MS=7*DAY,RESTORE_MAX_STALE_MS=DAY;
+function restoreQuotaWait(wait,now=Date.now()){
+  if(!wait||typeof wait!=="object"||!wait.known)return null;
+  const reset=Number(wait.resetAt),until=Number(wait.until);
+  if(!Number.isFinite(reset)||!Number.isFinite(until))return null;
+  if(reset-now>RESTORE_MAX_AHEAD_MS||now-reset>RESTORE_MAX_STALE_MS)return null;
+  return {...wait,until:Math.max(until,now+RESTORE_DELAY_MS),checking:false,restored:true};
+}
+
 module.exports={
-  quotaHit,resetAt,nextWait,planQuotaWait,
+  quotaHit,resetAt,nextWait,planQuotaWait,restoreQuotaWait,
   MAX_QUOTA_RETRIES,QUOTA_POLL_MS,QUOTA_MARGIN_MS,QUOTA_FALLBACK_MS,QUOTA_MAX_WAIT_MS,
   cloneQuotaSnapshot,mergeQuotaWindows,detectWindowReset,buildQuotaReport,createQuotaTracker,TRACKED_QUOTA_ENGINES
 };
