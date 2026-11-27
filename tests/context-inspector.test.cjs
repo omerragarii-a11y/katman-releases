@@ -349,15 +349,14 @@ test('warmthAlertHtml ve contextInspectorHtml otomatik devam.md + sıkıştırma
   assert.match(inspHtml, /devam\.md/);
 });
 
-test('computeLeanDisabled çakışan kod grafiği ve ağır MCP sunucularını tek tıkla ayıklar; contextInspectorHtml süre dökümü ve uyarıyı gösterir', async () => {
+test('computeLeanDisabled ağır MCP sunucularını tek tıkla ayıklar, tasarruf MCPlerini korur; contextInspectorHtml süre dökümü ve uyarıyı gösterir', async () => {
   const { computeLeanDisabled } = await import(pathToFileURL(path.resolve(__dirname, '../ui/chat-tools-modal.js')).href);
   const { contextInspectorHtml } = await loadCtx();
 
-  const lean = computeLeanDisabled('claude', { mcp: ['codegraph', 'graft', 'codebase-memory-mcp', 'rea', 'context7'], skills: [], plugins: [] });
-  assert.equal(lean.includes('mcp:codegraph'), false, 'Bir kod grafiği açık kalmalı');
-  assert.equal(lean.includes('mcp:context7'), false, 'Hafif yardımcı MCP korunmalı');
-  assert.ok(lean.includes('mcp:graft'));
-  assert.ok(lean.includes('mcp:codebase-memory-mcp'));
+  const lean = computeLeanDisabled('claude', { mcp: ['codegraph', 'graft', 'codebase-memory-mcp', 'context-mode', 'rea', 'context7'], skills: [], plugins: [] });
+  for (const keep of ['codegraph', 'graft', 'codebase-memory-mcp', 'context-mode', 'context7']) {
+    assert.equal(lean.includes('mcp:' + keep), false, keep + ' korunmalı');
+  }
   assert.ok(lean.includes('mcp:rea'));
 
   const now = 1_800_000_000_000;

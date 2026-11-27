@@ -4,6 +4,8 @@
 // birbirinin planını eleştirir ve uzlaşınca ortak bir nihai plan yazar.
 // Motorlar salt okunur çalışır; hiçbir dosya değiştirilmez.
 const { randomUUID } = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const MIN_PARTICIPANTS = 2;
 const MAX_PARTICIPANTS = 4;
@@ -23,9 +25,9 @@ const PROTOCOLS = ['parallel', 'leader'];
 const ACTIVE_PHASES = ['planning', 'debate', 'synthesis', 'approval'];
 const PHASE_LABELS = {
   draft: 'Kurulum hazır',
-  planning: 'Bağımsız planlar',
+  planning: 'Planlama',
   awaiting_debate: 'Tartışmaya hazır',
-  debate: 'Ortak tartışma',
+  debate: 'Sıralı tartışma',
   synthesis: 'Nihai plan yazılıyor',
   approval: 'Son onay',
   done: 'Tamamlandı',
@@ -35,6 +37,17 @@ const PHASE_LABELS = {
 
 const str = (v, max) => String(v ?? '').trim().slice(0, max);
 const clip = (text, max) => { const t = String(text || ''); return t.length > max ? t.slice(0, max) + '\n…(kısaltıldı)' : t; };
+
+function slugifyCouncil(title) {
+  const trMap = { 'ç': 'c', 'ğ': 'g', 'ı': 'i', 'İ': 'i', 'ö': 'o', 'ş': 's', 'ü': 'u', 'Ç': 'c', 'Ğ': 'g', 'Ö': 'o', 'Ş': 's', 'Ü': 'u' };
+  const ascii = String(title || 'konsey-plani').replace(/[çğıİöşüÇĞÖŞÜ]/g, ch => trMap[ch] || ch).toLowerCase();
+  return ascii.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'konsey-plani';
+}
+
+function normalizeDisabledList(raw) {
+  if (!Array.isArray(raw)) return ['subagents:off'];
+  return [...new Set(raw.map(x => String(x || '').trim()).filter(Boolean))].slice(0, 400);
+}
 
 // Son "KARAR:" satırını okur. Bulunamazsa 'unknown' döner (uzlaşma sayılmaz).
 function parseVerdict(text) {
@@ -64,6 +77,7 @@ function normalizeParticipant(p, i, installed) {
     model: str(p.model, 200),
     effort: str(p.effort, 20),
     name: str(p.name, 60) || ENGINE_NAMES[engine],
+    disabled: normalizeDisabledList(p.disabled),
     seat: i,
     status: 'idle',
     sessionId: '',
@@ -100,6 +114,9 @@ function normalizeCouncils(list) {
       protocol: PROTOCOLS.includes(c.protocol) ? c.protocol : 'parallel',
       gateAfterPlanning: Boolean(c.gateAfterPlanning),
       debateApproved: Boolean(c.debateApproved),
+      instruction: str(c.instruction, 4000),
+      planVersion: Number(c.planVersion) || 0,
+      draftMarkdownPath: str(c.draftMarkdownPath, 500),
       contextOptions: normalizeContextOptions(c.contextOptions),
       privateChats: c.privateChats && typeof c.privateChats === 'object' ? c.privateChats : {},
       phase: interrupted ? 'stopped' : c.phase,
@@ -196,6 +213,9 @@ class CouncilManager {
       protocol,
       gateAfterPlanning: Boolean(p.gateAfterPlanning),
       debateApproved: false,
+      instruction: str(p.instruction, 4000),
+      planVersion: 0,
+      draftMarkdownPath: '',
       contextOptions: normalizeContextOptions(p.contextOptions),
       privateChats: {},
       maxRounds: rounds,
@@ -238,12 +258,30 @@ class CouncilManager {
     const c = this.find(id);
     const p = c.participants.find(x => x.id === participantId);
     if (!p) throw Error('Katılımcı bulunamadı.');
-    if (p.status === 'running') throw Error('Bu motor şu an çalışıyor; tur bitince değiştirilebilir.');
+    if (p.status === 'running' && (patch.model !== undefined || patch.effort !== undefined)) {
+      throw Error('Bu motor şu an çalışıyor; tur bitince değiştirilebilir.');
+    }
     if (patch.model !== undefined) p.model = str(patch.model, 200);
     if (patch.effort !== undefined) p.effort = str(patch.effort, 20);
+    if (Array.isArray(patch.disabled)) p.disabled = normalizeDisabledList(patch.disabled);
     c.updated = this.now();
     this.changed();
     return p;
+  }
+
+  updateTools(id, { participantId = '', disabled = [], applyAll = false } = {}) {
+    const c = this.find(id);
+    const clean = normalizeDisabledList(disabled);
+    if (applyAll || !participantId) {
+      for (const p of c.participants) p.disabled = [...clean];
+    } else {
+      const p = c.participants.find(x => x.id === participantId);
+      if (!p) throw Error('Katılımcı bulunamadı.');
+      p.disabled = [...clean];
+    }
+    c.updated = this.now();
+    this.changed();
+    return c;
   }
 
   updateSettings(id, patch = {}) {
@@ -252,6 +290,7 @@ class CouncilManager {
     if (patch.protocol !== undefined && PROTOCOLS.includes(patch.protocol) && !this.isMainRunning(id)) c.protocol = patch.protocol;
     if (patch.maxRounds !== undefined) c.maxRounds = Math.max(1, Math.min(MAX_ROUNDS, Math.round(Number(patch.maxRounds) || DEFAULT_ROUNDS)));
     if (typeof patch.gateAfterPlanning === 'boolean') c.gateAfterPlanning = patch.gateAfterPlanning;
+    if (patch.instruction !== undefined) c.instruction = str(patch.instruction, 4000);
     if (patch.contextOptions && typeof patch.contextOptions === 'object') {
       c.contextOptions = normalizeContextOptions({ ...(c.contextOptions || {}), ...patch.contextOptions });
     }
@@ -429,40 +468,156 @@ class CouncilManager {
     return act.find(p => p.id === c.moderator) || act[0] || null;
   }
 
+  writePlanFile(c, content, suffix = '') {
+    const root = this.getState().project || c.project;
+    if (!root || !content) return null;
+    try {
+      if (!fs.existsSync(root)) return null;
+      const dir = path.join(root, 'Katman Office', 'konsey');
+      fs.mkdirSync(dir, { recursive: true });
+      const slug = slugifyCouncil(c.title || 'konsey-plani');
+      const shortId = String(c.id || '').slice(0, 8) || 'plan';
+      const fileName = `${slug}-${shortId}${suffix}.md`;
+      const fullPath = path.join(dir, fileName);
+      fs.writeFileSync(fullPath, String(content).trimEnd() + '\n', 'utf8');
+      const relPath = path.relative(root, fullPath).replace(/\\/g, '/');
+      if (suffix === '-taslak') c.draftMarkdownPath = relPath;
+      else c.markdownPath = relPath;
+      return { relPath, fullPath };
+    } catch {
+      return null;
+    }
+  }
+
+  compileCombinedDraft(c) {
+    const plans = latestByAuthor(c, ['plan']);
+    const sections = [];
+    let idx = 0;
+    for (const p of c.participants) {
+      const m = plans.get(p.id);
+      if (!m) continue;
+      idx++;
+      sections.push(`## ${idx}. Plan · ${p.name} (${ENGINE_NAMES[p.engine] || p.engine})\n\n${m.text}`);
+    }
+    if (!sections.length) return '';
+    const md = [
+      `# Zihin Konseyi · Birleşik Taslak Planlar`,
+      `**Konu:** ${c.title || ''}`,
+      '',
+      ...sections
+    ].join('\n\n');
+    this.writePlanFile(c, md, '-taslak');
+    return md;
+  }
+
   async flow(c, signal) {
     for (const p of c.participants) if (p.status !== 'failed') { p.status = 'idle'; p.error = ''; }
-    // Durdurulup yeniden başlatılan konseyde planı olan motorlar planlamayı tekrarlamaz.
+    if (c.protocol === 'leader') {
+      await this.leaderFlow(c, signal);
+      return;
+    }
+    // Mod 1 (Paralel Bağımsız Planlar -> Birleştirme -> Sıralı Tartışma -> Ortak Nihai Plan)
     const planned = new Set(c.messages.filter(m => m.kind === 'plan').map(m => m.by));
     const need = this.active(c).filter(p => !planned.has(p.id));
     if (need.length) await this.planningPhase(c, need, !planned.size, signal);
     if (!this.active(c).length) throw Error('Hiçbir motor plan üretemedi.');
+    this.compileCombinedDraft(c);
     // Kullanıcı aşama kapısını açtıysa bireysel planlar bitince onayı bekle.
     if (c.gateAfterPlanning && !c.debateApproved && this.active(c).length >= 2 && !c.consensus) {
       c.phase = 'awaiting_debate';
-      this.system(c, 'Tüm motorlar bireysel planlarını tamamladı. Bireysel zihinleri inceleyip "Ortak Tartışmaya Geç" ile sentez turunu başlatabilirsin.');
+      this.system(c, `Tüm motorlar bağımsız planlarını tamamladı${c.draftMarkdownPath ? ` (${c.draftMarkdownPath})` : ''}. Bireysel zihinleri inceleyip "Ortak Tartışmaya Geç" ile sıralı tartışmayı başlatabilirsin.`);
       return;
     }
     if (this.active(c).length >= 2 && !c.consensus) await this.debatePhase(c, signal);
     await this.finalPhase(c, signal);
   }
 
-  async planningPhase(c, people, first, signal) {
-    c.phase = 'planning';
-    if (first && c.protocol === 'leader' && people.length >= 2) {
+  // Mod 2: Ana Beyin (Lider) Planı -> Diğer Motorlara Sıralı Tek Tek Danışma -> Birleşik Revizyon -> Onay Döngüsü
+  async leaderFlow(c, signal) {
+    const leader = this.moderatorOf(c);
+    if (!leader) throw Error('Ana beyin (lider) motor bulunamadı.');
+    const hasLeaderPlan = c.messages.some(m => m.kind === 'plan' && m.by === leader.id);
+
+    if (!hasLeaderPlan) {
+      c.phase = 'planning';
       c.round = 0;
-      const leader = this.moderatorOf(c) || people[0];
-      const others = people.filter(p => p.id !== leader.id);
-      this.system(c, `Lider protokolü başladı. ${leader.name} ana mimari planı çıkarıyor; ardından diğer ${others.length} motor inceleyecek.`);
-      const [leaderMsg] = await this.parallel(c, [leader], p => this.planPrompt(c, p, null), 'plan', signal);
-      if (others.length) {
-        this.system(c, `${leader.name} ilk taslağı masaya koydu. ${others.map(x => x.name).join(', ')} taslağı projeyle doğrulayıp bağımsız değerlendirme hazırlıyor.`);
-        await this.parallel(c, others, p => this.planPrompt(c, p, leaderMsg), 'plan', signal);
-      }
+      c.planVersion = 1;
+      const others = this.active(c).filter(p => p.id !== leader.id);
+      this.system(c, `Ana Beyin protokolü başladı. ${leader.name} kapsamlı ana planı (v1) çıkarıyor; ardından ${others.map(x => x.name).join(', ')} sırayla inceleyecek.`);
+      const [leaderMsg] = await this.sequential(c, [leader], p => this.planPrompt(c, p, null), 'plan', signal);
+      if (!leaderMsg) throw Error('Ana beyin (lider) plan üretemedi.');
+      c.finalPlan = stripVerdict(leaderMsg.text);
+      c.finalAt = this.now();
+      const saved = this.writePlanFile(c, c.finalPlan);
+      if (saved) this.system(c, `${leader.name} ana plan taslağını (v1) hazırladı: ${saved.relPath}`);
+    }
+
+    if (c.gateAfterPlanning && !c.debateApproved && this.active(c).length >= 2 && !c.consensus) {
+      c.phase = 'awaiting_debate';
+      this.system(c, `Ana beyin (${leader.name}) Plan v1 taslağını tamamladı. İnceleyip "Ortak Tartışmaya Geç" ile diğer motorlara danışma döngüsünü başlatabilirsin.`);
       return;
     }
+
+    c.phase = 'debate';
+    let lastLeaderChangeNote = '';
+    let hasFreshLeaderRevision = false;
+    while (c.round < c.maxRounds) {
+      signal.throwIfAborted();
+      const curLeader = this.moderatorOf(c);
+      const reviewers = this.active(c).filter(p => p.id !== curLeader?.id);
+      if (!curLeader || !reviewers.length) break;
+
+      c.round += 1;
+      hasFreshLeaderRevision = false;
+      const ver = c.planVersion || 1;
+      this.system(c, `${c.round}. danışma turu: Plan v${ver} sırayla ${reviewers.map(r => r.name).join(' → ')} motorlarına sunuluyor.`);
+
+      // Diğer motorlara TEK TEK, sırayla danış; her inceleyici kendinden önce konuşanın notunu anında görür.
+      const roundFeedback = [];
+      await this.sequential(c, reviewers, p => this.leaderConsultPrompt(c, p, curLeader, ver, lastLeaderChangeNote, roundFeedback), 'review', signal, msg => {
+        if (msg) roundFeedback.push(msg);
+      });
+
+      if (!roundFeedback.length) {
+        this.system(c, 'İnceleyici motor kalmadı; ana plan son haline getiriliyor.');
+        break;
+      }
+
+      const objections = roundFeedback.filter(m => m.verdict !== 'agree');
+      if (!objections.length) {
+        c.consensus = true;
+        c.finalAt = this.now();
+        this.writePlanFile(c, c.finalPlan);
+        this.system(c, `${c.round}. turda tüm inceleyici motorlar Plan v${ver} taslağını onayladı!`);
+        c.phase = 'done';
+        this.system(c, 'Ortak plan tüm motorların onayıyla tamamlandı.');
+        return;
+      }
+
+      this.system(c, `${objections.length} inceleyici motor madde bildirdi. ${curLeader.name} tüm motorların geri bildirimlerini birlikte değerlendirip Plan v${ver + 1} sürümünü hazırlıyor.`);
+      const [revMsg] = await this.sequential(c, [curLeader], p => this.leaderRevisePrompt(c, p, ver + 1, roundFeedback), 'review', signal);
+      if (!revMsg) {
+        this.system(c, 'Ana beyin revizyon üretemedi; son plan aşamasına geçiliyor.');
+        break;
+      }
+      c.planVersion = ver + 1;
+      c.finalPlan = stripVerdict(revMsg.text);
+      c.finalAt = this.now();
+      lastLeaderChangeNote = revMsg.text;
+      hasFreshLeaderRevision = true;
+      const saved = this.writePlanFile(c, c.finalPlan);
+      this.system(c, `${curLeader.name} tüm geri bildirimleri birleştirerek Plan v${c.planVersion} sürümünü yayınladı${saved ? ` (${saved.relPath})` : ''}.`);
+    }
+
+    // Tur sınırına ulaşıldıysa veya lider değiştiyse son onayla temiz kapat (taze revizyon varsa tekrar sentezleme).
+    await this.finalPhase(c, signal, { skipInitialSynthesis: hasFreshLeaderRevision && Boolean(c.finalPlan) });
+  }
+
+  async planningPhase(c, people, first, signal) {
+    c.phase = 'planning';
     if (first) {
       c.round = 0;
-      this.system(c, `Konsey başladı. ${people.length} motor projeyi inceleyip bağımsız plan çıkarıyor.`);
+      this.system(c, `Konsey başladı. ${people.length} motor projeyi salt okunur inceleyip kendi bağımsız planını çıkarıyor.`);
     } else {
       this.system(c, `${people.map(p => p.name).join(', ')} bağımsız planını tamamlıyor.`);
     }
@@ -474,13 +629,17 @@ class CouncilManager {
     while (c.round < c.maxRounds) {
       signal.throwIfAborted();
       c.round += 1;
-      this.system(c, `${c.round}. tartışma turu başladı.`);
       const act = this.active(c);
-      const results = await this.parallel(c, act, p => this.debatePrompt(c, p), 'review', signal);
+      this.system(c, `${c.round}. sıralı tartışma turu başladı (${act.map(x => x.name).join(' → ')}).`);
+      // Paralel karışıklığı önlemek için motorlar sırayla konuşur; her konuşmacı önceki konuşmacının görüşünü görür.
+      const roundMsgs = [];
+      const results = await this.sequential(c, act, p => this.debatePrompt(c, p, roundMsgs), 'review', signal, msg => {
+        if (msg) roundMsgs.push(msg);
+      });
       const voters = results.filter(Boolean);
       if (voters.length >= 2 && voters.every(m => m.verdict === 'agree')) {
         c.consensus = true;
-        this.system(c, `${c.round}. turda tüm motorlar uzlaştı.`);
+        this.system(c, `${c.round}. turda tüm motorlar ortak planda uzlaştı.`);
         return;
       }
       if (this.active(c).length < 2) { this.system(c, 'Tartışmada yeterli katılımcı kalmadı; ortak plana geçiliyor.'); return; }
@@ -490,21 +649,24 @@ class CouncilManager {
     this.system(c, 'Tur sınırına ulaşıldı; moderatör kalan görüş ayrılıklarını not ederek ortak planı yazacak.');
   }
 
-  async finalPhase(c, signal) {
+  async finalPhase(c, signal, { skipInitialSynthesis = false } = {}) {
     for (let revision = 0; revision <= MAX_APPROVAL_REVISIONS; revision++) {
       signal.throwIfAborted();
       const mod = this.moderatorOf(c);
       if (!mod) throw Error('Ortak planı yazacak motor kalmadı.');
-      c.phase = 'synthesis';
-      this.system(c, `${mod.name} ortak planı ${revision ? 'itirazlara göre yeniden ' : ''}yazıyor.`);
-      const [finalMsg] = await this.parallel(c, [mod], p => this.synthesisPrompt(c, p, revision), 'final', signal);
-      if (!finalMsg) throw Error('Moderatör ortak planı yazamadı.');
-      c.finalPlan = finalMsg.text;
-      c.finalAt = this.now();
+      if (!(revision === 0 && skipInitialSynthesis && c.finalPlan)) {
+        c.phase = 'synthesis';
+        this.system(c, `${mod.name} ortak nihai planı ${revision ? 'itirazlara göre yeniden ' : ''}yazıyor.`);
+        const [finalMsg] = await this.sequential(c, [mod], p => this.synthesisPrompt(c, p, revision), 'final', signal);
+        if (!finalMsg) throw Error('Moderatör ortak planı yazamadı.');
+        c.finalPlan = finalMsg.text;
+        c.finalAt = this.now();
+        this.writePlanFile(c, c.finalPlan);
+      }
       const reviewers = this.active(c).filter(p => p.id !== mod.id);
       if (!reviewers.length) break;
       c.phase = 'approval';
-      const votes = (await this.parallel(c, reviewers, p => this.approvalPrompt(c, p), 'approval', signal)).filter(Boolean);
+      const votes = (await this.sequential(c, reviewers, p => this.approvalPrompt(c, p), 'approval', signal)).filter(Boolean);
       const objections = votes.filter(v => v.verdict !== 'agree');
       if (!objections.length) { c.consensus = true; break; }
       if (revision === MAX_APPROVAL_REVISIONS) {
@@ -514,8 +676,29 @@ class CouncilManager {
       }
       this.system(c, `${objections.length} motor son planda düzeltme istedi; plan revize edilecek.`);
     }
+    this.writePlanFile(c, c.finalPlan);
     c.phase = 'done';
     this.system(c, c.consensus ? 'Ortak plan tüm motorların onayıyla tamamlandı.' : 'Ortak plan tamamlandı (bazı görüş ayrılıkları not edildi).');
+  }
+
+  // Bir aşamadaki katılımcıları SIRAYLA çalıştırır; önceki konuşmacı bitmeden sonraki başlamaz.
+  async sequential(c, people, promptOf, kind, signal, onEach = null) {
+    const out = [];
+    for (const p of people) {
+      signal.throwIfAborted();
+      try {
+        const msg = await this.turn(c, p, promptOf(p), kind, signal);
+        out.push(msg);
+        if (typeof onEach === 'function') onEach(msg, p);
+      } catch (err) {
+        if (signal.aborted) throw err;
+        p.status = 'failed';
+        p.error = String(err?.message || err).slice(0, 400);
+        this.system(c, `${p.name} bu aşamada başarısız oldu ve konseyden çıkarıldı: ${p.error}`);
+        out.push(null);
+      }
+    }
+    return out;
   }
 
   // Bir aşamadaki katılımcıları paralel çalıştırır; başarısız olanları düşürür.
@@ -538,6 +721,8 @@ class CouncilManager {
     const useMem = c.contextOptions?.memory !== false;
     const deepInspect = c.contextOptions?.deepInspect !== false;
     const guide = useMem && this.memory?.guidance ? this.memory.guidance(root) : '';
+    const disabled = normalizeDisabledList(p.disabled);
+    const customInst = str(c.instruction, 4000);
     return {
       engine: p.engine,
       model: p.model || undefined,
@@ -545,14 +730,15 @@ class CouncilManager {
       access: 'read',
       write: false,
       normalChat: true,
-      // Önbellek tutarlılığı için aynı katılımcının tüm turlarında sabit yalın ayar: alt ajanlar kapalı; hızlı modda MCP'ler kapalı.
       noMcp: !deepInspect,
-      disabled: ['subagents:off'],
+      disabled,
       resumeId: resume && p.sessionId ? p.sessionId : undefined,
       systemHint: [
-        `Sen Katman Zihin Konseyi'nde "${p.name}" adlı katılımcısın. Birden çok yapay zekâ motoru aynı proje için birlikte en iyi mimari planı çıkarıyor.`,
+        `Sen Katman Zihin Konseyi'nde "${p.name}" adlı katılımcısın. Birden çok yapay zekâ motoru aynı proje için birlikte uygulanabilir en iyi mimari planı çıkarıyor.`,
         'Salt okunur moddasın: hiçbir dosyayı değiştirme, oluşturma veya silme; komutla yalnızca inceleme yap.',
-        'Tüm yanıtlarını Türkçe yaz. Somut ol; dosya yollarını, riskleri ve gerekçeleri belirt.',
+        'Tüm yanıtlarını Türkçe yaz. Somut ol; dosya yollarını, riskleri ve gerekçeleri madde madde belirt.',
+        'Uzlaşma kuralı: Kesin bir sonuca ulaşmak için çalış; küçük üslup veya tercih farkları için sonsuz tartışma döngüsüne girme. Kritik eksikler kapandıysa ve plan uygulanabilir hale geldiyse onay ver.',
+        customInst ? `\n## Kullanıcının Konsey Talimatı\n${customInst}` : '',
         guide
       ].filter(Boolean).join('\n')
     };
@@ -682,26 +868,77 @@ class CouncilManager {
     ].filter(Boolean).join('\n');
   }
 
-  debatePrompt(c, p) {
+  debatePrompt(c, p, currentRoundMsgs = []) {
     const plans = latestByAuthor(c, ['plan', 'review']);
     const others = c.participants.filter(x => x.id !== p.id && plans.has(x.id) && x.status !== 'failed');
     const own = plans.get(p.id);
-    const peers = others.map(x => `### ${x.name} (${ENGINE_NAMES[x.engine]}) — ${plans.get(x.id).kind === 'plan' ? 'ilk planı' : 'son görüşü'}\n${clip(plans.get(x.id).text, PEER_TEXT_LIMIT)}`).join('\n\n');
+    const peers = others.map((x, idx) => `### ${idx + 1}. Plan / Görüş · ${x.name} (${ENGINE_NAMES[x.engine]}) — ${plans.get(x.id).kind === 'plan' ? 'ilk planı' : 'son görüşü'}\n${clip(plans.get(x.id).text, PEER_TEXT_LIMIT)}`).join('\n\n');
+    const spokenNow = (Array.isArray(currentRoundMsgs) ? currentRoundMsgs : [])
+      .filter(m => m && m.by && m.by !== p.id)
+      .map(m => `### Bu turda senden önce konuşan: ${this.nameOf(c, m.by)}\n${clip(m.text, 5000)}`)
+      .join('\n\n');
+    const draftRef = c.draftMarkdownPath ? `\nBirleşik taslak plan dosyası: \`${c.draftMarkdownPath}\`` : '';
     return [
-      `# Konsey · ${c.round}. tartışma turu (en fazla ${c.maxRounds})`,
-      `Konu:\n${clip(c.topic, 4000)}`,
+      `# Konsey · ${c.round}. sıralı tartışma turu (en fazla ${c.maxRounds})`,
+      `Konu:\n${clip(c.topic, 4000)}${draftRef}`,
       this.userNotes(c),
       own ? `\n## Senin son görüşün (hatırlatma)\n${clip(own.text, 5000)}` : '',
-      `\n## Diğer katılımcıların görüşleri\n${peers || '(yok)'}`,
+      `\n## Tüm katılımcıların güncel plan ve görüşleri\n${peers || '(yok)'}`,
+      spokenNow ? `\n## Bu turda senden hemen önce yapılan değerlendirmeler\n${spokenNow}` : '',
       `\n## Yapman gereken`,
-      `- Diğerlerinin planlarını dikkatle değerlendir. Gerekirse iddiaları doğrulamak için kodu yeniden incele.`,
-      `- **Katıldıkların:** hangi fikirleri benimsiyorsun ve neden.`,
-      `- **İtirazların:** neye, hangi gerekçeyle karşısın; daha iyi alternatifin ne.`,
+      `- Sıra sende. Önceki planları ve senden önce konuşan motorların maddelerini dikkatle değerlendir; gerekirse koddan doğrula.`,
+      `- **Katıldıkların:** hangi fikirleri ve değişiklikleri benimsiyorsun.`,
+      `- **Önce kapatılması gereken eksikler / itirazlar (varsa, madde madde):** somut teknik eksik veya risk yoksa boş yere madde uydurma.`,
       `- **Güncel birleşik plan önerin:** tüm iyi fikirleri birleştiren numaralı adımlar.`,
-      `- Kendi fikrinde ısrar etmek için değil, en iyi planı bulmak için tartış. İyi bir fikre katılmaktan çekinme.`,
+      `- Kesin bir sonuca ulaşmak için çalış; küçük üslup farkları için sonsuz döngüye girme.`,
       `- Yanıtının EN SON satırı tam olarak şunlardan biri olmalı:`,
-      `  KARAR: KATILIYORUM  (planlar artık uyumlu ve ortak plana hazırsa)`,
-      `  KARAR: İTİRAZ  (hâlâ önemli bir görüş ayrılığı varsa)`
+      `  KARAR: KATILIYORUM  (planlar artık uyumlu ve ortak nihai plana hazırsa)`,
+      `  KARAR: İTİRAZ  (hâlâ kapatılması gereken somut bir teknik eksik/risk varsa)`
+    ].filter(Boolean).join('\n');
+  }
+
+  leaderConsultPrompt(c, p, leader, version, leaderChangeNote = '', earlierThisRound = []) {
+    const mdRef = c.markdownPath ? `\nAna plan dosyası: \`${c.markdownPath}\`` : '';
+    const earlierText = (Array.isArray(earlierThisRound) ? earlierThisRound : [])
+      .filter(m => m && m.by && m.by !== p.id)
+      .map(m => `### Bu turda inceleyen diğer motor (${this.nameOf(c, m.by)})\n${clip(m.text, 3500)}`)
+      .join('\n\n');
+    return [
+      `# Konsey · Ana Beyin Planı (v${version}) İnceleme Turu ${c.round}/${c.maxRounds}`,
+      `Konu:\n${clip(c.topic, 3500)}${mdRef}`,
+      this.userNotes(c),
+      `\n## Ana Beyin (${leader.name}) tarafından sunulan Plan v${version}\n${clip(c.finalPlan, 16000)}`,
+      c.round > 1 && leaderChangeNote ? `\nNot: Bu sürüm, önceki turda senin ve diğer motorların bildirdiği maddelere göre revize edildi. Hem kendi maddelerinin hem de diğer motorların önerilerinin planla çelişmeden doğru birleştirildiğini kontrol et.` : '',
+      earlierText ? `\n## Bu turda senden önce inceleyen motorların notları\n${earlierText}` : '',
+      `\n## Yapman gereken`,
+      `1. Bu planı mevcut proje kod tabanıyla karşılaştırarak incele (dosya değiştirme; salt okunur çalış).`,
+      `2. Plan uygulanabilir mi? Eksik, çelişkili, riskli veya netleştirilmesi gereken somut noktalar varsa **madde madde** yaz (dosya yolları ve çözüm önerisiyle).`,
+      `3. Diğer motorların eklettiği değişiklikler planla uyumluysa bunu da kısaca doğrula.`,
+      `4. Kesin bir sonuca ulaş: kritik eksikler giderildiyse ve plan bu hâliyle uygulanabilirse gereksiz uzatma yapmadan onayla.`,
+      `5. Yanıtının EN SON satırı tam olarak şunlardan biri olmalı:`,
+      `   KARAR: ONAYLIYORUM  (plan eksiksiz ve uygulanabilirse)`,
+      `   KARAR: İTİRAZ  (önce kapatılması gereken somut eksikler varsa)`
+    ].filter(Boolean).join('\n');
+  }
+
+  leaderRevisePrompt(c, leader, nextVersion, feedbackMsgs = []) {
+    const mdRef = c.markdownPath ? `\nAna plan dosyası: \`${c.markdownPath}\`` : '';
+    const allFeedback = (Array.isArray(feedbackMsgs) ? feedbackMsgs : [])
+      .filter(Boolean)
+      .map((m, idx) => `### ${idx + 1}. İnceleyici: ${this.nameOf(c, m.by)} (Karar: ${m.verdict === 'agree' ? 'ONAYLIYORUM' : 'İTİRAZ'})\n${clip(m.text, PEER_TEXT_LIMIT)}`)
+      .join('\n\n');
+    return [
+      `# Konsey · Ana Beyin Birleşik Revizyonu (Plan v${nextVersion})`,
+      `Sen Ana Beyin (Lider) motorusun. Konu:\n${clip(c.topic, 3500)}${mdRef}`,
+      this.userNotes(c),
+      `\n## Senin önceki planın (v${nextVersion - 1})\n${clip(c.finalPlan, 14000)}`,
+      `\n## Diğer motorlardan gelen tüm geri bildirimler (HİÇBİRİNİ ATLAMA)\n${allFeedback}`,
+      `\n## Yapman gereken`,
+      `1. Yukarıdaki TÜM inceleyici motorların maddelerini eksiksiz değerlendir. Bir motorla ilgilenirken diğer motorun önerisini asla unutma; tüm geçerli düzeltmeleri tek tutarlı planda birleştir.`,
+      `2. Çelişen bir öneri varsa hangi yolu neden seçtiğini açıkça yaz.`,
+      `3. Yanıtının başında kısa bir **"Revizyon Özeti (v${nextVersion - 1} → v${nextVersion})"** bölümü ekle ve her inceleyici motorun adını anarak maddelerini nasıl işlediğini göster.`,
+      `4. Hemen ardından güncellenmiş **Plan v${nextVersion}** metninin TAMAMINI uygulanmaya hazır Markdown olarak yaz (dosya yolları, adımlar, test/doğrulama ve riskler dahil).`,
+      `Dosya değiştirme; yalnızca güncel planı yaz.`
     ].filter(Boolean).join('\n');
   }
 

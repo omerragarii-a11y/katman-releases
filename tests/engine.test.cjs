@@ -48,13 +48,28 @@ test('Codex keeps existing skill denials and disables only selected integrations
   assert(rules.some(x=>x.path===path.join(root,'.agents/skills/ui-designer/SKILL.md')&&x.enabled===false));
 });
 
+test('Codex gardener/schema invocation avoids ENAMETOOLONG when hundreds of skills are installed',t=>{
+  const {root,write}=fixture(t);
+  const previous=process.env.CODEX_HOME;process.env.CODEX_HOME=path.join(root,'profile');
+  t.after(()=>{if(previous===undefined)delete process.env.CODEX_HOME;else process.env.CODEX_HOME=previous});
+  write('profile/config.toml','');
+  for(let i=0;i<160;i++){
+    write(`.agents/skills/very-long-skill-package-name-for-windows-limit-test-${i}/SKILL.md`,'skill');
+  }
+  const {flags}=invocation({engine:'codex',model:'gpt-6.2-sol',effort:'low',noMcp:true,schema:{type:'object'}},'analyze notes',root);
+  const totalCmdLen=flags.join(' ').length;
+  assert.ok(totalCmdLen<6000,`Codex komut satırı Windows sınırının altında kalmalı (şu an: ${totalCmdLen})`);
+  assert.ok(flags.includes('features.skip_host_skill_discovery=true'));
+  assert.ok(!flags.some(f=>f.startsWith('skills.config=')));
+});
+
 test('Claude passes isolated native settings and denies additional workers',t=>{
   const {root,write}=fixture(t);write('.claude/skills/studio-test/SKILL.md','skill');
   write('.claude/settings.json','{"enabledPlugins":{"art@studio":true}}');write('.mcp.json','{"mcpServers":{"testlocal":{"command":"example"}}}');
   const {flags}=invocation({engine:'claude',fast:'fast',disabled:['skills:studio-test','plugins:art@studio','mcp:testlocal']},'hi',root);
   const s=JSON.parse(flags[flags.indexOf('--settings')+1]);
   assert.equal(s.skillOverrides['studio-test'],'off');assert.equal(s.enabledPlugins['art@studio'],false);
-  assert.equal(s.fastMode,true);assert.equal(s.ultracode,false);assert.equal(s.disableAllHooks,true);
+  assert.equal(s.fastMode,true);assert.equal(s.ultracode,false);assert.equal(s.disableAllHooks,undefined,'tasarruf hookları ajan turunda kapatılmamalı');
   assert(flags.includes('mcp__testlocal__*'));assert(flags.includes('Agent'));assert(flags.includes('Task'));
 });
 

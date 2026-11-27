@@ -96,21 +96,22 @@ export function heartbeatBadgeHtml(heartbeat, { title = '' } = {}) {
   return `<span class="hb-badge hb-state-${state}" title="${escapedTitle}" style="color: ${color}"><span class="hb-icon">${icon}</span> ${escapedText}</span>`;
 }
 
-// Status şeridi olarak döner (Normal Chat için).
-// Örnek: "Çalışıyor 1:20 · Sessiz 2 dk"
+// Status şeridi olarak döner (Normal Chat canlı durum satırı için).
+// Süre zaten yanındaki <time class="summary-live-elapsed"> içinde gösterildiğinden
+// tekrar eden saniye sayacı yazılmaz; sade durum kapsülü üretilir.
 export function heartbeatStatusLineHtml(heartbeat) {
-  if (!heartbeat) return '';
+  if (!heartbeat || !heartbeat.state) return '';
 
-  const text = formatHeartbeatFull(heartbeat);
   const state = heartbeat.state;
-  const color = HEARTBEAT_COLORS[state] || '#6b7280';
+  const text = formatHeartbeatCompact(heartbeat);
+  const fullTitle = formatHeartbeatFull(heartbeat);
 
-  const escapedText = String(text)
+  const escapeHtml = s => String(s || '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
 
-  return `<span class="hb-status-line hb-state-${state}" style="color: ${color}">${escapedText}</span>`;
+  return `<span class="hb-status-line hb-state-${escapeHtml(state)}" title="${escapeHtml(fullTitle)}"><i class="hb-dot" aria-hidden="true"></i><span>${escapeHtml(text)}</span></span>`;
 }

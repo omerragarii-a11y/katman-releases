@@ -1,6 +1,6 @@
 const {randomUUID:id}=require('node:crypto');
 const fs=require('node:fs');
-const {engines,execute,activityKind,FALLBACK_MODELS,canRecoverContext,computeSmartLeanDisabled}=require('./engine.cjs');
+const {engines,execute,activityKind,FALLBACK_MODELS,canRecoverContext,computeSmartLeanDisabled,supportsTeamMcp}=require('./engine.cjs');
 const {editedPath,editedPaths,extractInlineDiff}=require('./office.cjs');
 const {quotaHit,planQuotaWait,restoreQuotaWait,QUOTA_POLL_MS}=require('./quota.cjs');
 const memory=require('./memory.cjs');
@@ -19,7 +19,8 @@ const MAX_EDITED_FILES=40;
 const TITLE_MAX=52;
 const PENDING_BG_RE=/(arka planda çalışıyor|bitince sonucu|sonucu henüz yok|still running in (the )?background|running in (the )?background.*(wait|report|yazacağım)|waiting for .* to finish)/i;
 const BG_CHECK_MS=15000;
-const MAX_BG_AUTO_FOLLOWS=2;
+const MAX_BG_AUTO_FOLLOWS=1;
+const BG_AUTO_FOLLOW_MAX_CONTEXT=100_000;
 const CLI_MODES=['read','write','full'];
 
 function autoTitle(text){
@@ -439,7 +440,7 @@ class NormalChatManager{
     if(typeof input.pinned==='boolean')chat.pinned=input.pinned;
     if(input.instruction!==undefined)chat.instruction=String(input.instruction||'').trim().slice(0,4000);
     if(input.disabled!==undefined)chat.disabled=normalizeDisabled(input.disabled);
-    if(resetSession){chat.nativeSessionId='';this.clearQuota(chat)}
+    if(resetSession){chat.nativeSessionId='';chat.lastHintsEngine='';this.clearQuota(chat)}
     if(input.model!==undefined&&chat.quotaWait)this.clearQuota(chat);
     chat.updatedAt=Date.now();
     if(!metaOnly)this.onDefaults({engine:chat.engine,model:chat.model,effort:chat.effort,fast:chat.fast,webMode:chat.webMode,cliMode:chat.cliMode});
@@ -869,9 +870,11 @@ class NormalChatManager{
       ].filter(Boolean).join('\n\n');
       const peerNote=this.workspaceGuard?.peerContextFor?.({workdir,sessionKey:'normal:'+chat.id,runId:reply.id})||'';
       const memPart=injected.text||'';
+      const projInst=memory.formatProjectInstructions(this.getState().projectInstructions);
       const hintPart=hintLines.filter(Boolean).join('\n\n');
       const full=[
         memPart,
+        projInst,
         chat.instruction?'Session instruction from the user (always apply): '+chat.instruction:'',
         ...hintLines,
         plan?'PLAN MODE. Inspect in read-only mode. Deliver a clear step-by-step plan without editing files.':'',
@@ -1048,7 +1051,12 @@ class NormalChatManager{
       try{
         for(;;){
           // Recomputed per attempt: a quota fallback may switch chat.engine between iterations.
-          const hints=workflowHints({engine:chat.engine,progress:wantsProgress,extra:[memGuide,memPrompt]});
+          const hintsResumed=Boolean(chat.nativeSessionId&&!compactedSinceLast&&!recovered&&!devamHint&&chat.lastHintsEngine===chat.engine);
+          // Only MCP-capable engines actually receive the katman_team server; never advertise tools they cannot call.
+          const browserOn=Boolean(this.mcpBridge?.port&&supportsTeamMcp(chat.engine)&&this.getState()?.browser?.settings?.agentEnabled!==false);
+          const katmanMcp=browserOn?this.mcpBridge.issueBrowserTicket({sessionKey:'normal:'+chat.id,access:plan?'read':effectiveCliMode,project:startProject}):null;
+          const browserHint=katmanMcp?'Katman embedded browser is available via katman_team MCP (browser_open, browser_snapshot, browser_click, browser_type, browser_scroll, browser_screenshot). Use browser_snapshot (token-budgeted) before clicking/typing and browser_screenshot to share visual proof in chat.':'';
+          const hints=workflowHints({engine:chat.engine,progress:wantsProgress,resumed:hintsResumed,extra:[memGuide,memPrompt,browserHint]});
           const spec={
             engine:chat.engine,
             model:chat.model,
@@ -1060,6 +1068,7 @@ class NormalChatManager{
             resumeId:chat.nativeSessionId||undefined,
             sessionKey:'normal:'+chat.id,
             normalChat:true,
+            ...(katmanMcp?{katmanMcp}:{}),
             systemHint:hints.system,
             disabled:normalizeDisabled(chat.disabled)
           };
@@ -1096,6 +1105,7 @@ class NormalChatManager{
             break;
           }
           if(result.sessionId)chat.nativeSessionId=String(result.sessionId).slice(0,160);
+          chat.lastHintsEngine=chat.engine;
           reply.text=result.text||'';
           const u=result.usage||null;
           reply.usage=u;
@@ -1131,17 +1141,18 @@ class NormalChatManager{
           // Read live memory settings at completion, strictly bound to the turn's starting project (never a newly switched project).
           if(startProject&&reply.text){
             try{
-              const memRes=memory.suggest(startProject,{id:reply.id,title:chat.title||'Normal sohbet'},reply.text,[],{author:{engine:chat.engine,agent:'Normal sohbet'},confidence:50});
+              const memRes=memory.suggest(startProject,{id:reply.id,title:chat.title||'Normal sohbet'},reply.text,[],{author:{engine:chat.engine,agent:'Normal sohbet'},confidence:50,edited:reply.edited||[]});
               reply.memoryPending=Boolean(memRes?.pending>0);
               reply.memoryResult={
                 status:!memRes?.active?'closed':memRes.pending>0?'pending':memRes.added>0?'saved':memRes.existing>0?'existing':'none',
+                auto:Boolean(memRes?.auto),
                 added:memRes?.added||0,
                 pending:memRes?.pending||0,
                 existing:memRes?.existing||0
               };
             }catch(memErr){
               console.error('Normal sohbet hafıza kaydı:',memErr?.message||memErr);
-              reply.memoryResult={status:'error',added:0,pending:0,existing:0,error:String(memErr?.message||memErr).slice(0,200)};
+              reply.memoryResult={status:'error',auto:false,added:0,pending:0,existing:0,error:String(memErr?.message||memErr).slice(0,200)};
             }
           }
           pushStep({id:id(),time:Date.now(),type:'done',title:'Tamamlandı',detail:''});
@@ -1180,10 +1191,23 @@ class NormalChatManager{
           this.preemptNext.delete(chat.id);
           try{void this.runTurn(chat,preempt)}catch(pErr){console.error('Normal sohbet öncelikli gönderim hatası:',pErr?.message||pErr)}
         }else if(!ctl.signal.aborted&&!chat.quotaWait){
+          // Gerçek aktif arka plan aracı (openBg) ile yanıt metnindeki "arka planda çalışıyor" ifadesi (PENDING_BG_RE) ayrı tutulur:
+          // sırf metin eşleşmesiyle veya >100K büyük bağlamda otomatik ek tur başlatılıp bağlam baştan okutulmaz.
           const openBg=(reply.bgTasks||[]).findLast(x=>x.status==='background'||(x.isBackground&&x.status==='running'));
-          if(!reply.error&&(openBg||PENDING_BG_RE.test(String(reply.text||'')))&&!(chat.queue?.length)){
-            this.scheduleBgCheck(chat,openBg||{label:chat.activeBg?.label||'Arka plan işlemi',command:chat.activeBg?.command||'',output:chat.activeBg?.output||'',startedAt:chat.activeBg?.startedAt||now});
+          const curCtxTokens=Number(reply.context?.contextTokens||chat.lastContext?.contextTokens)||0;
+          if(!reply.error&&openBg&&!(chat.queue?.length)){
+            if(curCtxTokens>=BG_AUTO_FOLLOW_MAX_CONTEXT){
+              chat.bgHint={label:openBg.label||'Arka plan işlemi',command:openBg.command||'',manualOnly:true,reason:'high-context',since:now};
+            }else{
+              delete chat.bgHint;
+              this.scheduleBgCheck(chat,openBg);
+            }
           }else{
+            if(!reply.error&&PENDING_BG_RE.test(String(reply.text||''))){
+              chat.bgHint={label:chat.activeBg?.label||'Arka plan ifadesi',command:chat.activeBg?.command||'',manualOnly:true,reason:'text-mention',since:now};
+            }else if(!reply.error){
+              delete chat.bgHint;
+            }
             if(!reply.error){delete chat.bgAutoTries;delete chat.activeBg}
             if(this.onDrainAll)this.onDrainAll();
             else this.drainQueue(chat);

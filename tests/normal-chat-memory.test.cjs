@@ -136,3 +136,73 @@ test('hafıza kapalı projede normal sohbet hafıza yazmaz', async () => {
     assert.equal(fs.existsSync(path.join(root, 'Katman Office', 'hafiza', 'index.json')), false);
   } finally { fs.rmSync(root, { recursive: true, force: true }) }
 });
+
+test('dosya düzenleyen turda açık Karar satırı olmasa da otomatik özet notu üretilir (auto açık/kapalı)', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'katman-nc-fallback-'));
+  try {
+    memory.action(root, 'init', {});
+    memory.action(root, 'auto', { value: true });
+    const summaryText = 'Kullanıcı profili düzenleme ekranındaki doğrulama akışı yenilendi, hata mesajları Türkçeleştirildi ve tüm birim testleri geçirildi.';
+    const resAuto = memory.suggest(root, { id: 't-auto', title: 'Profil doğrulama' }, summaryText, [], { edited: ['src/profile.ts', 'src/profile.test.ts'] });
+    assert.equal(resAuto.added, 1);
+    assert.equal(resAuto.activeAdded, 1);
+    assert.equal(resAuto.pending, 0);
+    assert.equal(memory.read(root).notes[0].status, 'active');
+    assert.match(memory.read(root).notes[0].body, /src\/profile\.ts/);
+
+    // auto kapalıyken aynı mekanizma onay bekleyen öneri üretir
+    memory.action(root, 'auto', { value: false });
+    const summaryText2 = 'Bildirim ayarları panelinde sessiz saatler seçici bileşeni eklendi ve yerel depolama senkronizasyonu tamamlandı.';
+    const resPending = memory.suggest(root, { id: 't-pend', title: 'Bildirim ayarları' }, summaryText2, [], { edited: ['src/notify.ts'] });
+    assert.equal(resPending.added, 1);
+    assert.equal(resPending.pending, 1);
+    assert.equal(resPending.activeAdded, 0);
+
+    // Dosya değişikliği olmayan düz sohbette gereksiz fallback notu üretmez
+    const resNoEdit = memory.suggest(root, { id: 't-chat', title: 'Soru' }, 'Bu dosya sadece yardımcı tarih biçimlendirme fonksiyonlarını içeriyor ve başka bir modüle bağlı değil.', [], { edited: [] });
+    assert.equal(resNoEdit.added, 0);
+    assert.equal(resNoEdit.pending, 0);
+  } finally { fs.rmSync(root, { recursive: true, force: true }) }
+});
+
+test('normalChatView ve chatView yanıt altında otomatik hafıza güncellendi ve onay bekliyor rozetlerini gösterir', async () => {
+  const { pathToFileURL } = require('node:url');
+  if (typeof globalThis.localStorage === 'undefined') {
+    const store = new Map();
+    globalThis.localStorage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: k => store.delete(k) };
+  }
+  const { normalChatView } = await import(pathToFileURL(path.join(__dirname, '..', 'ui', 'normal-chat-view.js')).href);
+  const { chatView } = await import(pathToFileURL(path.join(__dirname, '..', 'ui', 'chat-view.js')).href);
+
+  const s = {
+    project: 'C:/repo',
+    projects: [{ folder: 'C:/repo', name: 'Repo' }],
+    agents: [{ id: 'a1', name: 'Mimar', role: 'Mimar', engine: 'claude', model: 'sonnet', enabled: true, disabled: [] }],
+    teams: [],
+    sessions: [{ id: 's1', target: 'a1', name: 'Test' }],
+    messages: [{ id: 'm-ag', who: 'a1', target: 'a1', session: 's1', task: 'tk1', text: 'Görev bitti.', time: Date.now() }],
+    tasks: [{ id: 'tk1', target: 'a1', session: 's1', title: 'Görev', status: 'Bitti', created: Date.now() }],
+    reports: [{ task: 'tk1', text: 'Görev bitti.', memoryPending: false, memoryResult: { status: 'saved', added: 2, pending: 0, existing: 0, auto: true } }],
+    feed: [], decisions: [], running: [], busy: {}, engines: { claude: { ok: true } }, sessionWarmth: {}, normalChats: []
+  };
+
+  const agentHtml = chatView(s, 'a1', '', s.messages, 's1', {}, '');
+  assert.match(agentHtml, /reply-memory-pill is-saved/);
+  assert.match(agentHtml, /Otomatik hafıza güncellendi \(\+2\)/);
+
+  const ncSaved = {
+    id: 'nc1', title: 'CLI', engine: 'claude', model: 'sonnet',
+    messages: [{ id: 'nm1', role: 'assistant', text: 'Tamamlandı.', time: Date.now(), memoryPending: false, memoryResult: { status: 'saved', added: 1, pending: 0, existing: 0, auto: true } }]
+  };
+  const ncSavedHtml = normalChatView(s, ncSaved, '', {}, '');
+  assert.match(ncSavedHtml, /reply-memory-pill is-saved/);
+  assert.match(ncSavedHtml, /Otomatik hafıza güncellendi \(\+1\)/);
+
+  const ncPending = {
+    id: 'nc2', title: 'CLI 2', engine: 'claude', model: 'sonnet',
+    messages: [{ id: 'nm2', role: 'assistant', text: 'Tamamlandı.', time: Date.now(), memoryPending: true, memoryResult: { status: 'pending', added: 1, pending: 1, existing: 0, auto: false } }]
+  };
+  const ncPendingHtml = normalChatView(s, ncPending, '', {}, '');
+  assert.match(ncPendingHtml, /reply-memory-pill is-pending/);
+  assert.match(ncPendingHtml, /Hafızaya eklensin mi\?/);
+});

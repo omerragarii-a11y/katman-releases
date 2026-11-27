@@ -1286,7 +1286,7 @@ export function createAssistantController({ getState, setState, api, toast, erro
     const curFeed = overlayEl.querySelector('[data-asst-live-feed]');
     const nextFeed = next.querySelector('[data-asst-live-feed]');
     if (curFeed && nextFeed && curFeed.innerHTML !== nextFeed.innerHTML) {
-      const nearBottom = (curFeed.scrollHeight - curFeed.scrollTop - curFeed.clientHeight) < 80;
+      const nearBottom = (curFeed.scrollHeight - curFeed.scrollTop - curFeed.clientHeight) < 120;
       curFeed.innerHTML = nextFeed.innerHTML;
       if (nearBottom) curFeed.scrollTop = curFeed.scrollHeight;
     }

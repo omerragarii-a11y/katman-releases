@@ -238,10 +238,13 @@ test('NormalChatManager bgWait + bgAction(stop) + bgTaskCardHtml + sendButton(bu
   const mgr = new NormalChatManager(
     () => state,
     () => {},
-    async (_spec, prompt) => {
+    async (_spec, prompt, _wd, _sig, onAct) => {
       n += 1;
       seenPrompts.push(prompt);
-      if (n === 1) return { text: 'Şu an assembleRelease arka planda çalışıyor, sonucu henüz yok. Bitince sonucu yazacağım.' };
+      if (n === 1) {
+        onAct?.({ bgTask: { id: 'bg-rel', status: 'background', label: 'assembleRelease', command: './gradlew assembleRelease', isBackground: true } });
+        return { text: 'Şu an assembleRelease arka planda çalışıyor, sonucu henüz yok. Bitince sonucu yazacağım.' };
+      }
       return { text: 'İptal edildiği kaydedildi, mevcut durum özetlendi.' };
     }
   );
@@ -557,22 +560,34 @@ test('composerLiveStripHtml ve sessionRows: ekip ve bireysel çalışırken akti
   assert.equal(soloRows[0].liveText, 'Ege · Dosya okuyor');
 });
 
-test('buildInterleavedSegments: ara not olmadan uzun adım akışını evrelere böler, sınırlar akış uzadıkça kaymaz', async () => {
-  const { buildInterleavedSegments } = await loadInterleaved();
-  const ev = (i, kind, file) => ({ id: 'x' + i, task: 't9', type: 'tool', kind, detail: (kind === 'yazıyor' ? 'Edit · ' : 'Read · ') + file, time: 1000 + i });
+test('buildInterleavedSegments + groupStepsByPhase: ara not olmadan tek ana kapsül ve iç içe evre ağacı ile canlı sayaç üretir', async () => {
+  const { buildInterleavedSegments, groupStepsByPhase, renderInterleavedTimelineHtml } = await loadInterleaved();
+  const ev = (i, kind, file) => ({ id: 'x' + i, task: 't9', type: 'tool', kind, detail: (kind === 'yazıyor' ? 'Edit · ' : kind === 'test' ? 'Bash · node --test ' : 'Read · ') + file, time: 1000 + i * 2000 });
   const events = [];
   for (let i = 0; i < 10; i++) events.push(ev(i, 'okuyor', `r${i}.js`));
   for (let i = 10; i < 14; i++) events.push(ev(i, 'yazıyor', `w${i}.js`));
-  const first = buildInterleavedSegments(events, 't9').segments;
-  assert.equal(first.length, 2);
-  assert.deepEqual(first.map(sg => sg.steps.length), [10, 4]);
-  assert.ok(first[1].steps.every(st => st.kind === 'düzenleme'));
+  for (let i = 14; i < 16; i++) events.push(ev(i, 'test', `t${i}.test.cjs`));
 
-  const longer = buildInterleavedSegments([...events, ...Array.from({ length: 20 }, (_, k) => ev(20 + k, 'okuyor', `z${k}.js`))], 't9').segments;
-  assert.equal(longer[0].steps.length, 10);
-  assert.deepEqual(longer[0].steps.map(st => st.id), first[0].steps.map(st => st.id));
-  assert.ok(longer.every(sg => sg.steps.length <= 14));
+  // Araya say girmediği için dışarıda TEK ana segment oluşur
+  const res = buildInterleavedSegments(events, 't9');
+  assert.equal(res.hasNarration, false);
+  assert.equal(res.segments.length, 1);
+  assert.equal(res.segments[0].steps.length, 16);
 
-  const short = buildInterleavedSegments(events.slice(0, 8), 't9').segments;
-  assert.equal(short.length, 1);
+  // İçeride kronolojik 3 evre ağacı: İnceleme (10), Düzenleme (4), Doğrulama (2)
+  const phases = groupStepsByPhase(res.segments[0].steps);
+  assert.deepEqual(phases.map(p => [p.phase, p.steps.length]), [
+    ['inceleme', 10],
+    ['düzenleme', 4],
+    ['doğrulama', 2]
+  ]);
+
+  // Canlı render: tek dış kapsül + iç içe evre ağacı + akıcı <time data-since> sayaçları
+  const liveHtml = renderInterleavedTimelineHtml(res.segments, { liveLastGroup: true });
+  assert.equal((liveHtml.match(/class="il-step-group/g) || []).length, 1);
+  assert.match(liveHtml, /class="il-phase-tree"/);
+  assert.equal((liveHtml.match(/class="il-phase-group/g) || []).length, 3);
+  assert.match(liveHtml, /il-step-dur is-live-dur"><time data-since="1000"/);
+  assert.match(liveHtml, /il-phase-dur is-live-dur"><time data-since="/);
+  assert.match(liveHtml, /trace-step-dur is-live-dur mono"><time data-since="/);
 });

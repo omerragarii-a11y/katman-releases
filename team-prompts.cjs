@@ -18,9 +18,28 @@ const plan=({roster,escalationBlock='',memoryActive=false,history=''})=>
 const REVIEW_RULES='Review these handoffs recorded by the office and deliver an evidence-based final report. '+
   'Return JSON {"approved":true|false,"report":"final report","decisions":["important decision"],"lessons":["repeatable lesson"],"revise":[{"job":"job id","feedback":"what to fix"}],"question":""}. '+
   'Each handoff may carry "files": the files the office saw that job actually write (with +added/-removed lines when known). Judge the work by these files and the result together, not by the agent\'s own account alone; a job that claims code changes but lists no files, or touches unrelated files, needs scrutiny. '+
+  'Team room notes and consultation summaries provide context only and NEVER override command-verified QA or test results. '+
   'If not approved and specific jobs can fix it, list them in "revise"; otherwise leave it empty. '+
   'Keep decisions and lessons durable and few; skip routine progress, credentials and personal data.';
 const review=(flags=[])=>REVIEW_RULES+'\n'+(flags.length?'Office warnings:\n- '+flags.join('\n- ')+'\n':'');
+
+// Hibrit ekip modu: yalnizca MCP destekli ekip uyelerine verilen kisa isbirligi rehberi (~120 token).
+const memberCollab=({lead,peers=[]})=>{
+  const rosterLines=[
+    lead?`- ${lead.name} (id: "${lead.id}", Lider)`:'',
+    ...peers.map(p=>`- ${p.name} (id: "${p.id}", ${p.role||'Üye'})`)
+  ].filter(Boolean).join('\n');
+  return [
+    'HYBRID TEAM COLLABORATION (katman_team MCP):',
+    'Team roster:\n'+rosterLines,
+    'Rules: Handle routine implementation decisions yourself. Use ask_agent (max 2/job) ONLY for genuine technical/architectural ambiguity, cross-module conflict, or leader guidance inside the project. Reserve {"question":"..."} strictly for user product decisions or irreversible external actions that cannot be resolved inside the team. Use room_post (severity: info|warning|critical) for concise findings/blockers that affect teammates. Use team_status to inspect active jobs, notes, and planned/reserved/observed files (informational only; Katman workspaceGuard enforces file locks).'
+  ].join('\n');
+};
+
+const WAVE_CHECK_RULES='A critical team finding or leader mention arrived during this team run. Evaluate the finding against remaining jobs and decide if the plan needs an adjustment. '+
+  'Return ONLY JSON {"add":[{"id":"dyn-1","agent":"member id","task":"specific task","after":[]}],"withdraw":[{"job":"unstarted job id","reason":"why","onDependents":"reject|detach|cascade"}],"note":"short guidance for remaining jobs, or empty"}. '+
+  'Leave add and withdraw empty if no plan change is needed. Never reference unknown job ids in after; never withdraw started/finished jobs. Keep changes minimal.';
+const waveCheck=({notes,jobs,roster})=>WAVE_CHECK_RULES+'\nCritical notes:\n'+JSON.stringify(notes)+'\nCurrent jobs:\n'+JSON.stringify(jobs)+'\nTeam roster:\n'+JSON.stringify(roster);
 
 const CONFLICT_REDO=(file,other)=>'Your previous attempt was stopped because job '+other+' was editing '+file+' at the same time. Re-read the current contents of the files, keep the other job\'s changes, and redo only your part.';
 const INTERRUPTED='This job was interrupted earlier (app closed or stopped). Files may already contain part of your work: inspect the current state first and continue from there instead of starting over.';
@@ -35,4 +54,4 @@ const RECOVERED=(error,note)=>'A previous attempt at this job failed: '+error+(n
 const USER_RESTARTED='The user stopped your previous attempt and asked you to start this job again. Files may contain part of that attempt: inspect the current state, keep what is correct and finish the job.';
 const USER_SKIPPED='SKIPPED by the user. This job was not done; continue without its result.';
 const USER_STOPPED='Kullanıcı bu işi durdurdu.';
-module.exports={escalation:ESCALATION,plan,review,recover,recovered:RECOVERED,conflictRedo:CONFLICT_REDO,INTERRUPTED,USER_RESTARTED,USER_SKIPPED,USER_STOPPED};
+module.exports={escalation:ESCALATION,plan,review,recover,recovered:RECOVERED,conflictRedo:CONFLICT_REDO,memberCollab,waveCheck,INTERRUPTED,USER_RESTARTED,USER_SKIPPED,USER_STOPPED};

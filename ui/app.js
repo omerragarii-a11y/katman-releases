@@ -10,7 +10,7 @@ import { scope, manage, usage } from './sessions.js';
 import { chatView, composerLiveStripHtml, liveDiff, changesDockHtml, collectSessionChanges, formatRichReport } from './chat-view.js';
 import { normalChatView, normalStepsHtml, normalSummaryLiveHtml, normalInspectorHtml } from './normal-chat-view.js';
 import { sessionDirectory } from './session-directory.js';
-import { CHAT_MODES, NORMAL_TARGET, sessionKey, sessionRows, visibleRows, modeOf } from './session-list.js';
+import { CHAT_MODES, NORMAL_TARGET, sessionKey, sessionRows, visibleRows, modeOf, resolveTaskChatTarget } from './session-list.js';
 import { $, esc, icon, btn, idAttr, heading, empty, option, stamp, mark, registry, statuses, avatar, describe, teamOf, teamsOf, memberDisplay, wordCount, roleLabel, terminalAgentsOf, terminalBusyOf } from './shared.js';
 import { forms, modal, targets, escalateForm } from './forms.js';
 import { recordsBody, bindRecordTabs } from './revisions.js';
@@ -26,6 +26,7 @@ import { initGlobalImageCopy } from './image-copy.js';
 import { detectLanguage, fileBadgeHtml, smartTemplateFor, highlightCode, lineNumbersHtml, cursorLineCol, renderFileHeader, renderCodeView } from './code-editor.js';
 import { verifyBadge } from './verify.js';
 import { reportFiles, findRepoFile, initGlobalDiffHover } from './file-link.js';
+import { initGlobalReportCapHover } from './report-cap-rail.js';
 import { todoPanel, todoProgress, todoDockHtml, resolveNormalTodoDock, resolveAgentTodoDock } from './todos.js';
 import { busyRun, queueList, sendButton } from './queue.js';
 import { tickQuota } from './resume.js';
@@ -33,6 +34,10 @@ import { contextInspectorHtml, computeContextSnapshot } from './context-inspecto
 import { openChatToolsModal } from './chat-tools-modal.js';
 import { openDiffReviewModal } from './diff-review-modal.js';
 import { bindTurnRail } from './turn-rail.js';
+import { bindChatSideDock } from './chat-side-dock.js';
+import { isMarkdownFile, buildPlanMarkdown, renderDocSurfaceHtml, bindDocSurface, createDocReaderOverlay } from './doc-reader.js';
+import { applyFlowPrefsToDocument, patchSummaryLiveContainer, patchStepsContainer } from './flow-motion.js';
+import { bindAutoScroll, distanceFromBottom } from './auto-scroll.js';
 import { quotaDockHtml, quotaDockEngines, toggleQuotaDockEngine, toggleQuotaDockCollapsed } from './quota-dock.js';
 import { initSplash, replaySplash } from './splash.js';
 import { aboutPage } from './about.js';
@@ -66,8 +71,10 @@ const soloMembers = new Map();
 const soloConsultMap = new Map();
 import { projectPage, projectAction, refreshOperationLogs, expandOperation } from './projects.js';
 import { findClickableControl, runSilentUiFill } from './assistant-hand.js';
-import { initTools, toolTabs, toolsBody, toolsHeadButton, toolsTab } from './tools.js';
+import { initTools, toolTabs, toolsBody, toolsHeadButton, toolsTab, afterToolsRender } from './tools.js';
 import { createTerminalWorkspace } from './terminal-workspace.js';
+import { openBoardAutopilotModal, refreshBoardAutopilotModalIfOpen, autopilotLaneSummary, taskAutopilotPillHtml } from './board-autopilot.js';
+import { createBrowserController } from './browser-panel.js';
 const api = (op, p) => window.katman.do(op, p);
 const menus = [
   ['STÜDYO', [['office', 'Ofis', 'layers'], ['agents', 'Takımlar ve Ajanlar', 'users'], ['council', 'Zihin Konseyi', 'brain-circuit'], ['chat', 'Sohbetler', 'messages-square'], ['assistant', 'Akıllı Asistan', 'sparkles']]],
@@ -77,11 +84,11 @@ const menus = [
 const names = Object.fromEntries(menus.flatMap(m => m[1].map(([k, n]) => [k, n])));
 names.agents = 'Takımlar · Ajanlar · Roller';
 names.teams = 'Takımlar · Ajanlar · Roller';
-names.motors = 'Araçlar';
+names.motors = 'Araçlar & Ayarlar';
 names.about = 'Hakkında';
 names.projects = 'Projeleri yönet';
-let s, page = 'office', floor = 1, mode = 'iso', scene, sceneKey = '', agentTab = 'people', mgmtQuery = '', chatId = '', selectedNormalId = '', timer, frame = 0, treeRel = '', filePreview = '', repoInfo, gitPreview = '', fileReq = 0, gitReq = 0, project = '', lastChat = '', lastNormalStruct = '', feedSeen = Number(localStorage.getItem('seen') || 0);
-let gitTab = 'changes', boardQuery = '', boardTarget = '', justDroppedId = '', recordsQuery = '', decisionFilter = 'all', pendingTermSession = '';
+let s, page = 'office', floor = 1, mode = 'iso', scene, sceneKey = '', agentTab = 'people', mgmtQuery = '', chatId = '', selectedNormalId = '', timer, frame = 0, treeRel = '', filePreview = '', repoInfo, gitPreview = '', fileReq = 0, gitReq = 0, project = '', lastChat = '', lastNormalStruct = '', lastNormalInspHtml = '', lastNormalChangesHtml = '', lastNormalInspAt = 0, feedSeen = Number(localStorage.getItem('seen') || 0);
+let gitTab = 'changes', boardQuery = '', boardTarget = '', boardGroupFilter = '', justDroppedId = '', recordsQuery = '', decisionFilter = 'all', pendingTermSession = '';
 const boardUi = { selectMode: false, selected: new Set() };
 function resetBoardSelection() { boardUi.selectMode = false; boardUi.selected.clear(); }
 let outdoorVisible = localStorage.getItem('campus-outside') !== 'off', campusWeather = localStorage.getItem('campus-weather') === 'rain' ? 'rain' : 'clear';
@@ -199,7 +206,7 @@ const assistantCtrl = createAssistantController({
 });
 const todoCtrl = createTodoController({
   getState: () => s,
-  setState: next => { if (next?.agents) s = next; },
+  setState: next => { if (next?.agents) { s = next; nav(); } },
   api,
   toast,
   errorMsg,
@@ -210,23 +217,43 @@ const todoCtrl = createTodoController({
 const councilCtrl = createCouncilController({
   getState: () => s,
   api,
+  apply,
   toast,
   errorMsg,
   isPage: () => page === 'council',
   onOpenChat: (target, sessionId) => { if (target) void openSession(target, sessionId || ''); else go('chat'); }
 });
+const browserCtrl = createBrowserController({
+  getState: () => s,
+  api,
+  apply,
+  toast,
+  errorMsg,
+  onAttachToChat: (file) => {
+    if (!file?.path || !s) return;
+    const key = chatKey();
+    const ctx = chatContext(s.project, key);
+    if (!ctx.files.some(f => f.path === file.path)) ctx.files.push(file);
+    const formEl = $('#normalComposer') || $('#composer');
+    if ($('#chatContext') && formEl) {
+      bindContext($('#chatContext'), ctx, e => toast(errorMsg(e)), formEl, { pasteTarget: formEl });
+    }
+    $('#chatInput')?.focus();
+  }
+});
 function go(p) {
   if (p === 'teams') { agentTab = 'teams'; p = 'agents' }
   if (!names[p]) return;
   if (page === 'chat' && $('#chatInput')) draft.set(chatKey(), $('#chatInput').value);
-  if (page !== p) { if (page === 'council') councilCtrl.unmount(); resetBoardSelection(); focusedAgent = ''; scene?.dispose(); scene = null; sceneKey = ''; resetLiveCarouselState(); }
+  if (page !== p) { if (page === 'chat') browserCtrl.suspend(true); if (page === 'council') councilCtrl.unmount(); chatScrollCtrl?.dispose(); chatScrollCtrl = null; resetBoardSelection(); focusedAgent = ''; scene?.dispose(); scene = null; sceneKey = ''; resetLiveCarouselState(); }
   page = p; render(true);
 }
 function apply(state) {
   if (!state?.agents) return;
-  if (project && state.project !== project) { resetBoardSelection(); endTermUI(); resetLiveCarouselState(); floor = 1; focusedAgent = ''; scene?.view(mode); chatId = ''; selectedNormalId = ''; lastNormalStruct = ''; soloMembers.clear(); soloConsultMap.clear(); treeRel = ''; gitTab = 'changes'; repoInfo = null; filePreview = ''; gitPreview = ''; draft.clear(); sceneKey = ''; if (page === 'files') setTimeout(() => loadTree('')); if (page === 'git') setTimeout(loadRepo) }
+  if (project && state.project !== project) { resetBoardSelection(); boardGroupFilter = ''; selectedRecords.reports.clear(); selectedRecords.decisions.clear(); selectedNotifs.clear(); selectedInbox.clear(); todoCtrl.reset?.(); endTermUI(); resetLiveCarouselState(); floor = 1; focusedAgent = ''; scene?.view(mode); chatId = ''; selectedNormalId = ''; lastNormalStruct = ''; soloMembers.clear(); soloConsultMap.clear(); treeRel = ''; gitTab = 'changes'; repoInfo = null; filePreview = ''; gitPreview = ''; draft.clear(); sceneKey = ''; if (page === 'files') setTimeout(() => loadTree('')); if (page === 'git') setTimeout(loadRepo) }
   project = state.project; s = state; floor = Math.min(floor, s.floors.length) || 1;
   terminalWorkspace.setState(s);
+  if (state.browser) browserCtrl.setState(state.browser);
   if (chatId === NORMAL_TARGET) {
     const list = s.normalChats || [];
     if (selectedNormalId && !list.some(c => c.id === selectedNormalId)) selectedNormalId = list[0]?.id || '';
@@ -237,6 +264,7 @@ function apply(state) {
     else { chatId = s.teams[0]?.id || s.agents.find(a => !teamOf(s, a.id))?.id || s.agents[0]?.id || NORMAL_TARGET; }
   }
   if (focusedAgent && !getAgent(focusedAgent)) { focusedAgent = ''; scene?.view(mode) }
+  refreshBoardAutopilotModalIfOpen(s);
   cancelAnimationFrame(frame); frame = requestAnimationFrame(() => render(false));
 }
 let lastNavHtml = '';
@@ -573,14 +601,17 @@ function refreshOpenContextInspector() {
   }
 }
 setInterval(() => {
+  if (document.hidden) return;
   if (page === 'chat' || (page === 'motors' && toolsTab() === 'engines')) pollLiveQuotas(false);
 }, 60000);
 setInterval(() => {
+  if (document.hidden) return;
   refreshOpenContextInspector();
 }, 30000);
 function motors() {
   const tokens = {};
-  if (toolsTab() !== 'engines') { $('#main').innerHTML = `<div class="page-bar"><div class="page-bar-left">${toolTabs()}</div><div class="page-bar-right">${toolsHeadButton()}</div></div>` + toolsBody(s); return }
+  if (toolsTab() !== 'engines') { $('#main').innerHTML = `<div class="page-bar"><div class="page-bar-left">${toolTabs()}</div><div class="page-bar-right">${toolsHeadButton()}</div></div>` + toolsBody(s); afterToolsRender(); return }
+  afterToolsRender();
   pollLiveQuotas(false);
   const pinnedDock = new Set(quotaDockEngines());
   for (const task of s.tasks) for (const metric of task.metrics || []) if (metric.engine && metric.known) tokens[metric.engine] = (tokens[metric.engine] || 0) + metric.tokens;
@@ -606,17 +637,316 @@ function isBoardTaskRunning(t) {
   if (!t || !s) return false;
   return (s.running || []).includes(t.id) || Boolean(t.normalChatId && (s.normalChatRunning || []).includes(t.normalChatId) && (s.normalChats || []).find(c => c.id === t.normalChatId)?.messages?.some(m => m.running && m.kanbanTaskId === t.id));
 }
+const BOARD_GROUP_PALETTE = ['#7dd3fc', '#c084fc', '#fbbf24', '#34d399', '#f472b6', '#fb923c', '#93c5fd', '#d2f47a'];
+function taskGroupsOf(state = s) {
+  return Array.isArray(state?.taskGroups) ? state.taskGroups.filter(g => g && g.id && g.name) : [];
+}
 function visibleBoardTasks() {
   const q = boardQuery.trim().toLocaleLowerCase('tr');
   const allTasks = s?.tasks || [];
+  const grpById = new Map(taskGroupsOf(s).map(g => [g.id, g]));
   return allTasks.filter(t => {
     if (boardTarget === '__unassigned__' && (t.target || t.normalChatId)) return false;
     if (boardTarget && boardTarget !== '__unassigned__' && t.target !== boardTarget) return false;
+    const validGid = t.groupId && grpById.has(t.groupId) ? t.groupId : '';
+    if (boardGroupFilter === '__ungrouped__' && validGid) return false;
+    if (boardGroupFilter && boardGroupFilter !== '__ungrouped__' && validGid !== boardGroupFilter) return false;
     if (!q) return true;
     const nc = t.normalChatId ? (s.normalChats || []).find(c => c.id === t.normalChatId) : null;
-    const hay = [t.title, t.description, targetName(t.target), nc?.title || '', ...(t.files || []).map(f => f.name)].join(' ').toLocaleLowerCase('tr');
+    const grpName = validGid ? (grpById.get(validGid)?.name || '') : '';
+    const hay = [t.title, t.description, grpName, targetName(t.target), nc?.title || '', ...(t.files || []).map(f => f.name)].join(' ').toLocaleLowerCase('tr');
     return hay.includes(q);
   });
+}
+function openBoardGroupCreateModal({ taskIds = [], defaultLane = 'Yapılacak' } = {}) {
+  const groups = taskGroupsOf(s);
+  const defColor = BOARD_GROUP_PALETTE[groups.length % BOARD_GROUP_PALETTE.length];
+  const swatches = BOARD_GROUP_PALETTE.map(c => `<label class="lane-color-opt"><input type="radio" name="color" value="${c}" ${c === defColor ? 'checked' : ''}><span style="--sw:${c}"></span></label>`).join('');
+  modal(
+    taskIds.length ? `Yeni kart grubu (${taskIds.length} kart)` : 'Yeni kart grubu',
+    `<div class="fields">
+      <label class="field"><span>Grup adı <small>(ör. Tasarım, Ödeme, Buglar, Sprint 2)</small></span><input name="name" required maxlength="60" autofocus placeholder="Örn. Arayüz düzenlemeleri"></label>
+      <div class="field"><span>Grup rengi</span><div class="lane-color-swatches">${swatches}</div></div>
+      <small>Gruplar sütun içinde daraltılıp açılabilir; kartları sürükleyip gruba bırakabilir veya seçim moduyla topluca gruplayabilirsin.</small>
+    </div>`,
+    btn('close', 'Vazgeç') + `<button type="submit" class="primary">${icon('folder-plus')}${taskIds.length ? `Oluştur ve grupla (${taskIds.length})` : 'Grubu oluştur'}</button>`,
+    async f => {
+      const name = String(f.get('name') || '').trim();
+      const color = String(f.get('color') || defColor);
+      const res = await api('taskGroupCreate', { name, color, lane: defaultLane, taskIds });
+      if (res?.state) apply(res.state);
+      if (taskIds.length) resetBoardSelection();
+      if (page === 'tasks') board();
+      toast(res?.assigned ? `“${name}” grubu oluşturuldu ve ${res.assigned} kart içine alındı.` : `“${name}” grubu oluşturuldu.`);
+    },
+    { glyph: 'folder-plus' }
+  );
+}
+function openBoardGroupMoveModal(ids, singleTitle = '') {
+  const cleanIds = [...new Set((Array.isArray(ids) ? ids : []).filter(Boolean))];
+  if (!cleanIds.length) return;
+  const groups = taskGroupsOf(s);
+  const byId = new Map((s?.tasks || []).map(t => [t.id, t]));
+  const picked = cleanIds.map(id => byId.get(id)).filter(Boolean);
+  const validGroupIds = new Set(groups.map(g => g.id));
+  const counts = new Map();
+  for (const t of s?.tasks || []) {
+    if (t?.groupId && validGroupIds.has(t.groupId)) counts.set(t.groupId, (counts.get(t.groupId) || 0) + 1);
+  }
+  const hasGrouped = picked.some(t => t.groupId && validGroupIds.has(t.groupId));
+  const commonGid = picked.length && picked.every(t => t.groupId && t.groupId === picked[0].groupId) ? picked[0].groupId : '';
+  const defColor = BOARD_GROUP_PALETTE[groups.length % BOARD_GROUP_PALETTE.length];
+  const swatches = BOARD_GROUP_PALETTE.map(c => `<label class="lane-color-opt"><input type="radio" name="color" value="${c}" ${c === defColor ? 'checked' : ''}><span style="--sw:${c}"></span></label>`).join('');
+  const listHtml = groups.length
+    ? `<div class="bg-move-list">${groups.map(g => {
+      const isCur = commonGid === g.id;
+      const cnt = counts.get(g.id) || 0;
+      return `<button type="button" class="bg-move-item${isCur ? ' is-current' : ''}" data-pick-tgrp="${esc(g.id)}" style="--grp-c:${esc(g.color || '#7dd3fc')}">
+        <span class="bg-move-dot"></span>
+        <span class="bg-move-name">${esc(g.name)}</span>
+        <span class="bg-move-cnt">${cnt} kart</span>
+        ${isCur ? `<span class="bg-move-cur">${icon('check')}</span>` : ''}
+      </button>`;
+    }).join('')}${hasGrouped ? `<button type="button" class="bg-move-item is-ungroup" data-pick-tgrp="">
+      <span class="bg-move-ico">${icon('folder-minus')}</span>
+      <span class="bg-move-name">Gruptan çıkar (Grupsuz)</span>
+      <span class="bg-move-cnt">Ana sütun</span>
+    </button>` : ''}</div>`
+    : `<p class="bodytext">Henüz kart grubun yok. Aşağıdan hemen yeni grup oluşturup seçili kartları içine alabilirsin.</p>`;
+
+  const headingLabel = cleanIds.length === 1 && singleTitle
+    ? `Gruba al · ${singleTitle.slice(0, 42)}`
+    : `Kartları grupla (${cleanIds.length} kart)`;
+
+  modal(
+    headingLabel,
+    `<div class="bg-move-modal">
+      ${listHtml}
+      <div class="bg-move-divider"><span>veya yeni grup oluştur ve içine al</span></div>
+      <div class="fields">
+        <label class="field"><span>Yeni grup adı</span><input name="name" maxlength="60" placeholder="Örn. Tasarım, Mobil, Acil işler" ${groups.length ? '' : 'autofocus'}></label>
+        <div class="field"><span>Grup rengi</span><div class="lane-color-swatches">${swatches}</div></div>
+      </div>
+    </div>`,
+    btn('close', 'Vazgeç') + `<button type="submit" class="primary">${icon('folder-plus')}Yeni gruba al (${cleanIds.length})</button>`,
+    async f => {
+      const name = String(f.get('name') || '').trim();
+      if (!name) { toast('Yeni grup oluşturmak için bir ad yaz veya yukarıdan mevcut bir gruba tıkla.'); return; }
+      const color = String(f.get('color') || defColor);
+      const firstLane = picked[0]?.status || 'Yapılacak';
+      const res = await api('taskGroupCreate', { name, color, lane: firstLane, taskIds: cleanIds });
+      if (res?.state) apply(res.state);
+      resetBoardSelection();
+      if (page === 'tasks') board();
+      toast(`“${name}” grubu oluşturuldu ve ${res?.assigned || cleanIds.length} kart içine alındı.`);
+    },
+    { glyph: 'folder-plus' }
+  );
+
+  $('#modalBody .bg-move-list')?.addEventListener('click', async e => {
+    const pick = e.target.closest('[data-pick-tgrp]');
+    if (!pick) return;
+    const gid = pick.dataset.pickTgrp || '';
+    try {
+      const res = await api('taskGroupAssign', { ids: cleanIds, groupId: gid });
+      if (res?.state) apply(res.state);
+      $('#modal')?.close();
+      resetBoardSelection();
+      if (page === 'tasks') board();
+      if (!gid) toast(`${res?.updated || cleanIds.length} kart gruptan çıkarıldı.`);
+      else {
+        const gName = groups.find(g => g.id === gid)?.name || 'grup';
+        toast(`${res?.updated || cleanIds.length} kart “${gName}” grubuna alındı.`);
+      }
+    } catch (err) { toast(errorMsg(err)); }
+  });
+}
+function openBoardGroupRenameModal(gid) {
+  const grp = taskGroupsOf(s).find(g => g.id === gid);
+  if (!grp) return;
+  const defColor = grp.color || BOARD_GROUP_PALETTE[0];
+  const swatches = BOARD_GROUP_PALETTE.map(c => `<label class="lane-color-opt"><input type="radio" name="color" value="${c}" ${c === defColor ? 'checked' : ''}><span style="--sw:${c}"></span></label>`).join('');
+  modal(
+    'Kart grubunu düzenle',
+    `<div class="fields">
+      <label class="field"><span>Grup adı</span><input name="name" maxlength="60" required autofocus value="${esc(grp.name)}"></label>
+      <div class="field"><span>Grup rengi</span><div class="lane-color-swatches">${swatches}</div></div>
+    </div>`,
+    btn('close', 'Vazgeç') + `<button type="submit" class="primary">${icon('check')}Kaydet</button>`,
+    async f => {
+      const name = String(f.get('name') || '').trim();
+      const color = String(f.get('color') || defColor);
+      const res = await api('taskGroupRename', { id: gid, name, color });
+      if (res?.state) apply(res.state);
+      if (page === 'tasks') board();
+      toast('Grup güncellendi.');
+    },
+    { glyph: 'pencil' }
+  );
+}
+function openBoardGroupDeleteModal(gid) {
+  const grp = taskGroupsOf(s).find(g => g.id === gid);
+  if (!grp) return;
+  const cnt = (s?.tasks || []).filter(t => t.groupId === gid).length;
+  modal(
+    'Kart grubunu kaldır',
+    `<div class="bodytext"><strong>${esc(grp.name)}</strong> grubu kaldırılacak.${cnt ? ` İçindeki <strong>${cnt} kart</strong> silinmez, normal sütun kartı olarak kalır.` : ''}</div>`,
+    btn('close', 'Vazgeç') + `<button type="submit" class="danger">${icon('trash-2')}Grubu kaldır</button>`,
+    async () => {
+      const res = await api('taskGroupDelete', { id: gid });
+      if (boardGroupFilter === gid) boardGroupFilter = '';
+      if (res?.state) apply(res.state);
+      if (page === 'tasks') board();
+      toast(`“${grp.name}” grubu kaldırıldı; kartlar korundu.`);
+    },
+    { glyph: 'trash-2' }
+  );
+}
+function openBoardMergeModal() {
+  const visibleIds = new Set(visibleBoardTasks().map(t => t.id));
+  for (const id of [...boardUi.selected]) if (!visibleIds.has(id)) boardUi.selected.delete(id);
+  const allIds = [...boardUi.selected];
+  const tasksById = new Map((s?.tasks || []).map(t => [t.id, t]));
+  const runningCount = allIds.filter(id => { const t = tasksById.get(id); return t && isBoardTaskRunning(t); }).length;
+  let orderedIds = allIds.filter(id => { const t = tasksById.get(id); return t && !isBoardTaskRunning(t); });
+  if (orderedIds.length < 2) {
+    toast(runningCount > 0
+      ? 'Çalışan kartlar birleştirilemez. En az 2 durgun kart seç.'
+      : 'Birleştirmek için en az 2 kart seçmelisin.');
+    return;
+  }
+  const first = tasksById.get(orderedIds[0]);
+  const customLanes = Array.isArray(s?.customLanes) ? s.customLanes.filter(l => l && l.name) : [];
+  const laneNames = [...statuses, ...customLanes.map(l => l.name)];
+  const defaultStatus = laneNames.includes(first?.status) ? first.status : 'Yapılacak';
+  const totalFiles = new Set(orderedIds.flatMap(id => (tasksById.get(id)?.files || []).map(f => f.path || f.name))).size;
+  const totalImages = new Set(orderedIds.flatMap(id => (tasksById.get(id)?.files || []).filter(f => /\.(png|webp|jpe?g|gif)$/i.test(f.name || '')).map(f => f.path || f.name))).size;
+  const totalFolders = new Set(orderedIds.flatMap(id => tasksById.get(id)?.folders || [])).size;
+
+  const renderOrderRows = () => orderedIds.map((id, idx) => {
+    const t = tasksById.get(id);
+    if (!t) return '';
+    const fCnt = t.files?.length || 0;
+    const imgCnt = (t.files || []).filter(f => /\.(png|webp|jpe?g|gif)$/i.test(f.name || '')).length;
+    return `<div class="merge-order-row" data-merge-id="${esc(id)}">
+      <span class="merge-order-idx">${idx + 1}</span>
+      <div class="merge-order-copy">
+        <strong>${esc(t.title || 'Başlıksız görev')}</strong>
+        <small>${esc(t.status || 'Yapılacak')}${imgCnt ? ` · ${imgCnt} görsel` : ''}${fCnt > imgCnt ? ` · ${fCnt - imgCnt} dosya` : ''}</small>
+      </div>
+      <div class="merge-order-acts">
+        <button type="button" class="mini" data-merge-move="up" data-idx="${idx}" title="Yukarı al" aria-label="Yukarı al"${idx === 0 ? ' disabled' : ''}>${icon('chevron-up')}</button>
+        <button type="button" class="mini" data-merge-move="down" data-idx="${idx}" title="Aşağı al" aria-label="Aşağı al"${idx === orderedIds.length - 1 ? ' disabled' : ''}>${icon('chevron-down')}</button>
+      </div>
+    </div>`;
+  }).join('');
+
+  const body = `<div class="merge-modal-body">
+    <p class="bodytext">Seçilen <strong>${orderedIds.length} kart</strong> aşağıdaki sırayla, içerikleri karıştırılmadan ve aralarında bir boşluk bırakılarak tek kartta birleştirilir.${runningCount ? ` (${runningCount} çalışan kart atlandı.)` : ''}</p>
+    <div class="fields">
+      <label class="field"><span>Birleşik kart başlığı</span><input name="title" maxlength="240" value="${esc(first?.title || '')}" placeholder="Başlık yaz…" required></label>
+      <label class="field"><span>Hedef sütun</span><select name="status">${laneNames.map(st => option(st, st, defaultStatus)).join('')}</select></label>
+    </div>
+    <div class="merge-summary-bar">
+      <span>${icon('layers')} ${orderedIds.length} kart</span>
+      ${totalImages ? `<span>${icon('image')} ${totalImages} görsel</span>` : ''}
+      ${totalFiles > totalImages ? `<span>${icon('paperclip')} ${totalFiles - totalImages} dosya</span>` : ''}
+      ${totalFolders ? `<span>${icon('folder')} ${totalFolders} klasör</span>` : ''}
+    </div>
+    <div class="merge-order-head"><span>Birleştirme sırası</span><small>Üstten alta sırayla eklenir</small></div>
+    <div class="merge-order-list" id="mergeOrderList">${renderOrderRows()}</div>
+    <label class="check-row merge-keep-opt"><input type="checkbox" name="keepOriginals" value="1"><span>Kaynak kartları silmeden yeni birleşik kart oluştur</span></label>
+  </div>`;
+
+  modal(
+    `Kartları birleştir (${orderedIds.length})`,
+    body,
+    btn('close', 'Vazgeç') + `<button type="submit" class="primary">${icon('combine')}Birleştir (${orderedIds.length} kart)</button>`,
+    async f => {
+      try {
+        const res = await api('mergeTasks', {
+          ids: orderedIds,
+          title: String(f.get('title') || '').trim(),
+          status: String(f.get('status') || defaultStatus),
+          keepOriginals: f.get('keepOriginals') === '1'
+        });
+        if (res?.state) apply(res.state);
+        resetBoardSelection();
+        if (page === 'tasks') board();
+        toast(`${res?.mergedCount || orderedIds.length} kart tek kartta birleştirildi.`);
+      } catch (err) {
+        toast(errorMsg(err));
+      }
+    },
+    { glyph: 'combine' }
+  );
+
+  const listEl = $('#mergeOrderList');
+  if (listEl) {
+    listEl.onclick = e => {
+      const mv = e.target.closest('[data-merge-move]');
+      if (!mv) return;
+      const idx = Number(mv.dataset.idx);
+      const dir = mv.dataset.mergeMove;
+      const nextIdx = dir === 'up' ? idx - 1 : idx + 1;
+      if (nextIdx < 0 || nextIdx >= orderedIds.length) return;
+      const copy = orderedIds.slice();
+      const [item] = copy.splice(idx, 1);
+      copy.splice(nextIdx, 0, item);
+      orderedIds = copy;
+      listEl.innerHTML = renderOrderRows();
+    };
+  }
+}
+function openBoardBulkTransferModal() {
+  const visibleIds = new Set(visibleBoardTasks().map(t => t.id));
+  for (const id of [...boardUi.selected]) if (!visibleIds.has(id)) boardUi.selected.delete(id);
+  const ids = [...boardUi.selected];
+  if (!ids.length) return;
+  const curNorm = String(s?.project || '').replace(/[\\/]+$/, '').toLowerCase();
+  const others = (s?.projects || []).filter(p => p?.folder && String(p.folder).replace(/[\\/]+$/, '').toLowerCase() !== curNorm);
+  if (!others.length) {
+    toast('Gönderilebilecek başka kayıtlı proje bulunamadı.');
+    return;
+  }
+  const statusOpts = `<option value="__keep__">Her kartın mevcut sütununu koru</option>`
+    + statuses.map(st => option(st, st, 'Yapılacak')).join('');
+  const body = `<div class="merge-modal-body">
+    <p class="bodytext">Seçilen <strong>${ids.length} kart</strong> hedef projenin görev panosuna gönderilecek.</p>
+    <div class="fields">
+      <label class="field"><span>Hedef proje</span><select name="projectId" required>${others.map(p => option(p.id || p.folder, `${p.name || p.folder.split(/[\\/]/).pop()} (${p.folder})`, others[0].id || others[0].folder)).join('')}</select></label>
+      <label class="field"><span>Hedef sütun</span><select name="status">${statusOpts}</select></label>
+    </div>
+    <label class="check-row merge-keep-opt"><input type="checkbox" name="removeFromCurrent" value="1"><span>Bu projeden taşı (gönderdikten sonra buradan sil)</span></label>
+  </div>`;
+  modal(
+    `Başka projeye gönder (${ids.length} kart)`,
+    body,
+    btn('close', 'Vazgeç') + `<button type="submit" class="primary">${icon('folder-output')}Gönder (${ids.length})</button>`,
+    async f => {
+      try {
+        const pickedVal = String(f.get('projectId') || '');
+        const targetProj = others.find(p => (p.id || p.folder) === pickedVal) || others[0];
+        const stVal = String(f.get('status') || 'Yapılacak');
+        const res = await api('sendTasksToProject', {
+          ids,
+          projectId: targetProj.id || '',
+          folder: targetProj.folder,
+          status: stVal === '__keep__' ? 'Yapılacak' : stVal,
+          keepStatus: stVal === '__keep__',
+          removeFromCurrent: f.get('removeFromCurrent') === '1'
+        });
+        if (res?.state) apply(res.state);
+        resetBoardSelection();
+        if (page === 'tasks') board();
+        const extra = res?.skippedRunningMove ? ` (${res.skippedRunningMove} çalışan kart buradan silinmedi)` : '';
+        toast(`${res?.count || ids.length} kart "${res?.targetProjectName || targetProj.name}" projesine ${res?.movedCount ? 'taşındı' : 'gönderildi'}.${extra}`);
+      } catch (err) {
+        toast(errorMsg(err));
+      }
+    },
+    { glyph: 'folder-output' }
+  );
 }
 function openBoardBulkDeleteModal() {
   const visibleIds = new Set(visibleBoardTasks().map(t => t.id));
@@ -649,9 +979,42 @@ function openBoardBulkDeleteModal() {
     { glyph: 'trash-2' }
   );
 }
+async function moveSelectedBoardTasks(ids, status) {
+  const tasksById = new Map((s?.tasks || []).map(t => [t.id, t]));
+  const picked = ids.map(id => tasksById.get(id)).filter(Boolean);
+  const skipped = picked.filter(t => isBoardTaskRunning(t)).length;
+  const moved = picked.filter(t => !isBoardTaskRunning(t) && t.status !== status).length;
+  try {
+    apply(await api('moveTasks', { ids, status }));
+    resetBoardSelection();
+    if (page === 'tasks') board();
+    toast(`${moved} kart "${status}" sütununa taşındı.` + (skipped ? ` ${skipped} çalışan kart atlandı.` : ''));
+  } catch (err) {
+    toast(errorMsg(err));
+  }
+}
+function openBoardBulkMoveModal() {
+  const visibleIds = new Set(visibleBoardTasks().map(t => t.id));
+  for (const id of [...boardUi.selected]) if (!visibleIds.has(id)) boardUi.selected.delete(id);
+  const ids = [...boardUi.selected];
+  if (!ids.length) return;
+  const customLanes = Array.isArray(s?.customLanes) ? s.customLanes.filter(l => l && l.name) : [];
+  const laneNames = [...statuses, ...customLanes.map(l => l.name)];
+  const first = (s?.tasks || []).find(t => t.id === ids[0]);
+  const defaultStatus = laneNames.find(n => n !== first?.status) || laneNames[0];
+  modal(
+    'Kartlar taşınsın mı?',
+    `<div class="bodytext">${ids.length} kart seçilen sütuna taşınacak. Çalışan kartlar atlanır.</div>
+      <label class="field"><span>Hedef sütun</span><select name="status">${laneNames.map(st => option(st, st, defaultStatus)).join('')}</select></label>`,
+    btn('close', 'Vazgeç') + `<button type="submit" class="primary">${icon('columns-3')}Taşı (${ids.length})</button>`,
+    f => moveSelectedBoardTasks(ids, String(f.get('status') || defaultStatus)),
+    { glyph: 'columns-3' }
+  );
+}
 function board() {
   const searchFocused = document.activeElement?.id === 'boardSearch';
   const caret = searchFocused ? document.activeElement.selectionStart : 0;
+  const prevGridScrollLeft = $('.lanegrid')?.scrollLeft || 0;
   const scrollMap = new Map([...document.querySelectorAll('.lane[data-lane] .lane-body')].map(el => [el.closest('[data-lane]').dataset.lane, el.scrollTop]));
   const q = boardQuery.trim().toLocaleLowerCase('tr');
   const allTasks = s.tasks || [];
@@ -660,78 +1023,197 @@ function board() {
   for (const id of [...boardUi.selected]) if (!visibleIds.has(id)) boardUi.selected.delete(id);
   const runningCount = allTasks.filter(isBoardTaskRunning).length;
   const selectedCount = boardUi.selected.size;
+  const taskGroups = taskGroupsOf(s);
+  const groupById = new Map(taskGroups.map(g => [g.id, g]));
+  if (boardGroupFilter && boardGroupFilter !== '__ungrouped__' && !groupById.has(boardGroupFilter)) boardGroupFilter = '';
+  const totalCountByGroup = new Map();
+  for (const t of allTasks) {
+    if (t?.groupId && groupById.has(t.groupId)) totalCountByGroup.set(t.groupId, (totalCountByGroup.get(t.groupId) || 0) + 1);
+  }
   const assigneeOpts = '<option value="">Tüm atamalar</option><option value="__unassigned__"' + (boardTarget === '__unassigned__' ? ' selected' : '') + '>Atanmamış</option>' +
     (s.teams.length ? '<optgroup label="Takımlar">' + s.teams.map(t => option(t.id, t.name, boardTarget)).join('') + '</optgroup>' : '') +
     (s.agents.length ? '<optgroup label="Ajanlar">' + s.agents.map(a => option(a.id, a.name, boardTarget)).join('') + '</optgroup>' : '');
+  const groupFilterHtml = taskGroups.length
+    ? `<select id="boardGroupFilter" class="board-filter" aria-label="Gruba göre filtrele"><option value="">Tüm gruplar (${taskGroups.length})</option><option value="__ungrouped__"${boardGroupFilter === '__ungrouped__' ? ' selected' : ''}>Grupsuz</option>${taskGroups.map(g => option(g.id, `${g.name} (${totalCountByGroup.get(g.id) || 0})`, boardGroupFilter)).join('')}</select>`
+    : '';
   const bulkControls = boardUi.selectMode
     ? `<div class="board-bulk-bar" role="toolbar" aria-label="Toplu seçim araçları">
         ${btn('boardSelectAll', 'Tümünü seç', 'check-check', 'mini board-bulk-btn', filtered.length ? '' : 'disabled')}
         ${btn('boardClearSelection', 'Seçimi kaldır', 'square', 'mini board-bulk-btn', selectedCount ? '' : 'disabled')}
+        ${btn('boardGroupSelected', `Grupla (${selectedCount})`, 'folder-plus', 'mini board-bulk-group', selectedCount ? '' : 'disabled')}
+        ${btn('boardMergeSelected', `Birleştir (${selectedCount})`, 'combine', 'mini primary board-bulk-merge', selectedCount >= 2 ? '' : 'disabled')}
+        ${btn('boardMoveSelected', `Sütuna taşı (${selectedCount})`, 'columns-3', 'mini board-bulk-btn board-bulk-move', selectedCount ? '' : 'disabled')}
+        ${btn('boardTransferSelected', `Başka projeye (${selectedCount})`, 'folder-output', 'mini board-bulk-btn', selectedCount ? '' : 'disabled')}
         ${btn('boardDeleteSelected', `Seçilenleri sil (${selectedCount})`, 'trash-2', 'mini danger board-bulk-del', selectedCount ? '' : 'disabled')}
         ${btn('boardSelectClose', 'Kapat', 'x', 'mini board-bulk-btn')}
       </div>`
     : btn('boardSelectMode', 'Seçim modu', 'check-square', 'board-select-btn');
   const bar = `<div class="board-bar${boardUi.selectMode ? ' is-select-mode' : ''}">
     <div class="board-bar-left">
-      <div class="board-search">${icon('search')}<input id="boardSearch" type="search" placeholder="Kartlarda ara…" value="${esc(boardQuery)}" aria-label="Kartlarda ara">${boardQuery ? btn('boardClearSearch', '', 'x', 'board-search-clear', 'aria-label="Aramayı temizle"') : ''}</div>
+      <div class="board-search">${icon('search')}<input id="boardSearch" type="search" placeholder="Kartlarda veya gruplarda ara…" value="${esc(boardQuery)}" aria-label="Kartlarda ara">${boardQuery ? btn('boardClearSearch', '', 'x', 'board-search-clear', 'aria-label="Aramayı temizle"') : ''}</div>
       <select id="boardTargetFilter" class="board-filter" aria-label="Atamaya göre filtrele">${assigneeOpts}</select>
+      ${groupFilterHtml}
       <div class="board-stats">
         <span class="board-stat-pill">${filtered.length}${filtered.length !== allTasks.length ? ' / ' + allTasks.length : ''} kart</span>
         ${runningCount ? '<span class="board-stat-pill is-live"><i class="dot"></i>' + runningCount + ' çalışıyor</span>' : ''}
       </div>
     </div>
-    <div class="board-bar-right">${bulkControls}${btn('task', 'Yeni kart', 'plus', 'primary board-new-btn')}</div>
+    <div class="board-bar-right">${bulkControls}${btn('boardGroupCreate', 'Grup ekle', 'folder-plus', 'board-select-btn')}${btn('laneAdd', 'Sütun ekle', 'columns-3', 'board-select-btn')}${btn('task', 'Yeni kart', 'plus', 'primary board-new-btn')}</div>
   </div>`;
+  const selectedOrder = new Map([...boardUi.selected].map((id, i) => [id, i + 1]));
   const renderCard = t => {
     const nc = t.normalChatId ? (s.normalChats || []).find(c => c.id === t.normalChatId) : null;
     const isRunning = isBoardTaskRunning(t);
     const isSelected = boardUi.selected.has(t.id);
+    const selNum = selectedOrder.get(t.id) || 0;
     const images = (t.files || []).filter(f => /\.(png|webp|jpe?g|gif)$/i.test(f.name));
     const photo = images[0];
     const titleStr = String(t.title || '').trim();
     const descStr = String(t.description || '').trim();
     const showDesc = descStr && descStr.toLocaleLowerCase('tr') !== titleStr.toLocaleLowerCase('tr');
     const agent = getAgent(t.target), team = s.teams.find(v => v.id === t.target);
+    const chatLink = resolveTaskChatTarget(s, t);
+    const hasChatRef = Boolean(t.normalChatId || t.target);
+    const canJump = hasChatRef && !boardUi.selectMode;
+    const jumpAttrs = canJump
+      ? ` role="button" tabindex="0" data-action="taskGoToChat" ${idAttr(t.id)} title="${chatLink.deleted ? 'Oturum silinmiştir' : 'Göreve git — sohbette bu mesaja atla'}"`
+      : '';
+    const goOverlay = canJump
+      ? (chatLink.deleted
+        ? `<span class="taskcard-assignee-go is-gone">${icon('ban')}Oturum silindi</span>`
+        : `<span class="taskcard-assignee-go">${icon('arrow-up-right')}Göreve git</span>`)
+      : '';
+    const jumpCls = canJump ? ` is-jumpable${chatLink.deleted ? ' is-deleted-session' : ''}` : '';
+    const extRun = t.externalRun && t.externalRun.label ? t.externalRun : null;
+    const isExternalActive = Boolean(extRun && t.status === 'Yapılıyor' && !extRun.completedAt);
+    const extIco = extRun?.app === 'antigravity' ? 'orbit' : extRun?.app === 'claude' ? 'sparkles' : extRun?.app === 'codex' ? 'cpu' : 'terminal';
     const assigneeHtml = agent
-      ? `<span class="taskcard-assignee">${avatar(agent)}<span class="taskcard-assignee-name">${esc(agent.name)}</span></span>`
+      ? `<span class="taskcard-assignee${jumpCls}"${jumpAttrs}><span class="taskcard-assignee-main">${avatar(agent)}<span class="taskcard-assignee-name">${esc(agent.name)}</span></span>${goOverlay}</span>`
       : team
-        ? `<span class="taskcard-assignee"><span class="taskcard-assignee-ico">${icon('users')}</span><span class="taskcard-assignee-name">${esc(team.name)}</span>${teamActiveHtml(t, isRunning)}</span>`
+        ? `<span class="taskcard-assignee${jumpCls}"${jumpAttrs}><span class="taskcard-assignee-main"><span class="taskcard-assignee-ico">${icon('users')}</span><span class="taskcard-assignee-name">${esc(team.name)}</span>${teamActiveHtml(t, isRunning)}</span>${goOverlay}</span>`
         : nc
-          ? `<span class="taskcard-assignee is-normal">${mark(nc.engine || 'claude')}<span class="taskcard-assignee-name">${esc(nc.title || 'Normal CLI')}</span></span>`
-          : `<span class="taskcard-assignee is-unassigned"><span class="taskcard-assignee-name">Hedef yok</span></span>`;
+          ? `<span class="taskcard-assignee is-normal${jumpCls}"${jumpAttrs}><span class="taskcard-assignee-main">${mark(nc.engine || 'claude')}<span class="taskcard-assignee-name">${esc(nc.title || 'Normal CLI')}</span></span>${goOverlay}</span>`
+          : extRun
+            ? `<span class="taskcard-assignee is-external${isExternalActive ? ' is-ext-live' : ''}" title="${esc(extRun.label + (extRun.targetTitle ? ' · ' + extRun.targetTitle : '') + (extRun.viaMcp ? ' · MCP Bitti bildirimi aktif' : ''))}"><span class="taskcard-assignee-main"><span class="taskcard-assignee-ico">${icon(extIco)}</span><span class="taskcard-assignee-name">${esc(extRun.label)}</span>${extRun.viaMcp ? '<em class="taskcard-mcp-tag">MCP</em>' : ''}</span></span>`
+            : chatLink.deleted
+              ? `<span class="taskcard-assignee is-deleted-session${jumpCls}"${jumpAttrs}><span class="taskcard-assignee-main"><span class="taskcard-assignee-ico is-gone">${icon('ban')}</span><span class="taskcard-assignee-name">Oturum silindi</span></span>${goOverlay}</span>`
+              : `<span class="taskcard-assignee is-unassigned"><span class="taskcard-assignee-name">Hedef yok</span></span>`;
     const todoHtml = t.todos?.items?.length ? (() => { const { done, total } = todoProgress(t.todos.items); const pct = total ? Math.round(done / total * 100) : 0; const failedCount = t.todos.items.filter(x => x.status === 'failed').length; return `<div class="taskcard-todos"><span class="taskcard-todos-bar"><i style="width:${pct}%"></i></span><span>${done}/${total}</span>${failedCount ? `<span class="taskcard-todos-fail" title="Hata veren iş sayısı">${icon('circle-alert')}${failedCount}</span>` : ''}</div>` })() : '';
     const fileCount = t.files?.length || 0, folderCount = t.folders?.length || 0;
     const mdName = t.markdownPath ? String(t.markdownPath).split(/[\\/]/).pop() : '';
     const tTime = t.created ? new Date(t.created).toLocaleDateString('tr-TR', { day: '2-digit', month: 'short' }) : '';
-    return `<button type="button" class="taskcard${isRunning ? ' is-running' : ''}${justDroppedId === t.id ? ' is-dropped' : ''}${isSelected ? ' is-selected' : ''}" data-action="task" ${idAttr(t.id)} aria-selected="${isSelected ? 'true' : 'false'}" draggable="${!isRunning}">
-      ${boardUi.selectMode ? `<span class="taskcard-check${isSelected ? ' is-checked' : ''}" aria-hidden="true">${isSelected ? icon('check') : ''}</span>` : ''}
+    const isPinned = Boolean(t.pinned);
+    const cardGroup = t.groupId && groupById.has(t.groupId) ? groupById.get(t.groupId) : null;
+    const extDoneBtn = isExternalActive && !boardUi.selectMode
+      ? `<span role="button" tabindex="0" class="taskcard-ext-done" data-action="taskMarkDone" ${idAttr(t.id)} title="Görevi Bitti olarak işaretle" aria-label="Görevi Bitti olarak işaretle">${icon('check')}<span>Bitti</span></span>`
+      : '';
+    const cardHeadActs = boardUi.selectMode
+      ? ''
+      : `<span class="taskcard-head-acts"><span role="button" tabindex="0" class="taskcard-grp-btn${cardGroup ? ' has-group' : ''}" data-action="taskGroupMove" ${idAttr(t.id)} title="${cardGroup ? 'Grup: ' + esc(cardGroup.name) + ' · Değiştir veya çıkar' : 'Gruba al'}" aria-label="Gruba al"${cardGroup ? ` style="--grp-c:${esc(cardGroup.color || '#7dd3fc')}"` : ''}>${icon(cardGroup ? 'folder-open' : 'folder-plus')}</span><span role="button" tabindex="0" class="taskcard-pin${isPinned ? ' is-pinned' : ''}" data-action="taskPin" ${idAttr(t.id)} title="${isPinned ? 'Sabitlemeyi kaldır' : 'Öncelikli olarak sabitle'}" aria-label="${isPinned ? 'Sabitlemeyi kaldır' : 'Öncelikli olarak sabitle'}">${icon(isPinned ? 'pin-off' : 'pin')}</span></span>`;
+    return `<button type="button" class="taskcard${isRunning || isExternalActive ? ' is-running' : ''}${isPinned ? ' is-pinned' : ''}${justDroppedId === t.id ? ' is-dropped' : ''}${isSelected ? ' is-selected' : ''}" data-action="task" ${idAttr(t.id)} aria-selected="${isSelected ? 'true' : 'false'}" draggable="${!isRunning}">
+      ${boardUi.selectMode ? `<span class="taskcard-check${isSelected ? ' is-checked' : ''}" aria-hidden="true">${isSelected ? `<em class="taskcard-check-num">${selNum}</em>` : ''}</span>` : ''}
       ${photo ? `<div class="taskcard-cover" hidden><img class="preview-img" data-thumb="${esc(photo.path)}" alt="${esc(photo.name)}">${images.length > 1 ? '<span class="taskcard-cover-count">' + icon('image') + images.length + '</span>' : ''}</div>` : ''}
-      <div class="taskcard-head"><span class="taskcard-title">${esc(titleStr || 'Başlıksız görev')}</span>${isRunning ? '<span class="taskcard-live"><i class="dot"></i>Çalışıyor</span>' : ''}</div>
+      <div class="taskcard-head"><span class="taskcard-title">${isPinned ? `<span class="taskcard-pin-mark" aria-hidden="true">${icon('pin')}</span>` : ''}${esc(titleStr || 'Başlıksız görev')}</span>${isRunning ? '<span class="taskcard-live"><i class="dot"></i>Çalışıyor</span>' : isExternalActive ? `<span class="taskcard-live is-ext"><i class="dot"></i>${esc(extRun.label)}</span>` : ''}${cardHeadActs}</div>
       ${showDesc ? '<span class="taskcard-desc">' + esc(descStr.slice(0, 140)) + '</span>' : ''}
       ${todoHtml}
       ${t.error ? '<div class="taskcard-error" data-failure="' + esc(t.failure?.class || '') + '">' + icon('triangle-alert') + (t.failure?.label ? '<b class="taskcard-failure">' + esc(t.failure.label) + '</b>' : '') + '<span>' + esc(t.error.slice(0, 95)) + '</span></div>' : ''}
-      <div class="taskcard-foot">${assigneeHtml}<span class="taskcard-meta">${verifyBadge(t, { compact: true })}${mdName ? '<span class="taskcard-pill is-md" title="' + esc(t.markdownPath) + '">' + icon('file-text') + esc(mdName) + '</span>' : ''}${t.plan ? '<span class="taskcard-pill is-plan" title="Plan modu açık">' + icon('list-checks') + 'Plan</span>' : ''}${fileCount ? '<span class="taskcard-pill" title="' + fileCount + ' ek">' + icon('paperclip') + fileCount + '</span>' : ''}${folderCount ? '<span class="taskcard-pill" title="' + folderCount + ' klasör">' + icon('folder') + folderCount + '</span>' : ''}${tTime ? '<span class="taskcard-time">' + esc(tTime) + '</span>' : ''}</span></div>
+      <div class="taskcard-foot">${assigneeHtml}<span class="taskcard-meta">${extDoneBtn}${taskAutopilotPillHtml(t, s)}${t.fromProject ? '<span class="taskcard-pill" title="Başka projeden gönderildi: ' + esc(t.fromProject) + '">' + icon('folder-input') + esc(t.fromProject) + '</span>' : ''}${verifyBadge(t, { compact: true })}${mdName ? '<span class="taskcard-pill is-md" title="' + esc(t.markdownPath) + '">' + icon('file-text') + esc(mdName) + '</span>' : ''}${t.plan ? '<span class="taskcard-pill is-plan" title="Plan modu açık">' + icon('list-checks') + 'Plan</span>' : ''}${fileCount ? '<span class="taskcard-pill" title="' + fileCount + ' ek">' + icon('paperclip') + fileCount + '</span>' : ''}${folderCount ? '<span class="taskcard-pill" title="' + folderCount + ' klasör">' + icon('folder') + folderCount + '</span>' : ''}${tTime ? '<span class="taskcard-time">' + esc(tTime) + '</span>' : ''}</span></div>
     </button>`;
   };
-  const lanes = statuses.map(status => {
-    const meta = LANE_META[status] || { ico: 'circle-dashed', empty: 'Kart yok', hint: 'Buraya sürükle' };
-    const items = filtered.filter(t => t.status === status).slice().reverse();
-    return `<section class="lane" data-lane="${status}">
-      <header class="lane-head">
+  const orderIndex = new Map(allTasks.map((t, idx) => [t.id, idx]));
+  const customLanes = Array.isArray(s.customLanes) ? s.customLanes.filter(l => l && l.id && l.name) : [];
+  const laneEntries = [
+    ...statuses.map(name => ({ name, custom: false, id: '', color: '' })),
+    ...customLanes.map((cl, idx) => ({ name: cl.name, custom: true, id: cl.id, color: cl.color || '#7dd3fc', customIdx: idx, customTotal: customLanes.length }))
+  ];
+  const lanes = laneEntries.map(entry => {
+    const status = entry.name;
+    const meta = LANE_META[status] || { ico: 'bookmark', empty: 'Kart yok', hint: 'Buraya sürükle' };
+    const items = filtered.filter(t => t.status === status).slice().sort((a, b) => {
+      const pinDiff = Number(Boolean(b.pinned)) - Number(Boolean(a.pinned));
+      if (pinDiff) return pinDiff;
+      const aHas = Number.isFinite(a.boardOrder);
+      const bHas = Number.isFinite(b.boardOrder);
+      if (aHas && bHas && a.boardOrder !== b.boardOrder) return a.boardOrder - b.boardOrder;
+      if (aHas !== bHas) return aHas ? 1 : -1;
+      return (orderIndex.get(b.id) ?? 0) - (orderIndex.get(a.id) ?? 0);
+    });
+    const customControls = entry.custom
+      ? `<div class="lane-custom-acts">
+          <button type="button" class="lane-act-btn" data-action="laneMoveLeft" data-id="${esc(entry.id)}" title="Özel sütunu sola al" aria-label="Sola al"${entry.customIdx === 0 ? ' disabled' : ''}>${icon('chevron-left')}</button>
+          <button type="button" class="lane-act-btn" data-action="laneMoveRight" data-id="${esc(entry.id)}" title="Özel sütunu sağa al" aria-label="Sağa al"${entry.customIdx === entry.customTotal - 1 ? ' disabled' : ''}>${icon('chevron-right')}</button>
+          <button type="button" class="lane-act-btn" data-action="laneRename" data-id="${esc(entry.id)}" title="Sütun adını ve rengini düzenle" aria-label="Sütunu düzenle">${icon('pencil')}</button>
+          <button type="button" class="lane-act-btn is-del" data-action="laneDelete" data-id="${esc(entry.id)}" title="Sütunu kaldır (kartlar Yapılacak'a taşınır)" aria-label="Sütunu kaldır">${icon('trash-2')}</button>
+        </div>`
+      : '';
+    const apSum = status === 'Yapılacak' ? autopilotLaneSummary(s) : null;
+    const apBtn = status === 'Yapılacak'
+      ? `<button type="button" class="lane-ap-btn${apSum.active ? (apSum.paused ? ' is-paused' : ' is-live') : ''}" data-action="boardAutopilotOpen" title="Otonom görev planlayıcı — sıralı veya saate göre otomatik yürütme" aria-label="Otonom görev planlayıcı">${apSum.active && !apSum.paused ? '<i class="dot"></i>' : icon('bot')}<span>${apSum.active ? (apSum.paused ? `Duraklatıldı · ${apSum.done}/${apSum.total}` : `Otonom · ${apSum.done}/${apSum.total}`) : 'Otonom'}</span></button>`
+      : '';
+    const groupedBuckets = new Map();
+    const ungroupedItems = [];
+    for (const item of items) {
+      if (item.groupId && groupById.has(item.groupId)) {
+        if (!groupedBuckets.has(item.groupId)) groupedBuckets.set(item.groupId, []);
+        groupedBuckets.get(item.groupId).push(item);
+      } else {
+        ungroupedItems.push(item);
+      }
+    }
+    const groupsInLane = taskGroups.filter(g => {
+      if (groupedBuckets.has(g.id)) return true;
+      const totalInBoard = totalCountByGroup.get(g.id) || 0;
+      return totalInBoard === 0 && !q && !boardTarget && (!boardGroupFilter || boardGroupFilter === g.id) && (g.lane || 'Yapılacak') === status;
+    });
+    const groupsMarkup = groupsInLane.map(g => {
+      const gItems = groupedBuckets.get(g.id) || [];
+      const collapsed = !q && Boolean(g.collapsedByLane ? g.collapsedByLane[status] : g.collapsed);
+      const anyLive = gItems.some(isBoardTaskRunning);
+      const selInGrp = gItems.filter(it => boardUi.selected.has(it.id)).length;
+      const bodyMarkup = collapsed
+        ? ''
+        : `<div class="board-group-body">${gItems.length ? gItems.map(renderCard).join('') : '<div class="board-group-empty">Kartı buraya sürükle veya seçim modunda ekle</div>'}</div>`;
+      return `<section class="board-group${collapsed ? ' is-collapsed' : ''}${anyLive ? ' has-running' : ''}" data-group-id="${esc(g.id)}" data-group-lane="${esc(status)}" style="--grp-c:${esc(g.color || '#7dd3fc')}">
+        <header class="board-group-head">
+          <button type="button" class="board-group-toggle" data-action="boardGroupToggle" data-id="${esc(g.id)}" data-lane="${esc(status)}" aria-expanded="${!collapsed}">
+            <span class="board-group-chev">${icon(collapsed ? 'chevron-right' : 'chevron-down')}</span>
+            <span class="board-group-ico">${icon(collapsed ? 'folder' : 'folder-open')}</span>
+            <span class="board-group-name" title="${esc(g.name)}">${esc(g.name)}</span>
+            ${anyLive ? '<i class="dot board-group-live" title="Bu grupta çalışan görev var"></i>' : ''}
+            <span class="board-group-count">${selInGrp ? `${selInGrp}/${gItems.length}` : gItems.length}</span>
+          </button>
+          <div class="board-group-acts">
+            ${gItems.length ? `<button type="button" class="board-group-act" data-action="boardGroupSelect" data-id="${esc(g.id)}" data-lane="${esc(status)}" title="Bu gruptaki kartları seç" aria-label="Bu gruptaki kartları seç">${icon('check-square')}</button>` : ''}
+            <button type="button" class="board-group-act" data-action="boardGroupRename" data-id="${esc(g.id)}" title="Grubu düzenle" aria-label="Grubu düzenle">${icon('pencil')}</button>
+            <button type="button" class="board-group-act is-del" data-action="boardGroupDelete" data-id="${esc(g.id)}" title="Grubu kaldır (kartlar korunur)" aria-label="Grubu kaldır">${icon('trash-2')}</button>
+          </div>
+        </header>
+        ${bodyMarkup}
+      </section>`;
+    }).join('');
+    const laneCardsMarkup = (groupsMarkup || ungroupedItems.length)
+      ? `${groupsMarkup}${ungroupedItems.length ? `<div class="lane-ungrouped">${ungroupedItems.map(renderCard).join('')}</div>` : ''}`
+      : `<div class="lane-empty">${icon(meta.ico)}<span>${esc(q || boardTarget || boardGroupFilter ? 'Eşleşen kart yok' : meta.empty)}</span><small>${esc(q || boardTarget || boardGroupFilter ? 'Filtreyi değiştirerek tüm kartları gör' : meta.hint)}</small></div>`;
+    return `<section class="lane${entry.custom ? ' is-custom-lane' : ''}" data-lane="${esc(status)}"${entry.custom ? ` data-custom-lane-id="${esc(entry.id)}" style="--lane-accent:${esc(entry.color)}"` : ''}>
+      <header class="lane-head"${entry.custom ? ` draggable="true" data-lane-drag="${esc(entry.id)}" title="Özel sütunu sürükleyerek yerini değiştir"` : ''}>
         <span class="lane-ico">${icon(meta.ico)}</span>
-        <span class="lane-title">${status}</span>
+        <span class="lane-title" title="${esc(status)}">${esc(status)}</span>
         <span class="lane-count">${items.length}</span>
+        ${apBtn}
+        ${customControls}
         <button type="button" class="lane-add" data-action="taskInLane" data-status="${esc(status)}" title="${esc(status)} sütununa kart ekle" aria-label="${esc(status)} sütununa kart ekle">${icon('plus')}</button>
       </header>
       <div class="lane-body">
         <div class="lane-drop-hint">${icon('cloud-upload')}Buraya bırak</div>
-        ${items.length ? items.map(renderCard).join('') : `<div class="lane-empty">${icon(meta.ico)}<span>${esc(q || boardTarget ? 'Eşleşen kart yok' : meta.empty)}</span><small>${esc(q || boardTarget ? 'Filtreyi değiştirerek tüm kartları gör' : meta.hint)}</small></div>`}
+        ${laneCardsMarkup}
       </div>
     </section>`;
   }).join('');
-  $('#main').innerHTML = bar + `<div class="lanegrid${boardUi.selectMode ? ' is-select-mode' : ''}">` + lanes + '</div>';
+  $('#main').innerHTML = bar + `<div class="lanegrid${boardUi.selectMode ? ' is-select-mode' : ''}${customLanes.length ? ' has-custom-lanes' : ''}">` + lanes + '</div>';
   justDroppedId = '';
-  for (const [laneName, y] of scrollMap) { const b = document.querySelector(`.lane[data-lane="${laneName}"] .lane-body`); if (b) b.scrollTop = y }
+  const gridEl = $('.lanegrid');
+  if (gridEl && prevGridScrollLeft > 0) gridEl.scrollLeft = prevGridScrollLeft;
+  for (const [laneName, y] of scrollMap) { const b = document.querySelector(`.lane[data-lane="${CSS.escape(laneName)}"] .lane-body`); if (b) b.scrollTop = y }
   const searchEl = $('#boardSearch');
   if (searchEl) {
     searchEl.oninput = e => { boardQuery = e.target.value; board() };
@@ -739,6 +1221,8 @@ function board() {
   }
   const filterEl = $('#boardTargetFilter');
   if (filterEl) filterEl.onchange = e => { boardTarget = e.target.value; board() };
+  const grpFilterEl = $('#boardGroupFilter');
+  if (grpFilterEl) grpFilterEl.onchange = e => { boardGroupFilter = e.target.value; board() };
   for (const el of document.querySelectorAll('[data-thumb]')) {
     const f = el.dataset.thumb, wrap = el.closest('.taskcard-cover');
     if (thumbCache.has(f)) { if (thumbCache.get(f)) { el.src = thumbCache.get(f); if (wrap) wrap.hidden = false } }
@@ -799,6 +1283,22 @@ function records() {
 }
 let stopImageObserver;
 let stopTurnRail;
+let stopSideDock;
+let stopFileDocSurface;
+let docReaderOverlay;
+function getDocReader() {
+  if (!docReaderOverlay) {
+    docReaderOverlay = createDocReaderOverlay({
+      api,
+      toast,
+      errorMsg,
+      onOpenInFiles: (rel) => { go('files'); void file(rel); },
+      onFooterAction: (act, payload) => { void dispatch(act, { id: payload.id, kind: payload.kind }); }
+    });
+  }
+  return docReaderOverlay;
+}
+let chatScrollCtrl;
 let stopAvatarObserver;
 function observeLivingAvatars(root) {
   stopAvatarObserver?.();
@@ -871,7 +1371,115 @@ function bindDirectory() {
     } catch (err) { toast(errorMsg(err)) }
   };
   dir.onkeydown = e => { if (e.key === 'Escape' && (sessionUi.editing || sessionUi.confirming)) { sessionUi.editing = sessionUi.confirming = ''; refreshDirectory() } };
+  const clearDropHints = () => dir.querySelectorAll('.is-drop-target').forEach(el => el.classList.remove('is-drop-target'));
+  dir.ondragstart = e => {
+    const rowEl = e.target.closest('.session-row[data-session-key]');
+    if (!rowEl || e.target.closest('.session-rename, .session-actions, .session-confirm')) return;
+    const key = rowEl.dataset.sessionKey;
+    if (!key) return;
+    draggedSessionKeys = sessionUi.selectMode && sessionUi.selected.has(key) && sessionUi.selected.size > 1
+      ? [...sessionUi.selected]
+      : [key];
+    try {
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', JSON.stringify(draggedSessionKeys));
+    } catch { }
+    for (const k of draggedSessionKeys) {
+      dir.querySelector(`.session-row[data-session-key="${CSS.escape(k)}"]`)?.classList.add('is-dragging');
+    }
+  };
+  dir.ondragend = () => {
+    draggedSessionKeys = [];
+    dir.querySelectorAll('.is-dragging').forEach(el => el.classList.remove('is-dragging'));
+    clearDropHints();
+  };
+  dir.ondragover = e => {
+    if (!draggedSessionKeys.length) return;
+    const zone = e.target.closest('.session-group[data-group-id], .session-ungrouped-zone[data-group-drop]');
+    if (!zone) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+    if (!zone.classList.contains('is-drop-target')) {
+      clearDropHints();
+      zone.classList.add('is-drop-target');
+    }
+  };
+  dir.ondragleave = e => {
+    if (!e.relatedTarget || !dir.contains(e.relatedTarget)) clearDropHints();
+  };
+  dir.ondrop = async e => {
+    const zone = e.target.closest('.session-group[data-group-id], .session-ungrouped-zone[data-group-drop]');
+    clearDropHints();
+    dir.querySelectorAll('.is-dragging').forEach(el => el.classList.remove('is-dragging'));
+    if (!zone) { draggedSessionKeys = []; return; }
+    e.preventDefault();
+    let keys = draggedSessionKeys.slice();
+    draggedSessionKeys = [];
+    if (!keys.length) {
+      try {
+        const parsed = JSON.parse(e.dataTransfer?.getData('text/plain') || '[]');
+        if (Array.isArray(parsed)) keys = parsed;
+      } catch { }
+    }
+    if (!keys.length) return;
+    const groupId = zone.dataset.groupId || '';
+    const map = s.sessionGroupMap || {};
+    if (keys.every(k => (map[k] || '') === groupId)) return;
+    try {
+      const next = await api('sessionGroupAssign', { keys, groupId });
+      apply(next);
+      refreshDirectory();
+      const grp = (s.sessionGroups || []).find(g => g.id === groupId);
+      const who = keys.length === 1 ? 'Oturum' : `${keys.length} oturum`;
+      toast(groupId && grp ? `${who} “${grp.name}” grubuna taşındı.` : `${who} gruptan çıkarıldı.`);
+    } catch (err) { toast(errorMsg(err)) }
+  };
   dir.querySelector('.session-rename input')?.select();
+}
+let draggedSessionKeys = [];
+function openSessionGroupMoveModal(keys, label = '') {
+  const uniqueKeys = [...new Set((keys || []).filter(Boolean))];
+  if (!uniqueKeys.length) return;
+  const groups = Array.isArray(s.sessionGroups) ? s.sessionGroups : [];
+  const map = s.sessionGroupMap || {};
+  const currentGroupId = uniqueKeys.length === 1 ? (map[uniqueKeys[0]] || '') : '';
+  const opts = [
+    `<option value=""${!currentGroupId ? ' selected' : ''}>Grupsuz (ana liste)</option>`,
+    ...groups.map(g => `<option value="${esc(g.id)}"${currentGroupId === g.id ? ' selected' : ''}>${esc(g.name)}</option>`)
+  ].join('');
+  const heading = uniqueKeys.length === 1
+    ? `“${esc(label || 'Oturum')}” için grup seç`
+    : `${uniqueKeys.length} oturum için grup seç`;
+  modal(
+    'Oturumu gruba taşı',
+    `<div class="fields">
+      <p>${heading}</p>
+      ${groups.length ? `<label class="field"><span>Mevcut grup</span><select name="groupId">${opts}</select></label>` : ''}
+      <label class="field"><span>${groups.length ? 'Veya yeni grup oluştur' : 'Yeni grup adı'}</span><input name="newGroup" maxlength="60" placeholder="Örn. Tasarım, Backend, Hata ayıklama"${groups.length ? '' : ' autofocus'}></label>
+    </div>`,
+    btn('close', 'Vazgeç', '', 'mini') + `<button type="submit" class="primary">${icon('folder')}Kaydet</button>`,
+    async f => {
+      const newName = String(f.get('newGroup') || '').trim();
+      const chosenId = String(f.get('groupId') || '').trim();
+      if (newName) {
+        const next = await api('sessionGroupCreate', { name: newName, keys: uniqueKeys });
+        apply(next);
+        if (sessionUi.selectMode) { sessionUi.selected.clear(); sessionUi.selectMode = false; }
+        refreshDirectory();
+        toast(`“${newName}” grubu oluşturuldu ve ${uniqueKeys.length === 1 ? 'oturum' : uniqueKeys.length + ' oturum'} taşındı.`);
+        return;
+      }
+      if (!groups.length) throw Error('Yeni bir grup adı yaz.');
+      const next = await api('sessionGroupAssign', { keys: uniqueKeys, groupId: chosenId });
+      apply(next);
+      if (sessionUi.selectMode) { sessionUi.selected.clear(); sessionUi.selectMode = false; }
+      refreshDirectory();
+      const grp = (s.sessionGroups || []).find(g => g.id === chosenId);
+      const who = uniqueKeys.length === 1 ? 'Oturum' : `${uniqueKeys.length} oturum`;
+      toast(chosenId && grp ? `${who} “${grp.name}” grubuna taşındı.` : `${who} gruptan çıkarıldı.`);
+    },
+    { glyph: 'folder' }
+  );
 }
 function switchAfterSessionDelete(deletedKeys) {
   const curKey = chatId ? sessionKey(chatId, sessionId()) : '';
@@ -994,8 +1602,10 @@ function openFileDiffPreviewModal(rel) {
     }).join('');
     const body = `<div class="fields"><small class="mono">${esc(res?.fullPath || rel)}${res?.isNew ? ' · Yeni dosya' : ''}</small><pre class="cd-diff-pre">${linesHtml}</pre></div>`;
     modal('Dosya değişikliği · ' + rel.split('/').at(-1), body,
-      `<button type="button" id="cdModalOpenEdit" class="mini">${icon('external-link')}Editörde aç</button>` + btn('close', 'Kapat', '', 'mini'),
+      `<button type="button" id="cdModalOpenRead" class="mini">${icon('book-open')}Okuyucuda aç</button>` + `<button type="button" id="cdModalOpenEdit" class="mini">${icon('external-link')}Editörde aç</button>` + btn('close', 'Kapat', '', 'mini'),
       null, { glyph: 'file-diff' });
+    const readBtn = $('#cdModalOpenRead');
+    if (readBtn) readBtn.onclick = () => { $('#modal').close(); void getDocReader().openFile(rel) };
     const openBtn = $('#cdModalOpenEdit');
     if (openBtn) openBtn.onclick = async () => { $('#modal').close(); go('files'); await file(rel) };
   }).catch(err => toast(errorMsg(err)));
@@ -1033,6 +1643,8 @@ function bindCommonChatSpace(onViewChange) {
     }
     const cdOpen = e.target.closest('[data-cd-open]');
     if (cdOpen) { openFileDiffPreviewModal(cdOpen.dataset.cdOpen); return }
+    const cdRead = e.target.closest('[data-cd-read]');
+    if (cdRead) { void getDocReader().openFile(cdRead.dataset.cdRead); return }
     const cdEdit = e.target.closest('[data-cd-edit]');
     if (cdEdit) { go('files'); void file(cdEdit.dataset.cdEdit); return }
     const copyBtn = e.target.closest('[data-copy-code]');
@@ -1232,32 +1844,44 @@ function renderNormalChat(force) {
   const running = !!nc && (s.normalChatRunning || []).includes(nc.id);
   const doneMsgs = nc ? (nc.messages || []).filter(m => !m.running) : [];
   const liveMsg = nc ? (nc.messages || []).findLast(m => m.role === 'assistant' && m.running) : null;
-  const structKey = JSON.stringify([nc?.id || '', nc?.title, nc?.engine, nc?.model, nc?.effort, nc?.fast, nc?.webMode, nc?.cliMode, nc?.instruction, nc?.disabled || [], nc?.worktree, running, s.sessionWarmth?.['normal:' + (nc?.id || '')]?.state || '', nc?.quotaWait?.until || 0, !!nc?.quotaWait?.checking, nc?.quotaWait?.tries || 0, nc?.bgWait?.since || 0, nc?.bgWait?.tries || 0, (nc?.messages || []).some(m => m.memoryPending), doneMsgs.length, doneMsgs.at(-1)?.id, doneMsgs.at(-1)?.text?.length, doneMsgs.at(-1)?.error, doneMsgs.at(-1)?.edited?.length || 0, (doneMsgs.at(-1)?.sessionChanges || []).map(c => `${c.name}:${c.add}:${c.del}`), (nc?.queue || []).map(q => [q.id, q.waitInfo?.holderRunId || '', (q.waitInfo?.files || []).join(',')]), list.length, Object.entries(s.engines || {}).map(([k, v]) => [k, v?.installed, v?.models?.length, v?.mcp?.length, v?.skills?.length, v?.plugins?.length])]);
+  const structKey = JSON.stringify([nc?.id || '', nc?.title, nc?.engine, nc?.model, nc?.effort, nc?.fast, nc?.webMode, nc?.cliMode, nc?.instruction, nc?.disabled || [], nc?.worktree, running, s.sessionWarmth?.['normal:' + (nc?.id || '')]?.state || '', nc?.quotaWait?.until || 0, !!nc?.quotaWait?.checking, nc?.quotaWait?.tries || 0, nc?.bgWait?.since || 0, nc?.bgWait?.tries || 0, (nc?.messages || []).some(m => m.memoryPending), doneMsgs.at(-1)?.memoryResult?.status || '', doneMsgs.at(-1)?.memoryResult?.added || 0, doneMsgs.length, doneMsgs.at(-1)?.id, doneMsgs.at(-1)?.text?.length, doneMsgs.at(-1)?.error, doneMsgs.at(-1)?.edited?.length || 0, doneMsgs.at(-1)?.screenshots?.length || 0, (doneMsgs.at(-1)?.sessionChanges || []).map(c => `${c.name}:${c.add}:${c.del}`), (nc?.queue || []).map(q => [q.id, q.waitInfo?.holderRunId || '', (q.waitInfo?.files || []).join(',')]), list.length, Object.entries(s.engines || {}).map(([k, v]) => [k, v?.installed, v?.models?.length, v?.mcp?.length, v?.skills?.length, v?.plugins?.length])]);
   const memFootprintKey = Object.entries(s.engines || {}).map(([k, v]) => [k, (v?.footprint?.memoryFiles || []).reduce((a, f) => a + (f.bytes || 0), 0), v?.footprint?.skillsHeaderTokens || 0]);
-  const liveKey = JSON.stringify([structKey, memFootprintKey, liveMsg?.steps?.length, liveMsg?.liveStatus?.text, liveMsg?.liveFocus?.text, liveMsg?.liveStream?.length || 0, liveMsg?.context?.updatedAt, nc?.lastContext?.updatedAt, nc?.compaction?.state, nc?.compaction?.count, nc?.compaction?.time, nc?.activeBg?.id, nc?.activeBg?.status, nc?.activeBg?.output?.length, (liveMsg?.todos?.items || []).map(t => [t.text, t.status]), (nc?.messages || []).map(m => [m.edited?.length, m.sessionChanges]), s.liveDiff?.time]);
+  const liveKey = JSON.stringify([structKey, memFootprintKey, liveMsg?.steps?.length, liveMsg?.liveStatus?.text, liveMsg?.liveFocus?.text, liveMsg?.liveStream?.length || 0, liveMsg?.context?.updatedAt, nc?.lastContext?.updatedAt, nc?.compaction?.state, nc?.compaction?.count, nc?.compaction?.time, nc?.activeBg?.id, nc?.activeBg?.status, nc?.activeBg?.output?.length, (liveMsg?.todos?.items || []).map(t => [t.text, t.status]), (nc?.messages || []).length, liveMsg?.edited?.length || 0, liveMsg?.sessionChanges?.length || 0, s.liveDiff?.time]);
   if (!force && lastNormalStruct === structKey && $('#normalComposer') && $('#normalComposer').dataset.normalId === (nc?.id || '')) {
     if (lastChat !== liveKey) {
       lastChat = liveKey;
+      const logEl = $('#chatLog');
+      const shouldFollow = chatScrollCtrl ? chatScrollCtrl.isFollowing() : (!logEl || distanceFromBottom(logEl) < 120);
       const so = stepsOpen();
-      if ($('#normalSteps')) { const to = openTraceIds($('#normalSteps')); $('#normalSteps').innerHTML = normalStepsHtml(s, nc); restoreTraceIds($('#normalSteps'), to); }
-      if ($('#normalSummaryLive')) { const to = openTraceIds($('#normalSummaryLive')); $('#normalSummaryLive').innerHTML = normalSummaryLiveHtml(s, nc); restoreTraceIds($('#normalSummaryLive'), to); }
+      if ($('#normalSteps')) { const to = openTraceIds($('#normalSteps')); patchStepsContainer($('#normalSteps'), normalStepsHtml(s, nc), { isTeam: false }); restoreTraceIds($('#normalSteps'), to); }
+      if ($('#normalSummaryLive')) { const to = openTraceIds($('#normalSummaryLive')); patchSummaryLiveContainer($('#normalSummaryLive'), normalSummaryLiveHtml(s, nc), { isTeam: false }); restoreTraceIds($('#normalSummaryLive'), to); }
       restoreSteps(so);
-      if ($('#normalInspector')) $('#normalInspector').innerHTML = normalInspectorHtml(s, nc);
+      const nowTick = Date.now();
+      if ($('#normalInspector') && (!running || nowTick - lastNormalInspAt >= 600)) {
+        const nextInsp = normalInspectorHtml(s, nc);
+        if (nextInsp !== lastNormalInspHtml) { $('#normalInspector').innerHTML = nextInsp; lastNormalInspHtml = nextInsp; }
+        lastNormalInspAt = nowTick;
+      }
       if (inspectorTab === 'context' && $('#ctxContextPanel')) updateContextPanePreservingScroll($('#ctxContextPanel'), contextInspectorHtml(s, { mode: 'normal', chat: nc }));
       const pctEl = $('#chatInspector .insp-tab-pct');
       if (pctEl && nc) pctEl.textContent = computeContextSnapshot(s, { mode: 'normal', chat: nc }).usedPct + '%';
-      if ($('#chatChangesDock')) $('#chatChangesDock').innerHTML = changesDockHtml(s, { running, items: liveMsg ? collectSessionChanges([liveMsg], s.project) : [], open: changesDockOpen, scopeLabel: 'Aktif görev', id: 'live', compact: true });
+      if ($('#chatChangesDock')) {
+        const nextChg = changesDockHtml(s, { running, items: liveMsg ? collectSessionChanges([liveMsg], s.project) : [], open: changesDockOpen, scopeLabel: 'Aktif görev', id: 'live', compact: true });
+        if (nextChg !== lastNormalChangesHtml) { $('#chatChangesDock').innerHTML = nextChg; lastNormalChangesHtml = nextChg; }
+      }
       refreshTodoDock({ nc });
       refreshBgDock({ nc, running });
-      const logEl = $('#chatLog');
-      if (logEl && logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 120) logEl.scrollTop = logEl.scrollHeight;
+      if (shouldFollow) { if (chatScrollCtrl) chatScrollCtrl.follow(); else if (logEl) logEl.scrollTop = logEl.scrollHeight; }
+      else chatScrollCtrl?.sync();
     }
-    refreshDirectory();
+    if (!running) refreshDirectory();
     return;
   }
   const old = $('#chatInput'); if (old && old.dataset.key === key) draft.set(key, old.value);
-  const oldLog = $('#chatLog'), wasBottom = !oldLog || oldLog.scrollHeight - oldLog.scrollTop - oldLog.clientHeight < 45, oldY = oldLog?.scrollTop || 0, focused = old && document.activeElement === old;
-  lastNormalStruct = structKey; lastChat = liveKey;
+  const oldLog = $('#chatLog'), sameNormalSession = $('#normalComposer')?.dataset.normalId === (nc?.id || '');
+  const wasBottom = !oldLog || !sameNormalSession || (chatScrollCtrl ? chatScrollCtrl.isFollowing() : distanceFromBottom(oldLog) < 90), oldY = oldLog?.scrollTop || 0, focused = old && document.activeElement === old;
+  chatScrollCtrl?.dispose(); chatScrollCtrl = null;
+  lastNormalStruct = structKey; lastChat = liveKey; lastNormalInspHtml = ''; lastNormalChangesHtml = ''; lastNormalInspAt = 0;
   const so = stepsOpen();
   const bgDockHtml = bgTasksDockHtml(collectBgDockItems({ nc, running }), { open: bgDockOpen });
   const todoDockMarkup = todoDockHtml(resolveNormalTodoDock(nc, collectSteps), { open: todoDockOpen });
@@ -1274,16 +1898,14 @@ function renderNormalChat(force) {
     bindContext($('#chatContext'), ctx, e => toast(errorMsg(e)), $('#normalComposer'), { pasteTarget: $('#normalComposer') });
     const chatLogEl = $('#chatLog'), scrollBtn = $('#btnScrollBottom');
     if (chatLogEl) {
-      chatLogEl.scrollTop = !(nc.messages || []).length ? 0 : wasBottom ? chatLogEl.scrollHeight : oldY;
+      const hasMsgs = Boolean((nc.messages || []).length);
+      if (!hasMsgs) chatLogEl.scrollTop = 0;
+      else if (!wasBottom) chatLogEl.scrollTop = oldY;
+      chatScrollCtrl = bindAutoScroll(chatLogEl, { button: scrollBtn, initialFollowing: !hasMsgs || wasBottom });
       stopImageObserver?.(); stopImageObserver = hydrateMessageImages($('#main'));
       stopTurnRail?.(); stopTurnRail = bindTurnRail(chatLogEl, $('#turnRail'));
+      stopSideDock?.(); stopSideDock = bindChatSideDock($('#chatSideDock'));
       tickQuota($('#main'));
-      if (scrollBtn) {
-        const syncScrollBtn = () => { scrollBtn.hidden = chatLogEl.scrollHeight - chatLogEl.scrollTop - chatLogEl.clientHeight < 120 };
-        chatLogEl.addEventListener('scroll', syncScrollBtn, { passive: true });
-        scrollBtn.onclick = () => { chatLogEl.scrollTop = chatLogEl.scrollHeight };
-        syncScrollBtn();
-      }
     }
     if (focused && $('#chatInput')) $('#chatInput').focus();
     const form = $('#normalComposer');
@@ -1343,6 +1965,7 @@ function renderNormalChat(force) {
       if (e.key === 'Enter' && !e.shiftKey && !e.altKey) { e.preventDefault(); form.requestSubmit() }
     });
   }
+  browserCtrl.mountIntoChat();
 }
 function chat(force) {
   pollLiveQuotas(false);
@@ -1359,14 +1982,16 @@ function chat(force) {
   const lockedSolo = team ? soloMembers.get(key) || '' : '';
   const consultOn = team ? Boolean(soloConsultMap.get(key)) : false;
   const memFootprintKey = Object.entries(s.engines || {}).map(([ek, v]) => [ek, (v?.footprint?.memoryFiles || []).reduce((a, f) => a + (f.bytes || 0), 0), v?.footprint?.skillsHeaderTokens || 0]);
-  const k = JSON.stringify([chatId, session, warmStateStr, lockedSolo, consultOn, memFootprintKey, s.sessions, view.feed.at(-1)?.id, view.reports.some(r => r.memoryPending), msgs.length, s.running, s.busy, s.decisions.map(d => d.status), s.reports.length, view.tasks.filter(t => t.target === chatId && (t.session || '') === (session || '') && !(view.running || []).includes(t.id)).slice(-3).map(t => [t.id, t.edited?.length || 0, (t.sessionChanges || []).map(c => `${c.name}:${c.add}:${c.del}`)]), s.tasks.filter(t => t.quotaWait || t.queued).map(t => [t.id, t.quotaWait?.until, !!t.quotaWait?.checking, t.quotaWait?.tries, t.queued, t.waitInfo?.holderRunId || '', (t.waitInfo?.files || []).join(','), t.status]), s.agents.map(a => [a.name, a.model, a.engine, a.effort, a.enabled, a.disabled || [], a.look, a.color, a.gender, a.details]), s.teams]);
+  const k = JSON.stringify([chatId, session, warmStateStr, lockedSolo, consultOn, memFootprintKey, s.sessions, view.feed.at(-1)?.id, view.reports.some(r => r.memoryPending), view.reports.at(-1)?.memoryResult?.status || '', view.reports.at(-1)?.memoryResult?.added || 0, msgs.length, s.running, s.busy, s.decisions.map(d => d.status), s.reports.length, view.tasks.filter(t => t.target === chatId && (t.session || '') === (session || '') && !(view.running || []).includes(t.id)).slice(-3).map(t => [t.id, t.edited?.length || 0, t.screenshots?.length || 0, (t.sessionChanges || []).map(c => `${c.name}:${c.add}:${c.del}`)]), s.tasks.filter(t => t.quotaWait || t.queued).map(t => [t.id, t.quotaWait?.until, !!t.quotaWait?.checking, t.quotaWait?.tries, t.queued, t.waitInfo?.holderRunId || '', (t.waitInfo?.files || []).join(','), t.status]), s.agents.map(a => [a.name, a.model, a.engine, a.effort, a.enabled, a.disabled || [], a.look, a.color, a.gender, a.details]), s.teams]);
   const activeTask = view.tasks.find(t => (view.running || []).includes(t.id) && t.target === chatId && (t.session || '') === (session || '')) || null;
   const activeTaskItems = activeTask ? collectSessionChanges([activeTask], view.project) : [];
   const isChatRunning = Boolean(busyRun(view, chatId) || Object.keys(view.busy || {}).length);
   const inspMember = team ? inspectorMembers.get(key) || '' : '';
-  if (!force && lastChat === k && $('#chatInput')) { const logEl = $('#chatLog'), atBottom = !logEl || logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 120; const opened = $('#ctxTrace details')?.open; $('#ctxTrace').innerHTML = trace(view, chatId); if (opened === false && $('#ctxTrace details')) $('#ctxTrace details').open = false; $('#ctxRoster').innerHTML = roster(view, chatId, expanded); if ($('#ctxDiff')) $('#ctxDiff').innerHTML = liveDiff(view, Object.keys(view.busy || {}).length, activeTaskItems); if (inspectorTab === 'context' && $('#ctxContextPanel')) updateContextPanePreservingScroll($('#ctxContextPanel'), contextInspectorHtml(view, { mode: team ? 'team' : 'individual', target: chatId, session, selectedMember: inspMember })); const pctEl = $('#chatInspector .insp-tab-pct'); if (pctEl) pctEl.textContent = computeContextSnapshot(view, { mode: team ? 'team' : 'individual', target: chatId, session, selectedMember: inspMember }).usedPct + '%'; if ($('#chatChangesDock')) $('#chatChangesDock').innerHTML = changesDockHtml(view, { running: isChatRunning, items: activeTaskItems, open: changesDockOpen, scopeLabel: 'Aktif görev', id: 'live', compact: true }); const stripEl = $('#composerLiveStrip'); if (stripEl) { const nextStrip = composerLiveStripHtml(view, chatId, session); if (stripEl.innerHTML !== nextStrip) { stripEl.innerHTML = nextStrip; stripEl.classList.toggle('is-active', Boolean(nextStrip)); } } refreshTodoDock({ view, target: chatId, session }); refreshBgDock({ activeTask }); if ($('#chatSummaryLive')) { const so = openTraceIds($('#chatSummaryLive')); $('#chatSummaryLive').innerHTML = summaryLiveHtml(view, chatId, session); restoreTraceIds($('#chatSummaryLive'), so); } if ($('#chatSteps')) { const so = stepsOpen(); const to = openTraceIds($('#chatSteps')); $('#chatSteps').innerHTML = liveTimelineHtml(view, chatId, session, { formatText: formatRichReport }); restoreSteps(so); restoreTraceIds($('#chatSteps'), to); } if (team) applyMemberFilter($('#chatLog'), $('.member-filter-chip.active')?.dataset.memberFilter || ''); if ($('#chatQueue')) { $('#chatQueue').innerHTML = queueList(view, chatId, session, { open: queueDockOpen }); hydrateMessageImages($('#chatQueue')) } const sendWrap = $('.send-btn-group') || $('.conversation-send'); if (sendWrap) sendWrap.outerHTML = sendButton(!!busyRun(view, chatId), chatId); if (logEl && atBottom) logEl.scrollTop = logEl.scrollHeight; refreshDirectory(); return; }
+  if (!force && lastChat === k && $('#chatInput')) { const logEl = $('#chatLog'), atBottom = chatScrollCtrl ? chatScrollCtrl.isFollowing() : (!logEl || distanceFromBottom(logEl) < 120); const opened = $('#ctxTrace details')?.open; $('#ctxTrace').innerHTML = trace(view, chatId); if (opened === false && $('#ctxTrace details')) $('#ctxTrace details').open = false; $('#ctxRoster').innerHTML = roster(view, chatId, expanded); if ($('#ctxDiff')) $('#ctxDiff').innerHTML = liveDiff(view, Object.keys(view.busy || {}).length, activeTaskItems); if (inspectorTab === 'context' && $('#ctxContextPanel')) updateContextPanePreservingScroll($('#ctxContextPanel'), contextInspectorHtml(view, { mode: team ? 'team' : 'individual', target: chatId, session, selectedMember: inspMember })); const pctEl = $('#chatInspector .insp-tab-pct'); if (pctEl) pctEl.textContent = computeContextSnapshot(view, { mode: team ? 'team' : 'individual', target: chatId, session, selectedMember: inspMember }).usedPct + '%'; if ($('#chatChangesDock')) $('#chatChangesDock').innerHTML = changesDockHtml(view, { running: isChatRunning, items: activeTaskItems, open: changesDockOpen, scopeLabel: 'Aktif görev', id: 'live', compact: true }); const stripEl = $('#composerLiveStrip'); if (stripEl) { const nextStrip = composerLiveStripHtml(view, chatId, session); if (stripEl.innerHTML !== nextStrip) { stripEl.innerHTML = nextStrip; stripEl.classList.toggle('is-active', Boolean(nextStrip)); } } refreshTodoDock({ view, target: chatId, session }); refreshBgDock({ activeTask }); if ($('#chatSummaryLive')) { const so = openTraceIds($('#chatSummaryLive')); patchSummaryLiveContainer($('#chatSummaryLive'), summaryLiveHtml(view, chatId, session), { isTeam: Boolean(team) }); restoreTraceIds($('#chatSummaryLive'), so); } if ($('#chatSteps')) { const so = stepsOpen(); const to = openTraceIds($('#chatSteps')); patchStepsContainer($('#chatSteps'), liveTimelineHtml(view, chatId, session, { formatText: formatRichReport }), { isTeam: Boolean(team) }); restoreSteps(so); restoreTraceIds($('#chatSteps'), to); } if (team) applyMemberFilter($('#chatLog'), $('.member-filter-chip.active')?.dataset.memberFilter || ''); if ($('#chatQueue')) { $('#chatQueue').innerHTML = queueList(view, chatId, session, { open: queueDockOpen }); hydrateMessageImages($('#chatQueue')) } const sendWrap = $('.send-btn-group') || $('.conversation-send'); if (sendWrap) sendWrap.outerHTML = sendButton(!!busyRun(view, chatId), chatId); if (atBottom) { if (chatScrollCtrl) chatScrollCtrl.follow(); else if (logEl) logEl.scrollTop = logEl.scrollHeight; } else chatScrollCtrl?.sync(); refreshDirectory(); return; }
   const old = $('#chatInput'); if (old && old.dataset.key === key) draft.set(key, old.value);
-  const oldLog = $('#chatLog'), wasBottom = !oldLog || oldLog.scrollHeight - oldLog.scrollTop - oldLog.clientHeight < 45, oldY = oldLog?.scrollTop || 0, focused = old && document.activeElement === old;
+  const oldLog = $('#chatLog'), sameAgentSession = old?.dataset.key === key;
+  const wasBottom = !oldLog || !sameAgentSession || (chatScrollCtrl ? chatScrollCtrl.isFollowing() : distanceFromBottom(oldLog) < 90), oldY = oldLog?.scrollTop || 0, focused = old && document.activeElement === old;
+  chatScrollCtrl?.dispose(); chatScrollCtrl = null;
   lastChat = k; lastNormalStruct = ''; const so = stepsOpen();
   const bgDockHtml = bgTasksDockHtml(collectBgDockItems({ activeTask }), { open: bgDockOpen });
   const todoDockMarkup = todoDockHtml(resolveAgentTodoDock(view, chatId, session, collectSteps), { open: todoDockOpen });
@@ -1378,18 +2003,18 @@ function chat(force) {
   applyMemberFilter($('#chatLog'), team ? $('.member-filter-chip.active')?.dataset.memberFilter || '' : '');
   $('.member-filter')?.addEventListener('click', e => { const b = e.target.closest('[data-member-filter]'); if (!b) return; const id = b.dataset.memberFilter; if (id) memberFilters.set(key, id); else memberFilters.delete(key); document.querySelectorAll('.member-filter-chip').forEach(c => { const on = c === b; c.classList.toggle('active', on); c.setAttribute('aria-pressed', String(on)) }); applyMemberFilter($('#chatLog'), id) });
   bindContext($('#chatContext'), ctx, e => toast(errorMsg(e)), $('#composer'), { pasteTarget: $('#composer') });
-  $('#chatLog').scrollTop = !msgs.length ? 0 : wasBottom ? $('#chatLog').scrollHeight : oldY; if (focused) $('#chatInput').focus();
+  const chatLogEl = $('#chatLog'), scrollBtn = $('#btnScrollBottom');
+  if (chatLogEl) {
+    if (!msgs.length) chatLogEl.scrollTop = 0;
+    else if (!wasBottom) chatLogEl.scrollTop = oldY;
+    chatScrollCtrl = bindAutoScroll(chatLogEl, { button: scrollBtn, initialFollowing: !msgs.length || wasBottom });
+  }
+  if (focused) $('#chatInput').focus();
   stopImageObserver?.(); stopImageObserver = hydrateMessageImages($('#main'));
   stopTurnRail?.(); stopTurnRail = bindTurnRail($('#chatLog'), $('#turnRail'));
+  stopSideDock?.(); stopSideDock = bindChatSideDock($('#chatSideDock'));
   observeLivingAvatars($('#chatLog'));
   tickQuota($('#main'));
-  const chatLogEl = $('#chatLog'), scrollBtn = $('#btnScrollBottom');
-  if (chatLogEl && scrollBtn) {
-    const syncScrollBtn = () => { scrollBtn.hidden = chatLogEl.scrollHeight - chatLogEl.scrollTop - chatLogEl.clientHeight < 120 };
-    chatLogEl.addEventListener('scroll', syncScrollBtn, { passive: true });
-    scrollBtn.onclick = () => { chatLogEl.scrollTop = chatLogEl.scrollHeight };
-    syncScrollBtn();
-  }
   $('#composer').onchange = e => {
     const input = e.target;
     if (input.name === 'approval') { ctx.approval = input.value; const details = input.closest('details'); details.querySelector('summary').lastChild.textContent = ' ' + input.nextElementSibling.querySelector('strong').textContent; details.open = false }
@@ -1446,8 +2071,9 @@ function chat(force) {
     if (e.defaultPrevented || e.isComposing) return;
     if (e.key === 'Enter' && !e.shiftKey && !e.altKey) { e.preventDefault(); $('#composer').requestSubmit() }
   });
+  browserCtrl.mountIntoChat();
 }
-const fileState = { rel: '', text: '', draft: '', image: '', editing: false, wrap: false, selectedDir: '', cursor: { line: 1, col: 1 }, stats: null, statsProject: '' };
+const fileState = { rel: '', text: '', draft: '', image: '', editing: false, wrap: false, readerMode: true, selectedDir: '', cursor: { line: 1, col: 1 }, stats: null, statsProject: '' };
 function fmtInt(n) { return Number(n || 0).toLocaleString('tr-TR') }
 function fmtCompactInt(n) { const v = Number(n || 0); return v >= 10000 ? (v / 1000).toFixed(1).replace('.', ',') + 'B' : fmtInt(v) }
 function fmtBytes(b) {
@@ -1603,8 +2229,19 @@ function renderEditorArea() {
     return;
   }
   const dirty = fileState.editing && fileState.draft !== fileState.text;
-  head.innerHTML = renderFileHeader(fileState.rel, { editing: fileState.editing, dirty, isImage: Boolean(fileState.image), wrap: fileState.wrap });
-  host.innerHTML = renderCodeView({ rel: fileState.rel, text: fileState.editing ? fileState.draft : fileState.text, image: fileState.image, editing: fileState.editing, wrap: fileState.wrap, cursor: fileState.cursor });
+  const canReader = !fileState.image && isMarkdownFile(fileState.rel);
+  const useReader = canReader && !fileState.editing && fileState.readerMode;
+  head.innerHTML = renderFileHeader(fileState.rel, { editing: fileState.editing, dirty, isImage: Boolean(fileState.image), wrap: fileState.wrap, readerMode: useReader, canReader });
+  stopFileDocSurface?.(); stopFileDocSurface = null;
+  if (useReader) {
+    host.innerHTML = renderDocSurfaceHtml({ rel: fileState.rel, text: fileState.text, kind: 'markdown' });
+    stopFileDocSurface = bindDocSurface(host.querySelector('[data-doc-surface]'), {
+      toast,
+      onOpenFile: (rel) => void file(rel)
+    });
+  } else {
+    host.innerHTML = renderCodeView({ rel: fileState.rel, text: fileState.editing ? fileState.draft : fileState.text, image: fileState.image, editing: fileState.editing, wrap: fileState.wrap, cursor: fileState.cursor });
+  }
   const saveActiveFile = async () => {
     if (!fileState.rel || !fileState.editing) return;
     try {
@@ -1618,6 +2255,23 @@ function renderEditorArea() {
   head.onclick = async e => {
     const b = e.target.closest('[data-vsc-act]'); if (!b) return;
     const act = b.dataset.vscAct;
+    if (act === 'reader') { fileState.readerMode = true; renderEditorArea(); return }
+    if (act === 'source') { fileState.readerMode = false; renderEditorArea(); return }
+    if (act === 'popout') {
+      const base = fileState.rel.split('/').at(-1) || fileState.rel;
+      getDocReader().open({
+        id: 'file:' + fileState.rel,
+        rel: fileState.rel,
+        tabLabel: base,
+        title: base,
+        crumb: fileState.rel,
+        subtitle: 'Proje dosyası',
+        kind: fileState.image ? 'image' : (isMarkdownFile(fileState.rel) ? 'markdown' : 'code'),
+        text: fileState.editing ? fileState.draft : fileState.text,
+        image: fileState.image
+      });
+      return;
+    }
     if (act === 'edit') { fileState.editing = true; fileState.draft = fileState.text; renderEditorArea(); $('#vscTextarea')?.focus(); return }
     if (act === 'cancel') { fileState.editing = false; fileState.draft = fileState.text; renderEditorArea(); return }
     if (act === 'save') { await saveActiveFile(); return }
@@ -1898,6 +2552,7 @@ async function file(rel, { startEditing = false } = {}) {
   fileState.text = p.text ?? '';
   fileState.draft = fileState.text;
   fileState.editing = Boolean(startEditing && !fileState.image);
+  fileState.readerMode = !fileState.editing && isMarkdownFile(normRel);
   fileState.cursor = { line: 1, col: 1 };
   const dirPart = normRel.includes('/') ? normRel.slice(0, normRel.lastIndexOf('/')) : '';
   fileState.selectedDir = dirPart;
@@ -2749,7 +3404,114 @@ async function dispatch(action, d) {
   if (action === 'planApprove') { const d = s.decisions.find(x => x.id === id && x.kind === 'plan' && x.status === 'Onay bekliyor'); if (d) apply(await api('planReview', { decision: d.id, task: d.task, action: 'approve' })); return }
   if (action === 'planSoloLead') { const d = s.decisions.find(x => x.id === id && x.kind === 'plan' && x.status === 'Onay bekliyor'); if (d) { apply(await api('planReview', { decision: d.id, task: d.task, action: 'solo' })); toast('Görev lidere tek başına devredildi.') } return }
   if (action === 'planSoloLead') { const d = s.decisions.find(x => x.id === id && x.kind === 'plan' && x.status === 'Onay bekliyor'); if (d) { apply(await api('planReview', { decision: d.id, task: d.task, action: 'solo' })); toast('Lider görevi tek başına yürütüyor.'); } return }
-  if (['agent', 'role', 'team', 'floor', 'task', 'report', 'answer', 'plan', 'planReject', 'leaderNote'].includes(action)) return forms(action, s, id, floor, { after: () => { floor = s.floors.length + 1 } });
+  if (action === 'report') {
+    const r = s.reports.find(x => x.id === id);
+    if (!r) return;
+    if ($('#modal')?.open) $('#modal').close();
+    const author = s.agents.find(a => a.id === r.agent);
+    getDocReader().open({
+      id: 'report:' + r.id,
+      tabLabel: (r.title || 'Teslim Raporu').slice(0, 30),
+      title: r.title || 'Teslim Raporu',
+      crumb: `Raporlar / ${r.title || 'Teslim Raporu'}`,
+      subtitle: `${author ? author.name + ' · ' : ''}${stamp(r.time)}`,
+      kind: 'report',
+      text: r.text || '',
+      metaBadges: [
+        author ? author.name : null,
+        stamp(r.time),
+        r.files?.length ? `${r.files.length} dosya` : null
+      ].filter(Boolean),
+      editedFiles: r.files || [],
+      footerActions: [
+        { action: 'deleteRecord', id: r.id, kind: 'reports', label: 'Raporu sil', ico: 'trash-2', cls: 'mini danger', closeAfter: true }
+      ]
+    });
+    return;
+  }
+  if (action === 'openDocFile') {
+    const rel = d.rel || d.name || d.path || '';
+    if (rel) void getDocReader().openFile(rel);
+    return;
+  }
+  if (action === 'openPlanReader') {
+    const planDec = s.decisions.find(x => x.id === id && x.kind === 'plan');
+    if (!planDec) return;
+    const author = s.agents.find(a => a.id === planDec.agent);
+    const pending = planDec.status === 'Onay bekliyor';
+    getDocReader().open({
+      id: 'plan:' + planDec.id,
+      tabLabel: (planDec.title || 'Ekip Planı').slice(0, 30),
+      title: planDec.title || 'Ekip Çalışma Planı',
+      crumb: `Ekip Planı / ${planDec.title || 'Plan'}`,
+      subtitle: `${author?.name || 'Takım Lideri'} · ${(planDec.jobs || []).length} adım · ${planDec.status || ''}`,
+      kind: 'plan',
+      text: buildPlanMarkdown(planDec, s),
+      metaBadges: [
+        author ? 'Lider: ' + author.name : 'Takım Lideri',
+        `${(planDec.jobs || []).length} adım`,
+        planDec.status || 'Onay bekliyor'
+      ],
+      footerNote: pending ? 'Planı inceledikten sonra doğrudan buradan onaylayabilir veya düzenleyebilirsin.' : '',
+      footerActions: pending ? [
+        { action: 'planReject', id: planDec.id, label: 'Reddet', ico: 'x', cls: 'mini', closeAfter: true },
+        { action: 'planSoloLead', id: planDec.id, label: 'Sen tek başına yap', ico: 'user-check', cls: 'mini', closeAfter: true },
+        { action: 'plan', id: planDec.id, label: 'Düzenle', ico: 'pencil', cls: 'mini', closeAfter: true },
+        { action: 'planApprove', id: planDec.id, label: 'Onayla ve başlat', ico: 'check', cls: 'mini primary', closeAfter: true }
+      ] : []
+    });
+    return;
+  }
+  if (action === 'openAgentReplyReader') {
+    const m = s.messages.find(v => v.id === id);
+    if (!m?.text) return;
+    const agent = s.agents.find(a => a.id === m.who);
+    const team = s.teams.find(t => t.id === m.target);
+    const taskObj = m.task ? s.tasks.find(t => t.id === m.task) : null;
+    const whoName = agent ? (team ? `${memberDisplay(s, agent, team).roleTop} · ${agent.name}` : agent.name) : 'Ajan';
+    const scopeName = team ? team.name : (agent?.name || 'Sohbet');
+    getDocReader().open({
+      id: 'agent-reply:' + m.id,
+      tabLabel: (taskObj?.title || whoName).slice(0, 30),
+      title: taskObj?.title || `${whoName} Raporu`,
+      crumb: `${team ? 'Ekip' : 'Ajan'} / ${scopeName} / ${whoName}`,
+      subtitle: `${whoName} · ${stamp(m.time)}`,
+      kind: 'report',
+      text: m.text,
+      metaBadges: [
+        whoName,
+        agent ? (registry[agent.engine]?.name || agent.engine) : null,
+        agent?.model || null,
+        stamp(m.time)
+      ].filter(Boolean),
+      editedFiles: taskObj?.edited || []
+    });
+    return;
+  }
+  if (action === 'openNormalReplyReader') {
+    const nc = (s.normalChats || []).find(c => c.id === id);
+    const m = nc?.messages?.find(x => x.id === d.message);
+    if (!nc || !m?.text) return;
+    const prov = registry[m.engine || nc.engine]?.name || m.engine || nc.engine || 'CLI';
+    getDocReader().open({
+      id: 'normal-reply:' + nc.id + ':' + m.id,
+      tabLabel: (nc.title || prov).slice(0, 30),
+      title: nc.title || `${prov} Yanıtı`,
+      crumb: `Normal CLI / ${nc.title || 'Sohbet'} / Yanıt`,
+      subtitle: `${prov}${m.model || nc.model ? ' · ' + (m.model || nc.model) : ''}${m.effort ? ' · ' + m.effort : ''} · ${stamp(m.time)}`,
+      kind: 'report',
+      text: m.text,
+      metaBadges: [
+        prov,
+        m.model || nc.model || null,
+        m.effort || null,
+        stamp(m.time)
+      ].filter(Boolean),
+      editedFiles: m.edited || []
+    });
+    return;
+  }
+  if (['agent', 'role', 'team', 'floor', 'task', 'answer', 'plan', 'planReject', 'leaderNote'].includes(action)) return forms(action, s, id, floor, { after: () => { floor = s.floors.length + 1 } });
   if (action === 'taskInLane') return forms('task', s, null, floor, { status: d.status });
   if (action === 'boardClearSearch') { boardQuery = ''; board(); $('#boardSearch')?.focus(); return }
   if (action === 'boardSelectMode') { boardUi.selectMode = true; board(); return }
@@ -2763,7 +3525,147 @@ async function dispatch(action, d) {
     return;
   }
   if (action === 'boardClearSelection') { boardUi.selected.clear(); board(); return }
+  if (action === 'boardMergeSelected') { openBoardMergeModal(); return }
+  if (action === 'boardGroupCreate') { openBoardGroupCreateModal(); return }
+  if (action === 'boardGroupSelected') {
+    const visibleIds = new Set(visibleBoardTasks().map(t => t.id));
+    const ids = [...boardUi.selected].filter(cid => visibleIds.has(cid));
+    if (!ids.length) { toast('Önce gruplanacak kartları seç.'); return; }
+    openBoardGroupMoveModal(ids);
+    return;
+  }
+  if (action === 'taskGroupMove') {
+    const t = (s?.tasks || []).find(x => x.id === id);
+    if (!t) return;
+    openBoardGroupMoveModal([t.id], t.title || '');
+    return;
+  }
+  if (action === 'boardGroupToggle') {
+    try {
+      const res = await api('taskGroupToggle', { id, lane: d.lane || '' });
+      if (res?.state) apply(res.state);
+      if (page === 'tasks') board();
+    } catch (err) { toast(errorMsg(err)) }
+    return;
+  }
+  if (action === 'boardGroupSelect') {
+    const laneName = d.lane || '';
+    const items = visibleBoardTasks().filter(t => t.groupId === id && (!laneName || t.status === laneName));
+    if (!items.length) return;
+    const allIn = items.every(t => boardUi.selected.has(t.id));
+    boardUi.selectMode = true;
+    for (const t of items) {
+      if (allIn) boardUi.selected.delete(t.id);
+      else boardUi.selected.add(t.id);
+    }
+    board();
+    return;
+  }
+  if (action === 'boardGroupRename') { openBoardGroupRenameModal(id); return }
+  if (action === 'boardGroupDelete') { openBoardGroupDeleteModal(id); return }
+  if (action === 'boardTransferSelected') { openBoardBulkTransferModal(); return }
+  if (action === 'boardMoveSelected') { openBoardBulkMoveModal(); return }
+  if (action === 'boardAutopilotOpen') {
+    openBoardAutopilotModal({
+      getState: () => s,
+      api,
+      apply,
+      toast,
+      errorMsg,
+      onGoToChat: async (taskId) => {
+        const task = (s.tasks || []).find(x => x.id === taskId);
+        if (!task) return;
+        const link = resolveTaskChatTarget(s, task);
+        if (!link.exists) { toast(link.reason || 'Oturum silinmiştir.'); return }
+        await openSession(link.target, link.sessionId);
+      }
+    });
+    return;
+  }
   if (action === 'boardDeleteSelected') { openBoardBulkDeleteModal(); return }
+  if (action === 'taskPin') {
+    try { apply(await api('pinTask', { id })) } catch (err) { toast(errorMsg(err)) }
+    return;
+  }
+  if (action === 'taskMarkDone') {
+    try { apply(await api('taskMarkExternalDone', { id, status: 'Bitti' })); toast('Kart "Bitti" olarak işaretlendi.') } catch (err) { toast(errorMsg(err)) }
+    return;
+  }
+  if (action === 'laneAdd' || action === 'laneRename') {
+    const palette = ['#7dd3fc', '#c084fc', '#fbbf24', '#34d399', '#f472b6', '#fb923c', '#93c5fd', '#d2f47a'];
+    const existing = action === 'laneRename' ? (s.customLanes || []).find(l => l.id === id) : null;
+    if (action === 'laneRename' && !existing) return;
+    const defColor = existing?.color || palette[(s.customLanes?.length || 0) % palette.length];
+    const swatches = palette.map(c => `<label class="lane-color-opt"><input type="radio" name="color" value="${c}" ${c === defColor ? 'checked' : ''}><span style="--sw:${c}"></span></label>`).join('');
+    modal(
+      existing ? 'Özel sütunu düzenle' : 'Yeni görev sütunu ekle',
+      `<div class="fields">
+        <label class="field"><span>Sütun adı <small>(ör. Yarın bakılacak, Fikirler, İnceleme)</small></span><input name="name" required maxlength="40" autofocus value="${esc(existing?.name || '')}" placeholder="Yarın bakılacak"></label>
+        <div class="field"><span>Vurgu rengi</span><div class="lane-color-swatches">${swatches}</div></div>
+      </div>`,
+      btn('close', 'Vazgeç') + `<button type="submit" class="primary">${icon(existing ? 'save' : 'plus')}${existing ? 'Kaydet' : 'Sütun ekle'}</button>`,
+      async f => {
+        const name = String(f.get('name') || '').trim();
+        const color = String(f.get('color') || defColor);
+        apply(await api(existing ? 'laneRename' : 'laneAdd', existing ? { id: existing.id, name, color } : { name, color }));
+        toast(existing ? `Sütun güncellendi: ${name}` : `Yeni sütun eklendi: ${name}`);
+        requestAnimationFrame(() => {
+          const g = $('.lanegrid');
+          if (!existing && g) g.scrollTo({ left: g.scrollWidth, behavior: 'smooth' });
+        });
+      },
+      { glyph: 'columns-3' }
+    );
+    return;
+  }
+  if (action === 'laneDelete') {
+    const existing = (s.customLanes || []).find(l => l.id === id);
+    if (!existing) return;
+    const count = (s.tasks || []).filter(t => t.status === existing.name).length;
+    modal(
+      'Özel sütunu kaldır',
+      `<div class="bodytext"><b>${esc(existing.name)}</b> sütunu kaldırılacak.${count ? ` İçindeki <b>${count} kart</b> kaybolmaz, otomatik olarak <b>Yapılacak</b> sütununa taşınır.` : ''}</div>`,
+      btn('close', 'Vazgeç') + `<button type="submit" class="danger">${icon('trash-2')}Sütunu kaldır</button>`,
+      async () => {
+        apply(await api('laneDelete', { id: existing.id }));
+        toast(`"${existing.name}" sütunu kaldırıldı.`);
+      },
+      { glyph: 'trash-2' }
+    );
+    return;
+  }
+  if (action === 'laneMoveLeft' || action === 'laneMoveRight') {
+    try { apply(await api('laneReorder', { id, dir: action === 'laneMoveLeft' ? 'left' : 'right' })) } catch (err) { toast(errorMsg(err)) }
+    return;
+  }
+  if (action === 'taskGoToChat') {
+    const task = (s.tasks || []).find(x => x.id === id);
+    if (!task) return;
+    const link = resolveTaskChatTarget(s, task);
+    if (!link.exists) {
+      toast(link.reason || 'Oturum silinmiştir.');
+      return;
+    }
+    await openSession(link.target, link.sessionId);
+    if (link.anchorId) {
+      const scrollToAnchor = (attempt = 0) => {
+        const logEl = $('#chatLog');
+        const anchor = logEl?.querySelector(`[data-turn-anchor="${CSS.escape(link.anchorId)}"]`);
+        if (anchor) {
+          chatScrollCtrl?.unpin();
+          anchor.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          anchor.classList.remove('is-turn-flash');
+          void anchor.offsetWidth;
+          anchor.classList.add('is-turn-flash');
+          setTimeout(() => anchor.classList.remove('is-turn-flash'), 1400);
+          return;
+        }
+        if (attempt < 4) requestAnimationFrame(() => scrollToAnchor(attempt + 1));
+      };
+      requestAnimationFrame(() => scrollToAnchor(0));
+    }
+    return;
+  }
   if (action === 'assignedTask') { if (s.teams.find(t => t.id === id)?.workspace) apply(await api('openTeamProject', { id })); return forms('task', s, null, floor, { target: id }) }
   if (action === 'inspect') return inspectAgent(id);
   if (action === 'notifications') return notifications();
@@ -3046,7 +3948,18 @@ async function dispatch(action, d) {
   }
   if (action === 'normalChatInstruction') {
     const nc = (s.normalChats || []).find(c => c.id === id); if (!nc) return;
-    return modal('CLI sohbet talimatı', '<div class="bodytext">Bu normal CLI oturumundaki her mesaja eklenecek özel talimat.</div><label class="field"><span>Talimat</span><textarea name="text" rows="5" maxlength="4000" autofocus>' + esc(nc.instruction || '') + '</textarea></label>', '<button class="primary" type="submit">' + icon('check') + 'Kaydet</button>', async f => { apply(await api('normalChatConfigure', { id: nc.id, instruction: String(f.get('text') || '') })) }, { glyph: 'scroll-text' });
+    modal('CLI sohbet talimatı', '<div class="bodytext">Bu normal CLI oturumundaki her mesaja eklenecek özel talimat. Proje genelinde geçerli olsun istersen aşağıdan proje geneline geçirebilirsin.</div><label class="field"><span>Oturum talimatı</span><textarea name="text" rows="5" maxlength="4000" autofocus>' + esc(nc.instruction || '') + '</textarea></label>', '<button type="button" class="mini" data-inst-open-global>' + icon('globe') + 'Proje talimatları</button><button type="button" class="mini" data-inst-promote>' + icon('corner-up-right') + 'Proje geneline geçir</button><button class="primary" type="submit">' + icon('check') + 'Kaydet</button>', async f => { apply(await api('normalChatConfigure', { id: nc.id, instruction: String(f.get('text') || '') })) }, { glyph: 'scroll-text' });
+    const formEl = $('#form');
+    formEl?.querySelector('[data-inst-open-global]')?.addEventListener('click', () => void memoryWindow(s, 'instructions'));
+    formEl?.querySelector('[data-inst-promote]')?.addEventListener('click', async () => {
+      const txt = String(formEl.querySelector('textarea[name="text"]')?.value || '').trim();
+      if (!txt) { toast('Proje geneline geçirmek için önce bir talimat yaz.'); return }
+      try {
+        const res = await api('projectInstruction', { op: 'promote', title: nc.title || 'Normal CLI', text: txt, fromSession: nc.title || 'Normal CLI' });
+        toast(res?.duplicate ? 'Bu talimat zaten proje genelinde kayıtlı.' : 'Talimat proje geneline geçirildi — tüm oturumlarda uygulanacak.');
+      } catch (err) { toast(errorMsg(err)) }
+    });
+    return;
   }
   if (action === 'openGlobalSearch') {
     const renderSearch = async q => {
@@ -3065,6 +3978,10 @@ async function dispatch(action, d) {
     modal('Tüm Geçmişte Arama & Dallar', '<div class="ctm-search-wrap"><input type="search" id="gsInput" placeholder="Sohbetler, görevler, raporlar içinde ara…" autofocus></div><div id="gsResults"></div>', '', null, { glyph: 'search' });
     void renderSearch('');
     $('#gsInput')?.addEventListener('input', ev => { void renderSearch(ev.target.value.trim()) });
+    return;
+  }
+  if (action === 'toggleBrowserPane') {
+    try { await browserCtrl.toggle(); } catch (err) { toast(errorMsg(err)); }
     return;
   }
   if (action === 'openCostBreakdown') {
@@ -3272,6 +4189,75 @@ async function dispatch(action, d) {
     if (!shown.length) return toast('Silinecek oturum yok.');
     return openSessionDeleteModal(shown, { all: true });
   }
+  if (action === 'sessionGroupCreate') {
+    return modal(
+      'Yeni oturum grubu',
+      `<div class="fields"><label class="field"><span>Grup adı</span><input name="name" maxlength="60" required autofocus placeholder="Örn. Tasarım, Backend, Raporlar"></label><small>Oluşturduktan sonra oturumları sürükleyip bırakabilir veya klasör simgesiyle taşıyabilirsin.</small></div>`,
+      btn('close', 'Vazgeç', '', 'mini') + `<button type="submit" class="primary">${icon('folder-plus')}Oluştur</button>`,
+      async f => {
+        const name = String(f.get('name') || '').trim();
+        const next = await api('sessionGroupCreate', { name });
+        apply(next);
+        refreshDirectory();
+        toast(`“${name}” grubu oluşturuldu.`);
+      },
+      { glyph: 'folder-plus' }
+    );
+  }
+  if (action === 'sessionGroupToggle') {
+    const gid = d.groupId;
+    if (!gid) return;
+    try {
+      apply(await api('sessionGroupToggle', { id: gid }));
+      refreshDirectory();
+    } catch (err) { toast(errorMsg(err)) }
+    return;
+  }
+  if (action === 'sessionGroupRename') {
+    const gid = d.groupId;
+    const grp = (s.sessionGroups || []).find(g => g.id === gid);
+    if (!grp) return;
+    return modal(
+      'Grubu yeniden adlandır',
+      `<div class="fields"><label class="field"><span>Grup adı</span><input name="name" maxlength="60" required autofocus value="${esc(grp.name)}"></label></div>`,
+      btn('close', 'Vazgeç', '', 'mini') + `<button type="submit" class="primary">${icon('check')}Kaydet</button>`,
+      async f => {
+        const name = String(f.get('name') || '').trim();
+        apply(await api('sessionGroupRename', { id: gid, name }));
+        refreshDirectory();
+        toast('Grup adı güncellendi.');
+      },
+      { glyph: 'pencil' }
+    );
+  }
+  if (action === 'sessionGroupDelete') {
+    const gid = d.groupId;
+    const grp = (s.sessionGroups || []).find(g => g.id === gid);
+    if (!grp) return;
+    return modal(
+      'Grubu sil',
+      `<div class="fields"><h3>${esc(grp.name)}</h3><p>Yalnızca grup klasörü kaldırılır. İçindeki oturumlar silinmez, ana listeye döner.</p></div>`,
+      btn('close', 'Vazgeç', '', 'mini') + `<button type="submit" class="danger">${icon('trash-2')}Grubu sil</button>`,
+      async () => {
+        apply(await api('sessionGroupDelete', { id: gid }));
+        refreshDirectory();
+        toast(`“${grp.name}” grubu silindi; oturumlar korundu.`);
+      },
+      { glyph: 'trash-2' }
+    );
+  }
+  if (action === 'sessionGroupMove') {
+    const key = sessionKey(d.target, d.session);
+    const { rows } = currentDirectoryRows();
+    const row = rows.find(r => r.key === key);
+    return openSessionGroupMoveModal([key], row?.name || 'Oturum');
+  }
+  if (action === 'sessionGroupMoveSelected') {
+    const { shown } = currentDirectoryRows();
+    const keys = shown.filter(r => sessionUi.selected.has(r.key)).map(r => r.key);
+    if (!keys.length) return toast('Önce gruplanacak oturumları seç.');
+    return openSessionGroupMoveModal(keys);
+  }
   if (action === 'sessionFork' || action === 'sessionCompact') { try { const next = await api('session', { mode: action === 'sessionFork' ? 'fork' : 'compact', target: chatId, id: sessionId(), task: id }); s = await api('state'); toast(action === 'sessionFork' ? 'Çatal oturum açıldı.' : 'Özetli yeni oturum açıldı.'); return openSession(chatId, next) } catch (err) { return toast(errorMsg(err)) } }
   if (action === 'sessionWorktree') {
     const entry = s.sessions.find(v => v.id === sessionId() && v.target === chatId), target = chatId, session = sessionId(), wt = entry?.worktree;
@@ -3283,7 +4269,19 @@ async function dispatch(action, d) {
   }
   if (action === 'sessionInstruction') {
     const entry = s.sessions.find(v => v.id === sessionId() && v.target === chatId), target = chatId, session = sessionId();
-    return modal('Oturum talimatı', '<div class="bodytext">Bu oturumdaki her göreve eklenir (ör. “yalnızca Türkçe yanıt ver”, “testleri çalıştırmadan bitirme”).</div><label class="field"><span>Talimat</span><textarea name="text" rows="5" maxlength="4000" autofocus>' + esc(entry?.instruction || '') + '</textarea></label>', '<button class="primary" type="submit">' + icon('check') + 'Kaydet</button>', async f => { await api('session', { mode: 'instruction', target, id: session, text: String(f.get('text') || '') }); s = await api('state'); chat(true) }, { glyph: 'scroll-text' });
+    const sessLabel = entry?.name || 'Oturum';
+    modal('Oturum talimatı', '<div class="bodytext">Bu oturumdaki her göreve eklenir (ör. “yalnızca Türkçe yanıt ver”, “testleri çalıştırmadan bitirme”). Tüm oturumlarda kalıcı olsun istersen proje geneline geçirebilirsin.</div><label class="field"><span>Oturum talimatı</span><textarea name="text" rows="5" maxlength="4000" autofocus>' + esc(entry?.instruction || '') + '</textarea></label>', '<button type="button" class="mini" data-inst-open-global>' + icon('globe') + 'Proje talimatları</button><button type="button" class="mini" data-inst-promote>' + icon('corner-up-right') + 'Proje geneline geçir</button><button class="primary" type="submit">' + icon('check') + 'Kaydet</button>', async f => { await api('session', { mode: 'instruction', target, id: session, text: String(f.get('text') || '') }); s = await api('state'); chat(true) }, { glyph: 'scroll-text' });
+    const formEl = $('#form');
+    formEl?.querySelector('[data-inst-open-global]')?.addEventListener('click', () => void memoryWindow(s, 'instructions'));
+    formEl?.querySelector('[data-inst-promote]')?.addEventListener('click', async () => {
+      const txt = String(formEl.querySelector('textarea[name="text"]')?.value || '').trim();
+      if (!txt) { toast('Proje geneline geçirmek için önce bir talimat yaz.'); return }
+      try {
+        const res = await api('projectInstruction', { op: 'promote', title: sessLabel, text: txt, fromSession: sessLabel });
+        toast(res?.duplicate ? 'Bu talimat zaten proje genelinde kayıtlı.' : 'Talimat proje geneline geçirildi — tüm oturumlarda uygulanacak.');
+      } catch (err) { toast(errorMsg(err)) }
+    });
+    return;
   }
   if (action === 'recoverAll' || action === 'recoverDismiss') { try { await api('recover', { mode: action === 'recoverAll' ? 'all' : 'dismiss' }); s = await api('state'); $('#recoverBar')?.remove(); return chat(true) } catch (err) { return toast(errorMsg(err)) } }
   if (action === 'sessionUsage') return usage(scope(s, chatId, sessionId()));
@@ -3373,6 +4371,16 @@ document.addEventListener('click', async e => {
   try { if (b.dataset.page) return go(b.dataset.page); await dispatch(b.dataset.action, b.dataset) } catch (err) { toast(errorMsg(err)) }
 });
 document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && page !== 'terminal') {
+    const k = e.key;
+    if (k === '+' || k === '=' || k === '-' || k === '_' || k === '0') {
+      e.preventDefault();
+      const cur = Number(s?.uiZoom) || 100;
+      const next = k === '0' ? 100 : (k === '-' || k === '_' ? Math.max(100, cur - 10) : Math.min(150, cur + 10));
+      if (next !== cur) void api('uiZoom', { zoom: next }).then(apply).catch(() => { });
+      return;
+    }
+  }
   if (e.key === 'Escape') {
     for (const pop of document.querySelectorAll('details[open].composer-permissions,details[open].chat-agent-pick,details[open].chat-recipient,details[open].team-target-pick,details[open].normal-model-picker,details[open].normal-cli-mode,details[open].session-new,#chatContext details[open]')) pop.open = false;
   }
@@ -3401,38 +4409,188 @@ document.addEventListener('keydown', e => {
     openBoardBulkDeleteModal();
   }
 });
+let draggedBoardTaskId = '';
+let draggedCustomLaneId = '';
+let boardDropTarget = null;
+let laneDropTarget = null;
+let boardAutoScrollRaf = 0;
+let boardDragPointer = null;
+
+function stopBoardAutoScroll() {
+  if (boardAutoScrollRaf) {
+    cancelAnimationFrame(boardAutoScrollRaf);
+    boardAutoScrollRaf = 0;
+  }
+  boardDragPointer = null;
+}
+
+function tickBoardAutoScroll() {
+  if (!boardDragPointer || (!draggedBoardTaskId && !draggedCustomLaneId)) {
+    boardAutoScrollRaf = 0;
+    return;
+  }
+  const { x, y } = boardDragPointer;
+  const grid = $('.lanegrid');
+  if (grid) {
+    const gr = grid.getBoundingClientRect();
+    const edgeX = 104;
+    if (x > gr.right - edgeX && grid.scrollLeft < grid.scrollWidth - grid.clientWidth) {
+      const ratio = Math.min(1, Math.max(0, (x - (gr.right - edgeX)) / edgeX));
+      grid.scrollLeft += Math.round(5 + ratio * 20);
+    } else if (x < gr.left + edgeX && grid.scrollLeft > 0) {
+      const ratio = Math.min(1, Math.max(0, ((gr.left + edgeX) - x) / edgeX));
+      grid.scrollLeft -= Math.round(5 + ratio * 20);
+    }
+    if (draggedBoardTaskId) {
+      const under = document.elementFromPoint(x, y);
+      const body = under?.closest?.('.lane-body');
+      if (body) {
+        const br = body.getBoundingClientRect();
+        const edgeY = 78;
+        if (y > br.bottom - edgeY && body.scrollTop < body.scrollHeight - body.clientHeight) {
+          const ratio = Math.min(1, Math.max(0, (y - (br.bottom - edgeY)) / edgeY));
+          body.scrollTop += Math.round(4 + ratio * 16);
+        } else if (y < br.top + edgeY && body.scrollTop > 0) {
+          const ratio = Math.min(1, Math.max(0, ((br.top + edgeY) - y) / edgeY));
+          body.scrollTop -= Math.round(4 + ratio * 16);
+        }
+      }
+    }
+  }
+  boardAutoScrollRaf = requestAnimationFrame(tickBoardAutoScroll);
+}
+
+function updateBoardAutoScroll(x, y) {
+  boardDragPointer = { x, y };
+  if (!boardAutoScrollRaf) boardAutoScrollRaf = requestAnimationFrame(tickBoardAutoScroll);
+}
+
+function clearBoardDropIndicators() {
+  document.querySelectorAll('.taskcard.drop-before,.taskcard.drop-after').forEach(el => el.classList.remove('drop-before', 'drop-after'));
+  document.querySelectorAll('.board-group.is-group-drop').forEach(el => el.classList.remove('is-group-drop'));
+  document.querySelectorAll('.lane.dragover,.lane.has-card-drop,.lane.drop-lane-left,.lane.drop-lane-right,.lane.is-lane-dragging').forEach(el => el.classList.remove('dragover', 'has-card-drop', 'drop-lane-left', 'drop-lane-right', 'is-lane-dragging'));
+  boardDropTarget = null;
+  laneDropTarget = null;
+}
 document.addEventListener('dragstart', e => {
+  const laneHead = e.target.closest('[data-lane-drag]');
+  if (laneHead && !e.target.closest('button')) {
+    draggedCustomLaneId = laneHead.dataset.laneDrag || '';
+    draggedBoardTaskId = '';
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', 'lane:' + draggedCustomLaneId);
+    const sec = laneHead.closest('.lane');
+    requestAnimationFrame(() => sec?.classList.add('is-lane-dragging'));
+    return;
+  }
   const c = e.target.closest('.taskcard');
   if (!c?.draggable) return;
+  draggedCustomLaneId = '';
+  draggedBoardTaskId = c.dataset.id || '';
   e.dataTransfer.effectAllowed = 'move';
-  e.dataTransfer.setData('text/plain', c.dataset.id);
+  e.dataTransfer.setData('text/plain', draggedBoardTaskId);
   requestAnimationFrame(() => c.classList.add('is-dragging'));
 });
 document.addEventListener('dragend', () => {
+  draggedBoardTaskId = '';
+  draggedCustomLaneId = '';
+  stopBoardAutoScroll();
   document.querySelectorAll('.taskcard.is-dragging').forEach(el => el.classList.remove('is-dragging'));
-  document.querySelectorAll('.lane.dragover').forEach(el => el.classList.remove('dragover'));
+  clearBoardDropIndicators();
 });
 document.addEventListener('dragover', e => {
+  if (draggedBoardTaskId || draggedCustomLaneId) {
+    updateBoardAutoScroll(e.clientX, e.clientY);
+  }
+  if (draggedCustomLaneId) {
+    const customLane = e.target.closest('.lane.is-custom-lane');
+    if (!customLane || customLane.dataset.customLaneId === draggedCustomLaneId) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    const rect = customLane.getBoundingClientRect();
+    const pos = (e.clientX - rect.left) < rect.width / 2 ? 'before' : 'after';
+    document.querySelectorAll('.lane.drop-lane-left,.lane.drop-lane-right').forEach(el => { if (el !== customLane) el.classList.remove('drop-lane-left', 'drop-lane-right') });
+    customLane.classList.toggle('drop-lane-left', pos === 'before');
+    customLane.classList.toggle('drop-lane-right', pos === 'after');
+    laneDropTarget = { id: customLane.dataset.customLaneId, pos };
+    return;
+  }
   const lane = e.target.closest('[data-lane]');
-  if (!lane) return;
+  if (!lane || !draggedBoardTaskId) return;
   e.preventDefault();
   e.dataTransfer.dropEffect = 'move';
-  document.querySelectorAll('.lane.dragover').forEach(el => { if (el !== lane) el.classList.remove('dragover') });
+  document.querySelectorAll('.lane.dragover').forEach(el => { if (el !== lane) el.classList.remove('dragover', 'has-card-drop') });
   lane.classList.add('dragover');
+  const overGroup = e.target.closest('.board-group[data-group-id]');
+  document.querySelectorAll('.board-group.is-group-drop').forEach(el => { if (el !== overGroup) el.classList.remove('is-group-drop') });
+  if (overGroup && lane.contains(overGroup)) overGroup.classList.add('is-group-drop');
+  const overCard = e.target.closest('.taskcard');
+  if (overCard && overCard.dataset.id && overCard.dataset.id !== draggedBoardTaskId && lane.contains(overCard)) {
+    const rect = overCard.getBoundingClientRect();
+    const pos = (e.clientY - rect.top) < rect.height / 2 ? 'before' : 'after';
+    if (!boardDropTarget || boardDropTarget.id !== overCard.dataset.id || boardDropTarget.pos !== pos) {
+      document.querySelectorAll('.taskcard.drop-before,.taskcard.drop-after').forEach(el => el.classList.remove('drop-before', 'drop-after'));
+      overCard.classList.add(pos === 'before' ? 'drop-before' : 'drop-after');
+      boardDropTarget = { id: overCard.dataset.id, pos };
+    }
+    lane.classList.add('has-card-drop');
+  } else {
+    document.querySelectorAll('.taskcard.drop-before,.taskcard.drop-after').forEach(el => el.classList.remove('drop-before', 'drop-after'));
+    lane.classList.remove('has-card-drop');
+    boardDropTarget = null;
+  }
 });
 document.addEventListener('dragleave', e => {
   const lane = e.target.closest('[data-lane]');
-  if (lane && !lane.contains(e.relatedTarget)) lane.classList.remove('dragover');
+  if (lane && !lane.contains(e.relatedTarget)) {
+    lane.classList.remove('dragover', 'has-card-drop', 'drop-lane-left', 'drop-lane-right');
+    lane.querySelectorAll('.board-group.is-group-drop').forEach(el => el.classList.remove('is-group-drop'));
+    lane.querySelectorAll('.taskcard.drop-before,.taskcard.drop-after').forEach(el => el.classList.remove('drop-before', 'drop-after'));
+    if (boardDropTarget && lane.querySelector(`.taskcard[data-id="${CSS.escape(boardDropTarget.id)}"]`)) boardDropTarget = null;
+  }
 });
 document.addEventListener('drop', async e => {
+  stopBoardAutoScroll();
+  if (draggedCustomLaneId) {
+    const customLane = e.target.closest('.lane.is-custom-lane');
+    const movingId = draggedCustomLaneId;
+    const dropInfo = laneDropTarget ? { ...laneDropTarget } : null;
+    draggedCustomLaneId = '';
+    clearBoardDropIndicators();
+    if (!customLane || !dropInfo || dropInfo.id === movingId) return;
+    e.preventDefault();
+    try {
+      apply(await api('laneReorder', { id: movingId, targetId: dropInfo.id, position: dropInfo.pos }));
+    } catch (x) { toast(errorMsg(x)) }
+    return;
+  }
   const lane = e.target.closest('[data-lane]');
   if (!lane) return;
   e.preventDefault();
-  lane.classList.remove('dragover');
-  const id = e.dataTransfer.getData('text/plain');
-  if (!id) return;
+  const dropGroupEl = e.target.closest('.board-group[data-group-id]');
+  const dropGroupId = dropGroupEl && lane.contains(dropGroupEl) ? (dropGroupEl.dataset.groupId || '') : '';
+  const target = boardDropTarget ? { ...boardDropTarget } : null;
+  const id = draggedBoardTaskId || e.dataTransfer.getData('text/plain');
+  draggedBoardTaskId = '';
+  clearBoardDropIndicators();
+  if (!id || id.startsWith('lane:')) return;
+  const draggedTask = (s?.tasks || []).find(t => t.id === id);
+  if (boardUi.selected.has(id) && boardUi.selected.size > 1 && draggedTask && draggedTask.status !== lane.dataset.lane) {
+    const visibleIds = new Set(visibleBoardTasks().map(t => t.id));
+    const ids = [...boardUi.selected].filter(x => visibleIds.has(x));
+    await moveSelectedBoardTasks(ids, lane.dataset.lane);
+    return;
+  }
   justDroppedId = id;
-  try { apply(await api('move', { id, status: lane.dataset.lane })) } catch (x) { justDroppedId = ''; toast(errorMsg(x)) }
+  try {
+    apply(await api('move', {
+      id,
+      status: lane.dataset.lane,
+      targetId: target?.id || '',
+      position: target?.pos || '',
+      groupId: dropGroupId
+    }));
+  } catch (x) { justDroppedId = ''; toast(errorMsg(x)) }
 });
 const splash = initSplash();
 splash.whenExiting?.().then(() => {
@@ -3443,11 +4601,24 @@ splash.whenExiting?.().then(() => {
 applyPanels();
 document.body.classList.remove('dir-closed');
 for (const node of document.querySelectorAll('[data-ico]')) node.style.setProperty('--icon', `url('../node_modules/lucide/icons/${node.dataset.ico}.svg')`);
+applyFlowPrefsToDocument();
 initTools({ api, apply, toast, errorMsg, rerender: () => { if (page === 'motors') render(true) } });
 initGlobalImageCopy({ api, toast });
 initGlobalDiffHover({ api });
+initGlobalReportCapHover();
 window.katman.onState(apply); apply(await api('state'));
-window.katman.onLive?.(patch => { const merged = mergeLive(s, patch); if (merged) apply(merged) });
+window.katman.onBrowser?.(b => browserCtrl.setState(b));
+window.katman.onLive?.(patch => {
+  const merged = mergeLive(s, patch);
+  if (!merged) return;
+  s = merged;
+  if (page === 'chat' && !document.hidden) {
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => chat(false));
+  } else {
+    apply(merged);
+  }
+});
 initRendererStallReporter();
 // Renderer donma izleyici: 500 ms üstü uzun görevleri toplayıp ana sürece bildirir.
 function initRendererStallReporter() {

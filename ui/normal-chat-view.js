@@ -6,16 +6,19 @@ import { normalQueueList } from './queue.js';
 import { computeContextSnapshot, contextInspectorHtml, inspectorTabBar, warmthAlertHtml } from './context-inspector.js';
 import { countDisabledTools } from './chat-tools-modal.js';
 import { normalChatTurns, turnRailHtml } from './turn-rail.js';
+import { chatSideDockHtml } from './chat-side-dock.js';
 import { collectSteps, parseTool, STEP_META, diffFor, fileExtBadgeHtml } from './step-cards.js';
 import { shortFileHint, statusFor, statusGlyphHtml, statusHtml } from './live-status.js';
 import { renderTaskStepsPill, deriveAutoTodos, todoDockHtml, resolveNormalTodoDock } from './todos.js';
 import { renderTurnQuotaPill, renderSessionQuotaCard } from './quota-report.js';
+import { renderSessionCodeStatsCard } from './session-code-stats.js';
 import { verifyBadge } from './verify.js';
 import { fileLink, projectRel } from './file-link.js';
 import { liveDiff, changesDockHtml, collectSessionChanges, formatRichReport, extractSummary } from './chat-view.js';
 import { buildInterleavedSegments, renderInterleavedTimelineHtml, renderRichStepRows, bgTaskCardHtml } from './interleaved-stream.js';
 import { heartbeatStatusLineHtml } from './heartbeat-display.js';
 import { richResultStripHtml, interactionCardsHtml } from './interaction-cards.js';
+import { reportCapRailHtml } from './report-cap-rail.js';
 
 const stampClock = t => new Date(t).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const duration = ms => {
@@ -122,8 +125,8 @@ export function normalSummaryLiveHtml(s, chat) {
     : '';
   const liveStreamTxt = String(liveMsg.liveStream || '').trim();
   const liveSnippet = liveStreamTxt ? liveStreamTxt.slice(-260).replace(/\s+/g, ' ') : '';
-  const hbHtml = liveMsg.heartbeat ? `<span class="summary-live-dot" aria-hidden="true">·</span>${heartbeatStatusLineHtml(liveMsg.heartbeat)}` : '';
-  return `<div class="summary-live-stack is-normal-summary-live" role="status" aria-live="polite" aria-label="Canlı CLI durumu">`
+  const hbHtml = liveMsg.heartbeat ? heartbeatStatusLineHtml(liveMsg.heartbeat) : '';
+  return `<div class="summary-live-stack is-normal-summary-live" data-flow-scope="solo" role="status" aria-live="polite" aria-label="Canlı CLI durumu">`
     + narrationHtml
     + `<div class="summary-live-row is-normal" data-status="${st.id}" data-anim="${esc(st.anim)}">`
     + `<div class="summary-live-avatar is-normal-mark">${mark(eng)}</div>`
@@ -212,6 +215,23 @@ export function normalInspectorHtml(s, chat) {
     ? `<time data-since="${liveStart}" data-total="${completedWorkMs}" data-compact-time="1">${esc(duration(totalWorkMs))}</time>`
     : (completedWorkMs > 0 ? esc(duration(completedWorkMs)) : '—');
   const sessionQuotaHtml = renderSessionQuotaCard(assistantMsgs.map(m => m.quotaReport).filter(Boolean));
+  const codeTurns = [];
+  for (let i = 0; i < msgs.length; i++) {
+    const m = msgs[i];
+    if (m.role !== 'assistant') continue;
+    let promptTitle = '';
+    for (let j = i - 1; j >= 0; j--) {
+      if (msgs[j]?.role === 'user') { promptTitle = String(msgs[j].text || '').split('\n')[0].trim(); break }
+    }
+    codeTurns.push({
+      id: m.id,
+      title: promptTitle,
+      sessionChanges: m.sessionChanges,
+      edited: m.edited,
+      editedStats: m.editedStats
+    });
+  }
+  const sessionCodeStatsHtml = renderSessionCodeStatsCard(codeTurns);
   const workSubText = workCount
     ? `${workCount} görev · ${liveStart ? 'süre akıyor' : 'oturum başından beri'}`
     : 'Henüz görev çalışmadı';
@@ -266,6 +286,7 @@ export function normalInspectorHtml(s, chat) {
         </div>
       </div>
       ${sessionQuotaHtml}
+      ${sessionCodeStatsHtml}
       <div class="ni-session-row">
         <span class="ni-session-lbl">${icon('hash')}<span>Oturum</span></span>
         <code class="ni-session-id mono" title="${esc(chat.nativeSessionId || 'Yeni turda oluşur')}">${esc(chat.nativeSessionId ? chat.nativeSessionId.slice(0, 14) + '…' : 'Yeni turda oluşur')}</code>
@@ -326,13 +347,11 @@ export function normalChatView(s, chat, draft, ctx, directory) {
   const lastReply = [...msgs].reverse().find(m => m.role === 'assistant');
   const queue = chat.queue || [];
 
-  const viewBar = msgs.length ? `<div class="chat-view-bar">
-    <div class="chat-view-bar-left"><i class="dot ${isDetailed ? 'is-det' : 'is-sum'}"></i><span>${isDetailed ? '<strong>Detaylı mod</strong> · CLI adımları, araç çağrıları ve tüm çıktı' : '<strong>Özet modu</strong> · Canlı kısa CLI durumu ve temiz yanıtlar'}</span></div>
-    <div class="chat-view-bar-switch" role="group" aria-label="Sohbet görünüm modu">
-      <button type="button" data-activity-view="ozet" class="${!isDetailed ? 'active' : ''}" aria-pressed="${!isDetailed}">Özet</button>
-      <button type="button" data-activity-view="detayli" class="${isDetailed ? 'active' : ''}" aria-pressed="${isDetailed}">Detaylı</button>
-    </div>
-  </div>`: '';
+  const viewModePill = `<div class="composer-view-switch" role="group" aria-label="Sohbet görünüm modu">
+    <i class="dot ${isDetailed ? 'is-det' : 'is-sum'}" aria-hidden="true"></i>
+    <button type="button" data-activity-view="ozet" class="${!isDetailed ? 'active' : ''}" aria-pressed="${!isDetailed}" title="Özet modu · Canlı kısa CLI durumu ve temiz yanıtlar">Özet</button>
+    <button type="button" data-activity-view="detayli" class="${isDetailed ? 'active' : ''}" aria-pressed="${isDetailed}" title="Detaylı mod · CLI adımları, araç çağrıları ve tüm çıktı">Detaylı</button>
+  </div>`;
 
   const soloAvailable = (s.agents || []).filter(a => a.enabled && !teamOf(s, a.id));
   const modeCards = '<div class="chat-mode-cards is-triple">'
@@ -401,22 +420,39 @@ export function normalChatView(s, chat, draft, ctx, directory) {
       <article class="conversation-message is-agent is-normal-msg" data-turn-anchor="${esc('reply-' + String(m.id || msgIdx))}">
         <div class="message-avatar is-normal-avatar">${mark(m.engine || chat.engine)}</div>
         <div class="message-content">
-          <div class="message-text report-card${isDetailed ? ' is-detailed' : ''}">
-            <div class="report-head">
-              <div class="report-head-left">
-                <strong class="report-author">${esc(turnProvider)}</strong>
-                <span class="report-badge is-normal-badge">${icon('terminal')}CLI</span>
-                ${metaTag ? `<span class="message-agent-tag">${esc(metaTag)}</span>` : ''}
-                ${vTask ? verifyBadge(vTask, { compact: true }) : ''}
+          <div class="report-card-row">
+            <div class="message-text report-card${isDetailed ? ' is-detailed' : ''}">
+              <div class="report-head">
+                <div class="report-head-left">
+                  <strong class="report-author">${esc(turnProvider)}</strong>
+                  <span class="report-badge is-normal-badge">${icon('terminal')}CLI</span>
+                  ${metaTag ? `<span class="message-agent-tag">${esc(metaTag)}</span>` : ''}
+                  ${vTask ? verifyBadge(vTask, { compact: true }) : ''}
+                </div>
+                <div class="report-head-right">
+                  <time class="report-time">${stampClock(m.time)}</time>
+                  ${m.text ? `<button type="button" class="report-expand-btn" data-action="openNormalReplyReader" data-id="${esc(chat.id)}" data-message="${esc(m.id)}" title="Detaylı belge okuyucuda aç" aria-label="Detaylı belge okuyucuda aç">${icon('maximize-2')}</button>` : ''}
+                </div>
               </div>
-              <time class="report-time">${stampClock(m.time)}</time>
+              ${cardBody}
             </div>
-            ${cardBody}
+            ${m.text ? reportCapRailHtml(m.steps || []) : ''}
           </div>
           ${richResultStripHtml(m.text, m.edited)}
+          ${Array.isArray(m.screenshots) && m.screenshots.length ? `<div class="chat-shot-strip" aria-label="Tarayıcı ekran görüntüleri">${messageImages(m.screenshots)}</div>` : ''}
           ${turnChangesHtml}
           ${turnMetaBarHtml}
-          ${m.text ? `<div class="reply-tools">${btn('normalReplyCopy', 'Kopyala', 'copy', 'mini', 'data-id="' + esc(chat.id) + '" data-message="' + esc(m.id) + '"')}${btn('normalChatFork', 'Buradan çatalla', 'git-branch', 'mini', 'data-id="' + esc(chat.id) + '" data-message="' + esc(m.id) + '"')}${btn('normalReplyMemory', 'Hafızaya ekle', 'brain', 'mini', 'data-id="' + esc(chat.id) + '" data-message="' + esc(m.id) + '"')}</div>` : ''}
+          ${m.text ? (() => {
+            const mr = m.memoryResult;
+            const memBadge = (m.memoryPending || mr?.status === 'pending')
+              ? `<button type="button" class="mini reply-memory-pill is-pending" data-action="memoryInbox" title="Onay bekleyen hafıza önerilerini incele">${icon('brain')}<span>Hafızaya eklensin mi?${mr?.pending > 1 ? ' (' + mr.pending + ')' : ''}</span></button>`
+              : mr?.status === 'saved'
+                ? `<button type="button" class="mini reply-memory-pill is-saved" data-action="memory" title="Otomatik hafıza güncellendi · proje notlarını aç">${icon('brain')}<span>Otomatik hafıza güncellendi${mr.added > 0 ? ' (+' + mr.added + ')' : ''}</span></button>`
+                : mr?.status === 'existing'
+                  ? `<button type="button" class="mini reply-memory-pill is-existing" data-action="memory" title="Bu yanıttaki notlar zaten proje hafızasında">${icon('brain')}<span>Hafızada güncel</span></button>`
+                  : '';
+            return `<div class="reply-tools">${btn('openNormalReplyReader', 'Detaylı aç', 'book-open', 'mini', 'data-id="' + esc(chat.id) + '" data-message="' + esc(m.id) + '"')}${btn('normalReplyCopy', 'Kopyala', 'copy', 'mini', 'data-id="' + esc(chat.id) + '" data-message="' + esc(m.id) + '"')}${btn('normalChatFork', 'Buradan çatalla', 'git-branch', 'mini', 'data-id="' + esc(chat.id) + '" data-message="' + esc(m.id) + '"')}${btn('normalReplyMemory', 'Hafızaya ekle', 'brain', 'mini', 'data-id="' + esc(chat.id) + '" data-message="' + esc(m.id) + '"')}${memBadge}</div>`;
+          })() : ''}
         </div>
       </article>
     </div>`;
@@ -479,6 +515,67 @@ export function normalChatView(s, chat, draft, ctx, directory) {
           ? `<span class="session-warm-pill is-local" title="Yerel CLI yolu ve ayarlar önceden hazırlandı"><i></i>Hazır</span>`
           : '')
     : '';
+  const highContextWarnHtml = !running && (ctxSnap.usedTokens >= 110_000 || totalCacheRead >= 3_000_000)
+    ? `<div class="chat-sys-notice is-warn" role="status">${icon('gauge')}<span>Bağlam büyüdü (${Math.round(ctxSnap.usedTokens / 1000)}K${totalCacheRead >= 1_000_000 ? ' · önbellek okuma ' + (totalCacheRead / 1_000_000).toFixed(1) + 'M' : ''}). Her araç adımı daha yüksek okuma tüketir; devam ederken sıkıştırma veya yeni oturum açmayı düşünebilirsin.</span></div>`
+    : '';
+  const normalDockItems = [
+    {
+      action: 'normalChatWorktree',
+      label: chat.worktree ? 'Yalıtılmış ⑂' : 'Yalıt',
+      ico: 'git-branch',
+      cls: chat.worktree ? 'is-active-wt' : '',
+      badge: chat.worktree ? '⑂' : '',
+      attrs: idAttr(chat.id),
+      title: 'Bu CLI sohbetini ayrı git çalışma ağacında yürüt'
+    },
+    {
+      action: 'normalChatImport',
+      label: 'İçe aktar',
+      ico: 'download',
+      attrs: idAttr(chat.id),
+      title: 'Yerel Claude Code veya Codex oturumunu içe aktar'
+    },
+    chat.nativeSessionId ? {
+      action: 'normalChatOpenTerminal',
+      label: 'Terminalde aç',
+      ico: 'terminal',
+      attrs: idAttr(chat.id),
+      title: 'Bu CLI oturumunu terminalde aç'
+    } : null,
+    {
+      action: 'normalChatInstruction',
+      label: chat.instruction ? 'Talimat ✓' : 'Talimat',
+      ico: 'scroll-text',
+      cls: chat.instruction ? 'is-active-inst' : '',
+      badge: chat.instruction ? '✓' : '',
+      attrs: idAttr(chat.id),
+      title: 'Bu CLI sohbetine sabit talimat ekle'
+    },
+    {
+      action: 'normalChatTools',
+      label: disabledToolsCount ? 'Araçlar · ' + disabledToolsCount + ' kapalı' : 'Araçlar',
+      ico: 'wrench',
+      cls: disabledToolsCount ? 'is-active-tools' : '',
+      badge: disabledToolsCount ? String(disabledToolsCount) : '',
+      attrs: idAttr(chat.id),
+      title: 'Bu CLI oturumu için MCP sunucuları, beceriler ve eklentileri aç/kapat'
+    },
+    {
+      action: 'openGlobalSearch',
+      label: 'Ara & Dallar',
+      ico: 'search',
+      title: 'Tüm geçmişte FTS5 arama ve sohbet dallanma ağacı'
+    },
+    {
+      action: 'toggleBrowserPane',
+      label: s.browser?.open ? 'Tarayıcı açık' : 'Tarayıcı',
+      ico: 'globe',
+      cls: s.browser?.open ? 'is-active-browser' : '',
+      badge: s.browser?.open && s.browser?.tabs?.length ? String(s.browser.tabs.length) : '',
+      title: 'Katman gömülü yapay zekâ tarayıcısını aç/kapat (kalıcı oturum + AgentShot)'
+    }
+  ];
+  const normalSideDockHtml = chatSideDockHtml(normalDockItems, { ariaLabel: 'Normal CLI sohbet araçları' });
   return `<div class="conversation-space"><div class="chats conversation-grid is-normal-chat">
     ${directory}
     <section class="panel chat-main normal-chat-main" aria-label="Normal CLI sohbeti">
@@ -491,13 +588,7 @@ export function normalChatView(s, chat, draft, ctx, directory) {
           </div>
         </div>
         <div class="chat-header-actions">
-          <div class="chat-toolbar-capsule">
-            ${btn('normalChatWorktree', chat.worktree ? 'Yalıtılmış ⑂' : 'Yalıt', 'git-branch', 'mini' + (chat.worktree ? ' is-active-wt' : ''), idAttr(chat.id) + ' title="Bu CLI sohbetini ayrı git çalışma ağacında yürüt"')}
-            ${btn('normalChatImport', 'İçe aktar', 'download', 'mini', idAttr(chat.id) + ' title="Yerel Claude Code veya Codex oturumunu içe aktar"')}
-            ${chat.nativeSessionId ? btn('normalChatOpenTerminal', 'Terminalde aç', 'terminal', 'mini', idAttr(chat.id) + ' title="Bu CLI oturumunu terminalde aç"') : ''}
-            ${btn('normalChatInstruction', chat.instruction ? 'Talimat ✓' : 'Talimat', 'scroll-text', 'mini' + (chat.instruction ? ' is-active-inst' : ''), idAttr(chat.id) + ' title="Bu CLI sohbetine sabit talimat ekle"')}
-            ${btn('normalChatTools', disabledToolsCount ? 'Araçlar · ' + disabledToolsCount + ' kapalı' : 'Araçlar', 'wrench', 'mini' + (disabledToolsCount ? ' is-active-tools' : ''), idAttr(chat.id) + ' title="Bu CLI oturumu için MCP sunucuları, beceriler ve eklentileri aç/kapat"')}
-            ${btn('openGlobalSearch', 'Ara & Dallar', 'search', 'mini', 'title="Tüm geçmişte FTS5 arama ve sohbet dallanma ağacı"')}
+          <div class="chat-header-metrics">
             <button type="button" class="normal-usage-pill" data-action="openCostBreakdown" title="${esc(usagePillTitle)}">${icon('gauge')}${totalTokens ? totalTokens.toLocaleString('tr-TR') + ' token' : (msgs.some(m => m.role === 'assistant' && !m.running) ? 'Token bilinmiyor' : '—')}${hasCost ? ' · $' + totalCost.toFixed(3) : ''}</button>
           </div>
           ${running ? btn('normalChatStop', 'Durdur', 'square', 'mini danger', idAttr(chat.id)) : ''}
@@ -509,9 +600,9 @@ export function normalChatView(s, chat, draft, ctx, directory) {
       </header>
       <div class="chat-log-wrap">
         ${turnRailHtml(normalChatTurns(msgs))}
+        ${normalSideDockHtml}
         <div class="chat-log conversation-log" id="chatLog" aria-label="Normal CLI mesaj geçmişi">
           <div class="conversation-thread ${isDetailed ? 'is-detailed-mode' : 'is-summary-mode'}">
-            ${viewBar}
             ${history || welcome}
             ${(chat.messages || []).some(m => m.memoryPending) ? btn('memoryInbox', 'Hafızaya eklensin mi? Önerileri incele', 'brain', 'chat-question') : ''}
             <div id="normalSummaryLive">${normalSummaryLiveHtml(s, chat)}</div>
@@ -526,15 +617,14 @@ export function normalChatView(s, chat, draft, ctx, directory) {
         <div id="todoDock" class="todo-dock-host">${todoDockMarkup}</div>
         <div id="bgTasksDock" class="bg-dock-host">${ctx?.bgDockHtml || ''}</div>
       </div>
-      <div id="chatWarmthAlert" data-warmth-alert-host data-warmth-expires="${ctxSnap.warmth?.expiresAt || 0}" data-compaction-state="${esc(ctxSnap.compaction?.state || 'idle')}">${warmthAlertHtml(ctxSnap.warmth, ctxSnap.compaction)}</div>
+      <div id="chatWarmthAlert" data-warmth-alert-host data-warmth-expires="${ctxSnap.warmth?.expiresAt || 0}" data-compaction-state="${esc(ctxSnap.compaction?.state || 'idle')}">${warmthAlertHtml(ctxSnap.warmth, ctxSnap.compaction)}${highContextWarnHtml}</div>
       <div id="normalQueue" class="queue-dock-host">${queueHtml}</div>
       <form class="ctx-composer conversation-composer normal-composer" id="normalComposer" data-normal-id="${esc(chat.id)}">
         <div class="conversation-editor">
           <div class="composer-scope normal-scope">
             <span class="normal-scope-tag">${icon('terminal')} Bağımsız CLI</span>
             <span title="${esc(s.project)}">${icon('folder-open')} ${esc(s.projects?.find(p => p.folder === s.project)?.name || s.project.split(/[\\/]/).at(-1))}</span>
-            ${chat.engine === 'claude' ? (() => { const subOff = Array.isArray(chat.disabled) && chat.disabled.includes('subagents:off'); return `<button type="button" class="session-warm-pill ${subOff ? 'is-local' : 'is-warn'}" data-action="normalChatTools" title="${subOff ? 'Kota koruma etkin: Claude paralel alt ajan (Agent/Task) başlatamaz' : 'Uyarı: Claude bu sohbette paralel alt ajan başlatabilir. Kota koruması için tıkla ve kapat.'}">${icon(subOff ? 'shield-check' : 'alert-triangle')}<span>${subOff ? 'Alt ajan kapalı' : 'Alt ajan açık'}</span></button>`; })() : ''}
-            ${warmPillHtml}
+            <div class="composer-scope-right">${chat.engine === 'claude' ? (() => { const subOff = Array.isArray(chat.disabled) && chat.disabled.includes('subagents:off'); return `<button type="button" class="session-warm-pill ${subOff ? 'is-local' : 'is-warn'}" data-action="normalChatTools" title="${subOff ? 'Kota koruma etkin: Claude paralel alt ajan (Agent/Task) başlatamaz' : 'Uyarı: Claude bu sohbette paralel alt ajan başlatabilir. Kota koruması için tıkla ve kapat.'}">${icon(subOff ? 'shield-check' : 'alert-triangle')}<span>${subOff ? 'Alt ajan kapalı' : 'Alt ajan açık'}</span></button>`; })() : ''}${warmPillHtml}${viewModePill}</div>
           </div>
           <textarea id="chatInput" data-normal-id="${esc(chat.id)}" placeholder="${esc(provider.name)} ile doğrudan konuş… · Enter ile gönder" aria-label="Mesaj" required rows="2">${esc(draft || '')}</textarea>
           <div class="conversation-toolbar normal-toolbar">

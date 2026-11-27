@@ -1,9 +1,11 @@
 // Zihin Konseyi (Kolektif AI Sentez Odası) - 3B toplantı sahnesi, özel motor zihin çekmecesi,
 // aşama kapısı, plan karşılaştırma matrisi, gerçek CLI bağlam denetçisi ve tam aktarım çubuğu.
-import { esc, icon, registry, mark, modelsForEngine, effortLabel, stamp, empty } from './shared.js';
+import { esc, icon, registry, mark, modelsForEngine, effortLabel, stamp, empty, option } from './shared.js';
 import { formatRichReport } from './chat-view.js';
 import { computeContextSnapshot, contextInspectorHtml, fmtTokens } from './context-inspector.js';
 import { openChatDestinations, describeDestination, buildSendPayload } from './kanban-dest.js';
+import { openChatToolsModal, countDisabledTools } from './chat-tools-modal.js';
+import { modal } from './forms.js';
 import { createCouncilScene } from './council-scene.js';
 
 const ENGINES = ['claude', 'codex', 'gemini', 'opencode'];
@@ -143,7 +145,7 @@ function durationText(ms) {
   return `${m} dk ${s} sn`;
 }
 
-export function createCouncilController({ getState, api, toast, errorMsg, isPage, onOpenChat }) {
+export function createCouncilController({ getState, api, apply, toast, errorMsg, isPage, onOpenChat }) {
   const ui = {
     selected: '',
     creating: false,
@@ -155,9 +157,9 @@ export function createCouncilController({ getState, api, toast, errorMsg, isPage
     focusedId: '',
     cameraMode: 'director',
     modalOpen: false,
-    transferDrawer: '', // '' | 'chat' | 'antigravity' | 'warp' | 'katmanTerm' | 'claude' | 'codex'
+    transferDrawer: '', // '' | 'normal' | 'agent' | 'team' | 'project' | 'antigravity' | 'warp' | 'katmanTerm' | 'claude' | 'codex'
     busy: false,
-    deckHeight: 300,
+    deckHeight: 330,
     draft: {
       selected: [],
       configs: {
@@ -168,9 +170,10 @@ export function createCouncilController({ getState, api, toast, errorMsg, isPage
       },
       moderatorEngine: '',
       protocol: 'parallel',
-      gateAfterPlanning: true,
+      gateAfterPlanning: false,
       rounds: DEFAULT_ROUNDS,
-      title: ''
+      title: '',
+      instruction: ''
     }
   };
 
@@ -315,11 +318,15 @@ export function createCouncilController({ getState, api, toast, errorMsg, isPage
               <div class="cn-feed-pane" id="cnFeedConsensus" hidden></div>
 
               <div class="cn-prompt-bar" id="cnPromptBar">
-                <div class="cn-prompt-row">
+                <div class="cn-composer-box">
+                  <div class="cn-composer-scope" id="cnComposerScope"></div>
                   <textarea id="cnPromptInput" rows="2" maxlength="12000" placeholder="Ne yapmak istediğini, hedeflerini, kısıtlarını ve vizyonunu anlat... (Enter: başlat, Shift+Enter: yeni satır)"></textarea>
-                  <button type="button" class="primary cn-think-btn" id="cnThinkBtn" data-cn="submitPrompt">
-                    ${icon('brain-circuit')}<span id="cnThinkLabel">Düşünmeye Başla</span>
-                  </button>
+                  <div class="cn-composer-foot">
+                    <span class="cn-composer-hint"><kbd>Enter</kbd> ile başlat · <kbd>Shift</kbd> + <kbd>Enter</kbd> yeni satır</span>
+                    <button type="button" class="primary cn-think-btn" id="cnThinkBtn" data-cn="submitPrompt">
+                      ${icon('brain-circuit')}<span id="cnThinkLabel">Düşünmeye Başla</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -439,33 +446,37 @@ export function createCouncilController({ getState, api, toast, errorMsg, isPage
             <label class="cn-proto-card${d.protocol === 'parallel' ? ' is-active' : ''}" data-cn="setProtocol" data-protocol="parallel">
               <input type="radio" name="cnProto" value="parallel" ${d.protocol === 'parallel' ? 'checked' : ''}>
               <div>
-                <strong>Paralel Bireysel Plan + Masada Çarpıştırma</strong>
-                <small>Tüm motorlar birbirinden bağımsız kendi en iyi planını çıkarır, ardından planlar masada itirazlarla sentezlenir.</small>
+                <strong>Mod 1 · Bağımsız Planlar → Birleştirme → Sıralı Tartışma</strong>
+                <small>Her motor önce kendi bağımsız planını çıkarır (kod yazma yok). Planlar tek Markdown taslakta birleştirilir; ardından motorlar sırayla birbirini değerlendirip kesin ortak plana ulaşır.</small>
               </div>
             </label>
             <label class="cn-proto-card${d.protocol === 'leader' ? ' is-active' : ''}" data-cn="setProtocol" data-protocol="leader">
               <input type="radio" name="cnProto" value="leader" ${d.protocol === 'leader' ? 'checked' : ''}>
               <div>
-                <strong>Lider Taslak Çıkarır + Diğerleri İnceler</strong>
-                <small>Lider motor ilk kapsamlı mimariyi masaya koyar; diğer motorlar projeyi doğrulayıp açıkları ve alternatifleri sunar.</small>
+                <strong>Mod 2 · Ana Beyin Planı → Sıralı Tek Tek Danışma → Birleşik Revizyon</strong>
+                <small>Seçilen Ana Beyin (Lider) kapsamlı planı çıkarır; diğer motorlara sırayla danışıp her birinin maddelerini tek potada birleştirerek tüm motorlar onaylayana dek planı günceller.</small>
               </div>
             </label>
           </div>
           <label class="cn-gate-toggle">
             <input type="checkbox" data-cn-setup="gate" ${d.gateAfterPlanning ? 'checked' : ''}>
-            <span>Bireysel planlar bitince onayım olmadan ortak tartışmaya geçme (Aşama kapısı)</span>
+            <span>İlk planlar bitince onayım olmadan danışma/tartışma turuna geçme (Aşama kapısı)</span>
           </label>
         </div>
 
         <div class="cn-setup-box cn-setup-launch-box">
-          <div class="cn-setup-sec-head"><span>3. OTURUM ADI VE TUR LİMİTİ</span></div>
+          <div class="cn-setup-sec-head"><span>3. OTURUM ADI, TUR LİMİTİ VE KONSEY TALİMATI</span></div>
           <label class="cn-mini-field">
             <span>Oturum Başlığı (isteğe bağlı)</span>
             <input type="text" id="cnSetupTitle" data-cn-setup="title" maxlength="120" value="${esc(d.title)}" placeholder="Örn: Dağıtık Ödeme ve Kimlik Mimarisi...">
           </label>
           <label class="cn-mini-field">
-            <span>En Fazla Tartışma Turu</span>
+            <span>En Fazla Tartışma / Revizyon Turu (Sonsuz Döngü Sınırı)</span>
             <select data-cn-setup="rounds">${roundOpts}</select>
+          </label>
+          <label class="cn-mini-field">
+            <span>Konsey Özel Talimatı (isteğe bağlı)</span>
+            <textarea id="cnSetupInst" data-cn-setup="instruction" rows="2" maxlength="4000" placeholder="Örn: Kesin bir sonuca varın, gereksiz uzatma yapmayın, mevcut test yapısını koruyun...">${esc(d.instruction || '')}</textarea>
           </label>
           <p class="cn-setup-note">Odayı açtığında motorlar 3B toplantı masasına oturur; ardından ne yapmak istediğini yazıp <b>Düşünmeye Başla</b> ile süreci başlatabilirsin.</p>
           <button type="button" class="primary cn-launch-btn" data-cn="launchRoom" ${canLaunch && !ui.busy ? '' : 'disabled'}>
@@ -607,10 +618,8 @@ export function createCouncilController({ getState, api, toast, errorMsg, isPage
   }
 
   function transferToolbarHtml(s, c) {
-    const hasTeams = (s?.teams || []).length > 0;
-    const hasAgents = (s?.agents || []).some(a => a.enabled);
     const mdPathBar = c.markdownPath ? `<div class="cn-md-bar">
-      <span class="cn-md-path">${icon('file-down')}<code title="${esc(c.markdownPath)}">${esc(c.markdownPath)}</code></span>
+      <span class="cn-md-path">${icon('file-text')}<code title="${esc(c.markdownPath)}">${esc(c.markdownPath)}</code></span>
       <span class="cn-md-btns">
         <button type="button" class="mini" data-cn="revealMd">${icon('folder-open')}<span>Klasörde aç</span></button>
         <button type="button" class="mini" data-cn="copyMdPath">${icon('copy')}<span>Yolu kopyala</span></button>
@@ -618,18 +627,23 @@ export function createCouncilController({ getState, api, toast, errorMsg, isPage
     </div>` : '';
 
     return `${mdPathBar}
-    <div class="cn-transfer-strip" role="toolbar" aria-label="Nihai plan aktarım araçları">
-      <button type="button" class="cn-xfer-btn" data-cn="copyPlan">${icon('copy')}<span>Kopyala</span></button>
-      <button type="button" class="cn-xfer-btn${c.markdownPath ? ' is-saved' : ''}" data-cn="saveMd">${icon('file-down')}<span>${c.markdownPath ? 'Markdown Güncelle' : 'Markdown (.md) Kaydet'}</span></button>
-      <button type="button" class="cn-xfer-btn${c.notebookId ? ' is-saved' : ''}" data-cn="toNotebook">${icon('notebook-pen')}<span>${c.notebookId ? 'Not Defterinde' : 'Not Defterine Gönder'}</span></button>
-      <button type="button" class="cn-xfer-btn${c.memorySavedAt ? ' is-saved' : ''}" data-cn="toMemory">${icon('brain')}<span>${c.memorySavedAt ? 'Hafızaya Kaydedildi' : 'Proje Hafızasına Kaydet'}</span></button>
-      <button type="button" class="cn-xfer-btn is-lime" data-cn="toBoard" ${c.boardTaskId ? 'disabled' : ''}>${icon('columns-3')}<span>${c.boardTaskId ? 'Görev Panosunda' : 'Görev Panosuna Gönder'}</span></button>
-      <button type="button" class="cn-xfer-btn${ui.transferDrawer === 'chat' ? ' is-open' : ''}" data-cn="toggleTransfer" data-target="chat">${icon('message-square')}<span>${hasTeams || hasAgents ? 'Sohbete / Ekibe / Ajana Gönder' : 'Sohbete Gönder'}</span></button>
-      <button type="button" class="cn-xfer-btn${ui.transferDrawer === 'antigravity' ? ' is-open' : ''}" data-cn="toggleTransfer" data-target="antigravity">${icon('orbit')}<span>Antigravity</span></button>
-      <button type="button" class="cn-xfer-btn${ui.transferDrawer === 'warp' ? ' is-open' : ''}" data-cn="toggleTransfer" data-target="warp">${icon('terminal')}<span>Warp</span></button>
-      <button type="button" class="cn-xfer-btn${ui.transferDrawer === 'katmanTerm' ? ' is-open' : ''}" data-cn="toggleTransfer" data-target="katmanTerm">${icon('square-terminal')}<span>Katman Terminal</span></button>
-      <button type="button" class="cn-xfer-btn${ui.transferDrawer === 'claude' ? ' is-open' : ''}" data-cn="toggleTransfer" data-target="claude">${icon('sparkles')}<span>Claude Desktop</span></button>
-      <button type="button" class="cn-xfer-btn${ui.transferDrawer === 'codex' ? ' is-open' : ''}" data-cn="toggleTransfer" data-target="codex">${icon('cpu')}<span>Codex App</span></button>
+    <div class="cn-transfer-shell" role="toolbar" aria-label="Nihai plan aktarım araçları">
+      <div class="cn-transfer-strip">
+        <button type="button" class="cn-xfer-btn" data-cn="copyPlan">${icon('copy')}<span>Kopyala</span></button>
+        <button type="button" class="cn-xfer-btn${c.markdownPath ? ' is-saved' : ''}" data-cn="saveMd">${icon('file-down')}<span>${c.markdownPath ? 'Markdown güncelle' : 'Markdown kaydet'}</span></button>
+        <button type="button" class="cn-xfer-btn is-ag${ui.transferDrawer === 'antigravity' ? ' is-open' : ''}" data-cn="toggleTransfer" data-target="antigravity">${icon('orbit')}<span>Antigravity’ye gönder</span></button>
+        <button type="button" class="cn-xfer-btn${ui.transferDrawer === 'warp' ? ' is-open' : ''}" data-cn="toggleTransfer" data-target="warp">${icon('terminal')}<span>Warp’a gönder</span></button>
+        <button type="button" class="cn-xfer-btn${ui.transferDrawer === 'katmanTerm' ? ' is-open' : ''}" data-cn="toggleTransfer" data-target="katmanTerm">${icon('square-terminal')}<span>Katman Terminal’e gönder</span></button>
+        <button type="button" class="cn-xfer-btn${ui.transferDrawer === 'claude' ? ' is-open' : ''}" data-cn="toggleTransfer" data-target="claude">${icon('sparkles')}<span>Claude Desktop’a gönder</span></button>
+        <button type="button" class="cn-xfer-btn${ui.transferDrawer === 'codex' ? ' is-open' : ''}" data-cn="toggleTransfer" data-target="codex">${icon('cpu')}<span>Codex’e gönder</span></button>
+        <button type="button" class="cn-xfer-btn${ui.transferDrawer === 'team' ? ' is-open' : ''}" data-cn="toggleTransfer" data-target="team">${icon('users')}<span>Agent takımına gönder</span></button>
+        <button type="button" class="cn-xfer-btn${ui.transferDrawer === 'agent' ? ' is-open' : ''}" data-cn="toggleTransfer" data-target="agent">${icon('bot')}<span>Ajana gönder</span></button>
+        <button type="button" class="cn-xfer-btn is-chat-hi${ui.transferDrawer === 'normal' ? ' is-open' : ''}" data-cn="toggleTransfer" data-target="normal">${icon('message-square')}<span>Sohbete gönder</span></button>
+        <button type="button" class="cn-xfer-btn${ui.transferDrawer === 'project' ? ' is-open' : ''}" data-cn="toggleTransfer" data-target="project">${icon('folder-output')}<span>Başka projeye gönder</span></button>
+        <button type="button" class="cn-xfer-btn is-lime" data-cn="toBoard" ${c.boardTaskId ? 'disabled' : ''}>${icon('columns-3')}<span>${c.boardTaskId ? 'Görev panosunda' : 'Görev panosuna gönder'}</span></button>
+        <button type="button" class="cn-xfer-btn${c.notebookId ? ' is-saved' : ''}" data-cn="toNotebook">${icon('notebook-pen')}<span>${c.notebookId ? 'Not defterinde' : 'Not defteri'}</span></button>
+        <button type="button" class="cn-xfer-btn${c.memorySavedAt ? ' is-saved' : ''}" data-cn="toMemory">${icon('brain')}<span>${c.memorySavedAt ? 'Hafızada' : 'Hafızaya kaydet'}</span></button>
+      </div>
     </div>
     ${transferDrawerHtml(s, c)}`;
   }
@@ -637,11 +651,9 @@ export function createCouncilController({ getState, api, toast, errorMsg, isPage
   function transferDrawerHtml(s, c) {
     const kind = ui.transferDrawer;
     if (!kind) return '';
-    if (kind === 'chat') {
-      const dests = openChatDestinations(s);
-      const teams = s?.teams || [];
-      const agents = (s?.agents || []).filter(a => a.enabled);
-      const installed = installedEngines(s);
+    if (kind === 'normal' || kind === 'agent' || kind === 'team') {
+      const dests = openChatDestinations(s).filter(d => d.kind === kind);
+      const headingMap = { normal: 'Normal CLI Sohbetine Gönder', agent: 'Bireysel Ajana Gönder', team: 'Agent Takımına Gönder' };
       const rows = dests.slice(0, 12).map(d => {
         const info = describeDestination(d, registry);
         return `<button type="button" class="cn-xfer-row" data-cn="sendPlanToOpen" data-key="${esc(d.key)}">
@@ -650,15 +662,30 @@ export function createCouncilController({ getState, api, toast, errorMsg, isPage
           ${icon('send')}
         </button>`;
       }).join('');
-      const quickNew = [
-        ...teams.map(t => `<button type="button" class="mini" data-cn="sendPlanToNew" data-kind="team" data-target="${esc(t.id)}">${icon('users')}<span>Yeni · ${esc(t.name)}</span></button>`),
-        ...agents.slice(0, 6).map(a => `<button type="button" class="mini" data-cn="sendPlanToNew" data-kind="agent" data-target="${esc(a.id)}">${icon('bot')}<span>Yeni · ${esc(a.name)}</span></button>`),
-        ...installed.map(e => `<button type="button" class="mini" data-cn="sendPlanToNew" data-kind="normal" data-engine="${esc(e)}">${icon('terminal')}<span>Yeni · ${esc(engineName(e))}</span></button>`)
-      ].join('');
+      const teams = s?.teams || [];
+      const agents = (s?.agents || []).filter(a => a.enabled);
+      const installed = installedEngines(s);
+      const quickNew = kind === 'team'
+        ? teams.map(t => `<button type="button" class="mini" data-cn="sendPlanToNew" data-kind="team" data-target="${esc(t.id)}">${icon('users')}<span>Yeni · ${esc(t.name)}</span></button>`).join('')
+        : kind === 'agent'
+          ? agents.slice(0, 8).map(a => `<button type="button" class="mini" data-cn="sendPlanToNew" data-kind="agent" data-target="${esc(a.id)}">${icon('bot')}<span>Yeni · ${esc(a.name)}</span></button>`).join('')
+          : installed.map(e => `<button type="button" class="mini" data-cn="sendPlanToNew" data-kind="normal" data-engine="${esc(e)}">${icon('terminal')}<span>Yeni · ${esc(engineName(e))}</span></button>`).join('');
       return `<div class="cn-xfer-drawer">
-        <div class="cn-xfer-head"><strong>Sohbete, Ekibe veya Ajana Gönder</strong><button type="button" class="icon-btn mini" data-cn="toggleTransfer" data-target="">${icon('x')}</button></div>
-        ${rows ? `<div class="cn-xfer-list">${rows}</div>` : '<small class="muted">Açık sohbet oturumu yok; aşağıdan yeni oturumla gönderebilirsin.</small>'}
-        ${quickNew ? `<div class="cn-xfer-quick">${quickNew}</div>` : ''}
+        <div class="cn-xfer-head"><strong>${headingMap[kind]}</strong><button type="button" class="icon-btn mini" data-cn="toggleTransfer" data-target="">${icon('x')}</button></div>
+        ${rows ? `<div class="cn-xfer-list">${rows}</div>` : '<small class="muted">Açık oturum yok; aşağıdan tek tıkla yeni oturum açıp gönderebilirsin.</small>'}
+        ${quickNew ? `<div class="cn-xfer-quick">${quickNew}</div>` : '<small class="muted">Bu türde kayıtlı hedef bulunamadı.</small>'}
+      </div>`;
+    }
+    if (kind === 'project') {
+      const curNorm = String(s?.project || '').replace(/[\\/]+$/, '').toLowerCase();
+      const others = (s?.projects || []).filter(p => p?.folder && String(p.folder).replace(/[\\/]+$/, '').toLowerCase() !== curNorm);
+      return `<div class="cn-xfer-drawer">
+        <div class="cn-xfer-head"><strong>Başka Projenin Görev Panosuna Gönder</strong><button type="button" class="icon-btn mini" data-cn="toggleTransfer" data-target="">${icon('x')}</button></div>
+        ${others.length ? `<div class="cn-xfer-list">${others.map(p => `<button type="button" class="cn-xfer-row" data-cn="sendPlanToProject" data-pid="${esc(p.id || '')}" data-folder="${esc(p.folder)}">
+          <span class="cn-xfer-row-l"><strong>${esc(p.name || p.folder.split(/[\\/]/).pop())}</strong><small class="mono">${esc(p.folder)}</small></span>
+          <span class="cn-badge mono">Yapılacak</span>
+          ${icon('folder-output')}
+        </button>`).join('')}</div>` : '<small class="muted">Başka kayıtlı proje bulunamadı.</small>'}
       </div>`;
     }
     if (kind === 'katmanTerm') {
@@ -855,6 +882,25 @@ export function createCouncilController({ getState, api, toast, errorMsg, isPage
       </div>
 
       <div class="cn-right-sec">
+        <div class="cn-right-sec-title">ARAÇLAR VE KONSEY TALİMATI</div>
+        <div class="cn-tools-quick-grid">
+          <button type="button" class="cn-quick-ctrl" data-cn="openTools" title="MCP sunucuları, Beceriler, Eklentiler ve kota koruma ayarları">
+            ${icon('wrench')}
+            <span><b>CLI Araçları</b><small>${(c.participants || []).reduce((sum, p) => sum + countDisabledTools(s, p.engine, p.disabled), 0) ? (c.participants || []).reduce((sum, p) => sum + countDisabledTools(s, p.engine, p.disabled), 0) + ' kapalı filtre' : 'MCP · Beceri · Eklenti'}</small></span>
+          </button>
+          <button type="button" class="cn-quick-ctrl${c.instruction ? ' is-on' : ''}" data-cn="openInstruction" title="Bu konseye özel talimat ve uzlaşma kuralları">
+            ${icon('scroll-text')}
+            <span><b>Konsey Talimatı</b><small>${c.instruction ? esc(c.instruction.slice(0, 34)) + (c.instruction.length > 34 ? '…' : '') : 'Özel talimat ekle'}</small></span>
+          </button>
+        </div>
+        ${(c.markdownPath || c.draftMarkdownPath) ? `<div class="cn-right-md-pill">
+          ${icon('file-text')}
+          <code title="${esc(c.markdownPath || c.draftMarkdownPath)}">${esc((c.markdownPath || c.draftMarkdownPath).split('/').pop())}</code>
+          <button type="button" class="icon-btn mini" data-cn="revealMd" title="Klasörde göster">${icon('folder-open')}</button>
+        </div>` : ''}
+      </div>
+
+      <div class="cn-right-sec">
         <div class="cn-right-sec-title">ENJEKTE EDİLEN BAĞLAM</div>
         <label class="cn-ctx-check"><input type="checkbox" data-cn-opt="memory" ${ctxOpts.memory ? 'checked' : ''}><span>Proje Hafızası (MEMORY.md)</span></label>
         <label class="cn-ctx-check"><input type="checkbox" data-cn-opt="decisions" ${ctxOpts.decisions ? 'checked' : ''}><span>Mimari Kurallar ve Kararlar</span></label>
@@ -863,16 +909,34 @@ export function createCouncilController({ getState, api, toast, errorMsg, isPage
 
       <div class="cn-stat-card cn-proto-summary">
         <div class="cn-right-sec-title">PROTOKOL ÖZETİ</div>
-        <div class="cn-kv"><span>Mod</span><strong>${c.protocol === 'leader' ? 'Lider + Denetim' : 'Paralel Sentez'}</strong></div>
+        <div class="cn-kv"><span>Mod</span><strong>${c.protocol === 'leader' ? 'Ana Beyin + Danışma' : 'Sıralı Sentez'}</strong></div>
         <div class="cn-kv"><span>Kod Yazımı</span><strong class="is-warn mono">KAPALI (Salt Okunur)</strong></div>
-        <div class="cn-kv"><span>Tur</span><strong class="mono">${c.round || 0} / ${c.maxRounds}</strong></div>
-        <label class="cn-ctx-check is-compact"><input type="checkbox" data-cn-opt="gateAfterPlanning" ${c.gateAfterPlanning ? 'checked' : ''} ${running ? 'disabled' : ''}><span>Plan sonrası aşama kapısı</span></label>
+        <div class="cn-kv"><span>Tur / Sürüm</span><strong class="mono">${c.round || 0} / ${c.maxRounds}${c.planVersion ? ` · v${c.planVersion}` : ''}</strong></div>
+        <label class="cn-ctx-check is-compact"><input type="checkbox" data-cn-opt="gateAfterPlanning" ${c.gateAfterPlanning ? 'checked' : ''} ${running ? 'disabled' : ''}><span>İlk plan sonrası aşama kapısı</span></label>
       </div>
     </div>`;
   }
 
   function updatePromptBar(s, c) {
     if (!hostEl) return;
+    const scopeEl = hostEl.querySelector('#cnComposerScope');
+    if (scopeEl && c) {
+      const disabledCnt = (c.participants || []).reduce((sum, p) => sum + countDisabledTools(s, p.engine, p.disabled), 0);
+      const protoLabel = c.protocol === 'leader' ? 'Ana Beyin Lider' : 'Bağımsız + Sıralı Sentez';
+      const mdPath = c.markdownPath || c.draftMarkdownPath || '';
+      const scopeSig = `${c.id}|${c.protocol}|${c.planVersion || 0}|${disabledCnt}|${c.instruction ? 1 : 0}|${mdPath}`;
+      if (lastSigs.scope !== scopeSig) {
+        lastSigs.scope = scopeSig;
+        scopeEl.innerHTML = `<div class="cn-scope-left">
+          <span class="cn-scope-pill is-proto">${icon(c.protocol === 'leader' ? 'crown' : 'git-merge')}<span>${protoLabel}</span>${c.planVersion ? `<em class="mono">v${c.planVersion}</em>` : ''}</span>
+          ${mdPath ? `<button type="button" class="cn-scope-pill is-md" data-cn="revealMd" title="${esc(mdPath)}">${icon('file-text')}<span>${esc(mdPath.split('/').pop())}</span></button>` : ''}
+        </div>
+        <div class="cn-scope-right">
+          <button type="button" class="cn-scope-btn${disabledCnt ? ' is-active' : ''}" data-cn="openTools" title="MCP sunucuları, Beceriler, Eklentiler ve kota koruma">${icon('wrench')}<span>Araçlar${disabledCnt ? ` · ${disabledCnt}` : ''}</span></button>
+          <button type="button" class="cn-scope-btn${c.instruction ? ' is-active' : ''}" data-cn="openInstruction" title="Bu konsey oturumuna özel talimat">${icon('scroll-text')}<span>${c.instruction ? 'Talimat ✓' : 'Talimat'}</span></button>
+        </div>`;
+      }
+    }
     const btn = hostEl.querySelector('#cnThinkBtn');
     const lbl = hostEl.querySelector('#cnThinkLabel');
     const inp = hostEl.querySelector('#cnPromptInput');
@@ -995,7 +1059,7 @@ export function createCouncilController({ getState, api, toast, errorMsg, isPage
     if (roomEl) roomEl.hidden = !inRoom;
 
     if (!inRoom && setupEl) {
-      const activeInSetup = document.activeElement && setupEl.contains(document.activeElement) && document.activeElement.matches('input,select');
+      const activeInSetup = document.activeElement && setupEl.contains(document.activeElement) && document.activeElement.matches('input,select,textarea');
       const availKey = installedEngines(s).join(',');
       const sSig = JSON.stringify({ d: ui.draft, availKey, busy: ui.busy });
       if (!activeInSetup && lastSigs.setup !== sSig) {
@@ -1110,7 +1174,7 @@ export function createCouncilController({ getState, api, toast, errorMsg, isPage
             lastSigs.priv = pSig;
             const { head, body } = privateDrawerHtml(c, focusedPart);
             const bodyEl = privDrawer.querySelector('#cnPrivateBody');
-            const atBottom = bodyEl ? bodyEl.scrollHeight - bodyEl.scrollTop - bodyEl.clientHeight < 60 : true;
+            const atBottom = bodyEl ? bodyEl.scrollHeight - bodyEl.scrollTop - bodyEl.clientHeight < 120 : true;
             const prevTop = bodyEl?.scrollTop || 0;
             privDrawer.querySelector('#cnPrivateHead').innerHTML = head;
             bodyEl.innerHTML = body;
@@ -1138,7 +1202,7 @@ export function createCouncilController({ getState, api, toast, errorMsg, isPage
       const liveSig = (c.participants || []).map(p => `${p.id}:${p.status}:${p.liveStatus?.text || ''}`).join('|');
       const sharedSig = `${c.id}|${c.topic}|${c.phase}|${c.error}|${(c.messages || []).length}|${liveSig}`;
       if (fShared && ui.feedTab === 'shared' && lastSigs.shared !== sharedSig) {
-        const atBottom = fShared.scrollHeight - fShared.scrollTop - fShared.clientHeight < 60;
+        const atBottom = fShared.scrollHeight - fShared.scrollTop - fShared.clientHeight < 120;
         const prevTop = fShared.scrollTop;
         lastSigs.shared = sharedSig;
         fShared.innerHTML = sharedFeedHtml(s, c);
@@ -1180,8 +1244,8 @@ export function createCouncilController({ getState, api, toast, errorMsg, isPage
       const activeInRight = document.activeElement && rightBody?.contains(document.activeElement) && document.activeElement.matches('select,input');
       if (rightBody && !activeInRight) {
         const rSig = ui.rightTab === 'context'
-          ? `ctx|${c?.id || ''}|${ui.ctxParticipantId}|${c?.updated || 0}|${(c?.participants || []).map(p => `${p.id}:${p.tokens}:${p.status}:${p.turns}`).join(',')}`
-          : `st|${c?.id || 'setup'}|${ui.focusedId}|${c?.updated || 0}|${JSON.stringify(c?.contextOptions || {})}|${(c?.participants || []).map(p => `${p.id}:${p.status}:${p.model}:${p.effort}:${p.tokens}:${p.liveStatus?.text || ''}`).join(',')}|${!c ? JSON.stringify(ui.draft) : ''}`;
+          ? `ctx|${c?.id || ''}|${ui.ctxParticipantId}|${c?.updated || 0}|${c?.instruction || ''}|${(c?.participants || []).map(p => `${p.id}:${p.tokens}:${p.status}:${p.turns}:${(p.disabled || []).join(';')}`).join(',')}`
+          : `st|${c?.id || 'setup'}|${ui.focusedId}|${c?.updated || 0}|${c?.instruction || ''}|${c?.markdownPath || ''}|${c?.draftMarkdownPath || ''}|${c?.planVersion || 0}|${JSON.stringify(c?.contextOptions || {})}|${(c?.participants || []).map(p => `${p.id}:${p.status}:${p.model}:${p.effort}:${p.tokens}:${(p.disabled || []).join(';')}:${p.liveStatus?.text || ''}`).join(',')}|${!c ? JSON.stringify(ui.draft) : ''}`;
         if (lastSigs.right !== rSig) {
           const prevScroll = rightBody.scrollTop;
           lastSigs.right = rSig;
@@ -1311,6 +1375,7 @@ export function createCouncilController({ getState, api, toast, errorMsg, isPage
         const id = await call('councilCreate', {
           allowEmptyTopic: true,
           title: ui.draft.title,
+          instruction: ui.draft.instruction,
           protocol: ui.draft.protocol,
           gateAfterPlanning: ui.draft.gateAfterPlanning,
           maxRounds: ui.draft.rounds,
@@ -1325,6 +1390,7 @@ export function createCouncilController({ getState, api, toast, errorMsg, isPage
           ui.focusedId = '';
           ui.feedTab = 'shared';
           ui.draft.title = '';
+          ui.draft.instruction = '';
           sync(getState());
           setTimeout(() => {
             scene3D?.playReveal();
@@ -1431,13 +1497,51 @@ export function createCouncilController({ getState, api, toast, errorMsg, isPage
         if (await call('councilSaveMarkdown', { id: c.id })) toast('Nihai plan Markdown (.md) olarak kaydedildi.');
         return;
       case 'revealMd':
-        if (c?.markdownPath) await call('revealProjectFile', { path: c.markdownPath });
+        if (c?.markdownPath || c?.draftMarkdownPath) await call('revealProjectFile', { path: c.markdownPath || c.draftMarkdownPath });
         return;
       case 'copyMdPath':
-        if (c?.markdownPath) {
-          try { await navigator.clipboard.writeText(c.markdownPath); toast('Dosya yolu kopyalandı.'); } catch { toast('Kopyalanamadı.'); }
+        if (c?.markdownPath || c?.draftMarkdownPath) {
+          try { await navigator.clipboard.writeText(c.markdownPath || c.draftMarkdownPath); toast('Dosya yolu kopyalandı.'); } catch { toast('Kopyalanamadı.'); }
         }
         return;
+      case 'openTools':
+        if (!c) return;
+        openChatToolsModal({
+          s,
+          mode: 'council',
+          council: c,
+          initialMemberId: ui.focusedId || ui.ctxParticipantId || c.participants?.[0]?.id || '',
+          api,
+          apply: next => { apply?.(next); lastSigs.right = ''; lastSigs.scope = ''; sync(getState()); },
+          toast,
+          errorMsg
+        });
+        return;
+      case 'openInstruction':
+        if (!c) return;
+        modal(
+          'Zihin Konseyi Özel Talimatı',
+          `<div class="bodytext">Bu talimat bu Zihin Konseyi oturumundaki tüm motorlara iletilir. Sonsuz döngüye girmeme ve kesin sonuca ulaşma kuralı zaten varsayılan olarak etkindir; ek kurallarını buraya yazabilirsin.</div><label class="field"><span>Konsey talimatı</span><textarea name="instruction" rows="5" maxlength="4000" autofocus placeholder="Örn: Mevcut testleri bozmayın, performans ve token tasarrufunu önceliklendirin, 2 tur içinde kesin karara varın...">${esc(c.instruction || '')}</textarea></label>`,
+          `<button type="button" data-action="close">Vazgeç</button><button type="submit" class="primary">${icon('check')}Kaydet</button>`,
+          async f => {
+            const next = await call('councilUpdateSettings', { id: c.id, instruction: String(f.get('instruction') || '') }, 'Konsey talimatı kaydedildi.');
+            if (next) { apply?.(next); lastSigs.right = ''; lastSigs.scope = ''; sync(getState()); }
+          },
+          { glyph: 'scroll-text' }
+        );
+        return;
+      case 'sendPlanToProject': {
+        if (!c?.finalPlan) return;
+        const res = await call('councilToProject', { id: c.id, projectId: el.dataset.pid || '', folder: el.dataset.folder || '', status: 'Yapılacak' });
+        if (res?.message) {
+          ui.transferDrawer = '';
+          toast(res.message);
+          lastSigs.cons = '';
+          lastSigs.modal = '';
+          sync(getState());
+        }
+        return;
+      }
       case 'toNotebook':
         if (c?.finalPlan) await call('councilToNotebook', { id: c.id }, 'Nihai plan Not Defterine kaydedildi.');
         return;
@@ -1573,6 +1677,8 @@ export function createCouncilController({ getState, api, toast, errorMsg, isPage
       const t = e.target;
       if (t.dataset?.cnSetup === 'title') {
         ui.draft.title = t.value;
+      } else if (t.dataset?.cnSetup === 'instruction') {
+        ui.draft.instruction = t.value;
       }
     });
 

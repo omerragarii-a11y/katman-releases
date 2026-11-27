@@ -108,7 +108,7 @@ class SqliteStore {
     for (const k of Object.keys(state)) if (!(k in sorted)) sorted[k] = state[k];
     return sorted;
   }
-  save(state) {
+  save(state, { skipSearch = false } = {}) {
     const db = this.db, q = this.q;
     db.exec('BEGIN');
     try {
@@ -118,7 +118,7 @@ class SqliteStore {
         if (value === undefined) continue;
         if (ROW_COLLECTIONS.includes(key) && rowable(value)) {
           if (this.docCache.has(key)) { q.docDel.run(key); this.docCache.delete(key) }
-          this.saveRows(key, value);
+          this.saveRows(key, value, { skipSearch });
         } else {
           if (this.rowCache.has(key)) this.dropRows(key);
           const json = JSON.stringify(value);
@@ -137,8 +137,8 @@ class SqliteStore {
       throw err;
     }
   }
-  saveRows(coll, list) {
-    const q = this.q, cache = this.rowCache.get(coll) || new Map(), seen = new Set(), label = SEARCH_COLLECTIONS[coll];
+  saveRows(coll, list, { skipSearch = false } = {}) {
+    const q = this.q, cache = this.rowCache.get(coll) || new Map(), seen = new Set(), label = skipSearch ? '' : SEARCH_COLLECTIONS[coll];
     if (!this.rowCache.has(coll)) q.collPut.run(coll);
     list.forEach((item, ord) => {
       seen.add(item.id);
@@ -221,7 +221,7 @@ function wrap(store, f, now) {
     reason: store.reason || '',
     file: store.file,
     load() { const s = store.load(); return s && Object.keys(s).length ? s : null },
-    save(state) { store.save(state) },
+    save(state, opts) { store.save(state, opts) },
     search(text, limit) { return store.search(text, limit) },
     // Günlük JSON yedeği: veritabanı bozulursa buradan geri dönülür.
     backup(state, force = false) {

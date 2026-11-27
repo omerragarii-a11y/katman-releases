@@ -8,8 +8,305 @@ const { randomUUID } = require('node:crypto');
 const { buildSoloHandoffPackage } = require('../office.cjs');
 const termDir = require('../term-dir.cjs');
 const kanbanTransfer = require('../kanban-transfer.cjs');
+const { openStore } = require('../office-store.cjs');
+
+function sortLaneTasks(tasks, status) {
+  const indexed = [];
+  for (let i = 0; i < (tasks || []).length; i++) {
+    const t = tasks[i];
+    if (t && t.status === status) indexed.push({ t, i });
+  }
+  indexed.sort((a, b) => {
+    const pinDiff = Number(Boolean(b.t.pinned)) - Number(Boolean(a.t.pinned));
+    if (pinDiff) return pinDiff;
+    const aHas = Number.isFinite(a.t.boardOrder);
+    const bHas = Number.isFinite(b.t.boardOrder);
+    if (aHas && bHas && a.t.boardOrder !== b.t.boardOrder) return a.t.boardOrder - b.t.boardOrder;
+    if (aHas !== bHas) return aHas ? 1 : -1;
+    return b.i - a.i;
+  });
+  return indexed.map(x => x.t);
+}
+
+const KANBAN_MCP_SCRIPT = path.resolve(__dirname, '..', 'katman-kanban-mcp.cjs');
+const KANBAN_MCP_SERVER_NAME = 'katman-kanban';
+
+function kanbanMcpTargets() {
+  const home = os.homedir();
+  const appData = process.env.APPDATA || path.join(home, 'AppData', 'Roaming');
+  return [
+    { key: 'antigravity', label: 'Antigravity', format: 'json', file: path.join(home, '.gemini', 'antigravity', 'mcp_config.json'), dirCheck: path.join(home, '.gemini', 'antigravity') },
+    { key: 'claudeDesktop', label: 'Claude Desktop', format: 'json', file: path.join(appData, 'Claude', 'claude_desktop_config.json'), dirCheck: path.join(appData, 'Claude') },
+    { key: 'claudeCode', label: 'Claude Code CLI', format: 'json', file: path.join(home, '.claude.json'), dirCheck: home },
+    { key: 'codex', label: 'Codex', format: 'toml', file: path.join(home, '.codex', 'config.toml'), dirCheck: path.join(home, '.codex') }
+  ];
+}
+
+function readKanbanMcpTargetStatus(target) {
+  const available = fs.existsSync(target.file) || fs.existsSync(target.dirCheck);
+  let installed = false;
+  if (fs.existsSync(target.file)) {
+    try {
+      const raw = fs.readFileSync(target.file, 'utf8');
+      if (target.format === 'toml') {
+        installed = new RegExp(`\\[mcp_servers\\.(?:"${KANBAN_MCP_SERVER_NAME}"|${KANBAN_MCP_SERVER_NAME})\\]`).test(raw);
+      } else {
+        const parsed = JSON.parse(raw || '{}');
+        installed = Boolean(parsed?.mcpServers?.[KANBAN_MCP_SERVER_NAME]);
+      }
+    } catch { }
+  }
+  return { key: target.key, label: target.label, file: target.file, available, installed };
+}
+
+function installKanbanMcpTarget(target) {
+  fs.mkdirSync(path.dirname(target.file), { recursive: true });
+  const nodeExe = process.env.KATMAN_NODE_BIN || 'node';
+  if (target.format === 'toml') {
+    const raw = fs.existsSync(target.file) ? fs.readFileSync(target.file, 'utf8') : '';
+    const sectionHeader = `[mcp_servers."${KANBAN_MCP_SERVER_NAME}"]`;
+    const escapedPath = KANBAN_MCP_SCRIPT.replace(/\\/g, '\\\\');
+    const block = `${sectionHeader}\ncommand = "${nodeExe}"\nargs = ["${escapedPath}"]\n`;
+    const sectionRe = /\[mcp_servers\.(?:"katman-kanban"|katman-kanban)\][\s\S]*?(?=\n\[|$)/;
+    const next = sectionRe.test(raw)
+      ? raw.replace(sectionRe, block.trimEnd())
+      : (raw.trimEnd() ? raw.trimEnd() + '\n\n' + block : block);
+    fs.writeFileSync(target.file, next, 'utf8');
+    return { key: target.key, label: target.label, installed: true };
+  }
+  let parsed = {};
+  if (fs.existsSync(target.file)) {
+    const raw = fs.readFileSync(target.file, 'utf8').trim();
+    if (raw) parsed = JSON.parse(raw);
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) parsed = {};
+  if (!parsed.mcpServers || typeof parsed.mcpServers !== 'object') parsed.mcpServers = {};
+  parsed.mcpServers[KANBAN_MCP_SERVER_NAME] = {
+    command: nodeExe,
+    args: [KANBAN_MCP_SCRIPT]
+  };
+  fs.writeFileSync(target.file, JSON.stringify(parsed, null, 2) + '\n', 'utf8');
+  return { key: target.key, label: target.label, installed: true };
+}
+
+function appendKanbanMcpTag(text, taskId, completeStatus = 'Bitti') {
+  const base = String(text || '');
+  if (!taskId) return base;
+  const st = completeStatus === 'Kontrol' ? 'Kontrol' : 'Bitti';
+  const tag = `[Katman Kanban · Görev #${taskId}: İş tamamlanınca katman_task_done(taskId="${taskId}", status="${st}") çağır.]`;
+  if (base.includes(taskId) && base.includes('katman_task_done')) return base;
+  return base.trim() ? `${base.trimEnd()}\n\n${tag}` : tag;
+}
+
+function transferTaskToProjectStore({ storeDir, targetFolder, taskData }) {
+  const store = openStore(storeDir, targetFolder);
+  try {
+    const loaded = store.load();
+    const state = loaded && typeof loaded === 'object' ? loaded : { project: targetFolder, tasks: [] };
+    if (!Array.isArray(state.tasks)) state.tasks = [];
+    const newTask = {
+      id: taskData.id || randomUUID(),
+      session: '',
+      title: taskData.title,
+      description: taskData.description,
+      files: Array.isArray(taskData.files) ? taskData.files : [],
+      folders: [],
+      markdownPath: '',
+      normalChatId: '',
+      plan: Boolean(taskData.plan),
+      status: taskData.status || 'Yapılacak',
+      target: '',
+      created: Date.now(),
+      error: '',
+      ...(taskData.fromProject ? { fromProject: taskData.fromProject } : {})
+    };
+    state.tasks.push(newTask);
+    store.save(state);
+    return newTask;
+  } finally {
+    store.close();
+  }
+}
+
+const LANE_COLORS = Object.freeze(['#7dd3fc', '#c084fc', '#fbbf24', '#34d399', '#f472b6', '#fb923c', '#93c5fd', '#d2f47a']);
+const MAX_CUSTOM_LANES = 20;
+const MAX_TASK_GROUPS = 40;
+
+function allStatusesFor(s, baseStatuses = ['Yapılacak', 'Yapılıyor', 'Kontrol', 'Bitti', 'Beklemede']) {
+  const custom = Array.isArray(s?.customLanes) ? s.customLanes.map(l => l?.name).filter(Boolean) : [];
+  return [...baseStatuses, ...custom];
+}
+
+function normalizeLaneName(raw) {
+  return String(raw || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+}
+
+function normalizeGroupName(raw) {
+  return String(raw || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+}
+
+function ensureTaskGroups(s) {
+  if (!Array.isArray(s.taskGroups)) s.taskGroups = [];
+  return s.taskGroups;
+}
+
+function createTaskGroup(s, { name, color, lane = 'Yapılacak', taskIds = [] } = {}) {
+  const groups = ensureTaskGroups(s);
+  if (groups.length >= MAX_TASK_GROUPS) throw Error(`En fazla ${MAX_TASK_GROUPS} kart grubu oluşturulabilir.`);
+  const cleanName = normalizeGroupName(name);
+  if (!cleanName) throw Error('Grup adı boş olamaz.');
+  const lower = cleanName.toLocaleLowerCase('tr');
+  if (groups.some(g => g && String(g.name || '').toLocaleLowerCase('tr') === lower)) {
+    throw Error('Bu adda bir grup zaten var.');
+  }
+  const cleanColor = typeof color === 'string' && /^#[0-9a-fA-F]{6}$/.test(color)
+    ? color
+    : LANE_COLORS[groups.length % LANE_COLORS.length];
+  const group = {
+    id: 'tgrp-' + randomUUID().slice(0, 8),
+    name: cleanName,
+    color: cleanColor,
+    lane: String(lane || 'Yapılacak'),
+    collapsedByLane: {}
+  };
+  groups.push(group);
+  const idSet = new Set((Array.isArray(taskIds) ? taskIds : []).map(x => String(x || '').trim()).filter(Boolean));
+  let assigned = 0;
+  if (idSet.size && Array.isArray(s.tasks)) {
+    for (const t of s.tasks) {
+      if (t && idSet.has(t.id)) {
+        t.groupId = group.id;
+        assigned++;
+      }
+    }
+  }
+  return { group, assigned };
+}
+
+function renameTaskGroup(s, { id, name, color } = {}) {
+  const groups = ensureTaskGroups(s);
+  const gid = String(id || '').trim();
+  const group = groups.find(g => g && g.id === gid);
+  if (!group) throw Error('Kart grubu bulunamadı.');
+  const cleanName = normalizeGroupName(name);
+  if (!cleanName) throw Error('Grup adı boş olamaz.');
+  const lower = cleanName.toLocaleLowerCase('tr');
+  if (groups.some(g => g && g.id !== gid && String(g.name || '').toLocaleLowerCase('tr') === lower)) {
+    throw Error('Bu adda başka bir grup zaten var.');
+  }
+  group.name = cleanName;
+  if (typeof color === 'string' && /^#[0-9a-fA-F]{6}$/.test(color)) group.color = color;
+  return group;
+}
+
+function deleteTaskGroup(s, { id } = {}) {
+  const groups = ensureTaskGroups(s);
+  const gid = String(id || '').trim();
+  const idx = groups.findIndex(g => g && g.id === gid);
+  if (idx < 0) throw Error('Kart grubu bulunamadı.');
+  const [removed] = groups.splice(idx, 1);
+  let ungrouped = 0;
+  for (const t of s.tasks || []) {
+    if (t && t.groupId === gid) {
+      delete t.groupId;
+      ungrouped++;
+    }
+  }
+  return { removed, ungrouped };
+}
+
+function toggleTaskGroup(s, { id, lane = '' } = {}) {
+  const groups = ensureTaskGroups(s);
+  const gid = String(id || '').trim();
+  const group = groups.find(g => g && g.id === gid);
+  if (!group) throw Error('Kart grubu bulunamadı.');
+  const laneKey = String(lane || '').trim();
+  if (laneKey) {
+    if (!group.collapsedByLane || typeof group.collapsedByLane !== 'object') group.collapsedByLane = {};
+    group.collapsedByLane[laneKey] = !group.collapsedByLane[laneKey];
+  } else {
+    group.collapsed = !group.collapsed;
+  }
+  return group;
+}
+
+function assignTasksToGroup(s, { ids = [], groupId = '' } = {}) {
+  const groups = ensureTaskGroups(s);
+  const gid = String(groupId || '').trim();
+  if (gid && !groups.some(g => g && g.id === gid)) {
+    throw Error('Seçilen kart grubu bulunamadı.');
+  }
+  const idSet = new Set((Array.isArray(ids) ? ids : []).map(x => String(x || '').trim()).filter(Boolean));
+  if (!idSet.size) throw Error('Gruba atanacak en az bir kart seçmelisin.');
+  let updated = 0;
+  for (const t of s.tasks || []) {
+    if (!t || !idSet.has(t.id)) continue;
+    if (gid) t.groupId = gid;
+    else delete t.groupId;
+    updated++;
+  }
+  return { updated, groupId: gid };
+}
 
 function create(K) {
+  const commit = ({ saveNow = false } = {}) => {
+    if (saveNow) K.save();
+    K.changed();
+    return K.snapshot();
+  };
+  const ensureExternalTaskInProgress = (s, p, { app, label, targetTitle = '', terminalId = '', viaMcp = false, completeStatus = 'Bitti', plannedTaskId = '' } = {}) => {
+    const reqId = K.str(p?.taskId || plannedTaskId, 80);
+    const old = reqId ? s.tasks.find(x => x.id === reqId) : null;
+    const validFiles = (Array.isArray(p?.files) ? p.files : [])
+      .filter(f => typeof f?.path === 'string' && path.dirname(path.resolve(f.path)) === K.attachDir() && fs.existsSync(f.path))
+      .map(f => ({ path: f.path, name: path.basename(f.path).slice(37), size: fs.statSync(f.path).size }));
+    const rawDesc = K.str(p?.text || p?.description, 40000);
+    const title = K.str(p?.title, 240) || old?.title || (rawDesc ? rawDesc.split('\n')[0].trim().slice(0, 100) : (validFiles[0]?.name || 'Görev'));
+    const folders = [...new Set((Array.isArray(p?.folders) ? p.folders : []).map(v => {
+      try {
+        const dir = K.inside(v);
+        if (fs.statSync(dir).isDirectory()) return path.relative(K.root(), dir) || '.';
+      } catch { }
+      return '';
+    }).filter(Boolean))];
+    const task = old || {
+      id: reqId || randomUUID(),
+      session: '',
+      title,
+      description: rawDesc || title,
+      files: validFiles,
+      folders,
+      markdownPath: K.str(p?.markdownPath, 500),
+      normalChatId: '',
+      status: 'Yapılıyor',
+      target: '',
+      created: Date.now(),
+      error: ''
+    };
+    if (old) {
+      if (rawDesc) task.description = rawDesc;
+      if (title) task.title = title;
+      if (validFiles.length) task.files = validFiles;
+      if (folders.length) task.folders = folders;
+      if (p?.markdownPath) task.markdownPath = K.str(p.markdownPath, 500);
+    }
+    task.status = 'Yapılıyor';
+    task.externalRun = {
+      app,
+      label,
+      targetTitle: K.str(targetTitle, 140),
+      terminalId: K.str(terminalId, 120),
+      startedAt: Date.now(),
+      completedAt: 0,
+      completedBy: '',
+      viaMcp: Boolean(viaMcp),
+      completeStatus: completeStatus === 'Kontrol' ? 'Kontrol' : 'Bitti'
+    };
+    K.upsert(s.tasks, task);
+    K.save();
+    K.changed();
+    return task;
+  };
   const ops = {
     attachments: async (p, s, op) => {
       return K.attachments();
@@ -77,7 +374,15 @@ function create(K) {
       { const r = await dialog.showOpenDialog(K.win, { defaultPath: K.root(), properties: ['openDirectory'] }); if (r.canceled) return null; return path.relative(K.root(), K.inside(r.filePaths[0])) || '.' }
     },
     deleteTask: async (p, s, op) => {
-      { const t = s.tasks.find(t => t.id === p.id); if (!t || K.office.runs.has(t.id)) throw Error('Çalışan veya bulunamayan kart silinemez.'); K.clearQuota(t); s.tasks = s.tasks.filter(k => k.id !== p.id); return; }
+      {
+        const t = s.tasks.find(t => t.id === p.id);
+        const normalRunning = Boolean(t?.normalChatId && K.normalChat?.runs?.has(t.normalChatId) && (s.normalChats || []).find(c => c.id === t.normalChatId)?.messages?.some(m => m.running && m.kanbanTaskId === t.id));
+        if (!t || K.office.runs.has(t.id) || normalRunning) throw Error('Çalışan veya bulunamayan kart silinemez.');
+        K.clearQuota(t);
+        s.tasks = s.tasks.filter(k => k.id !== p.id);
+        if (Array.isArray(s.roomMessages)) s.roomMessages = s.roomMessages.filter(m => m?.taskId !== p.id);
+        return commit({ saveNow: true });
+      }
     },
     deleteTasks: async (p, s, op) => {
       {
@@ -85,10 +390,62 @@ function create(K) {
         normalChats: s.normalChats,
         normalChatRuns: K.normalChat?.runs
       });
+      const deletedIds = new Set(toDelete.map(t => t.id));
       for (const t of toDelete) K.clearQuota(t);
       s.tasks = remaining;
-      return;
+      if (deletedIds.size && Array.isArray(s.roomMessages)) {
+        s.roomMessages = s.roomMessages.filter(m => !deletedIds.has(m?.taskId));
+      }
+      return commit({ saveNow: true });
     }
+    },
+    moveTasks: async (p, s, op) => {
+      if (!Array.isArray(p?.ids) || !p.ids.length) throw Error('Taşınacak kart listesi boş olamaz.');
+      if (p.ids.length > 500) throw Error('Tek seferde en fazla 500 kart taşınabilir.');
+      if (!allStatusesFor(s, K.statuses).includes(p.status)) throw Error('Hedef sütun geçersiz.');
+      // Same eligibility rules as bulk delete: missing and running cards are skipped.
+      const { toDelete: movable } = K.planBulkTaskDelete(s.tasks, p.ids, K.office.runs, {
+        normalChats: s.normalChats,
+        normalChatRuns: K.normalChat?.runs
+      });
+      const moving = movable.filter(t => t.status !== p.status);
+      if (!moving.length) return commit();
+      const movingIds = new Set(moving.map(t => t.id));
+      for (const t of moving) t.status = p.status;
+      const rest = sortLaneTasks(s.tasks, p.status).filter(t => !movingIds.has(t.id));
+      // Like single `move`: moved cards land at the top of their pinned/unpinned section, in selection order.
+      [
+        ...moving.filter(t => t.pinned), ...rest.filter(t => t.pinned),
+        ...moving.filter(t => !t.pinned), ...rest.filter(t => !t.pinned)
+      ].forEach((t, i) => { t.boardOrder = i; });
+      return commit({ saveNow: true });
+    },
+    mergeTasks: async (p, s, op) => {
+      const ids = Array.isArray(p?.ids) ? p.ids.map(x => String(x || '').trim()).filter(Boolean) : [];
+      const isRunning = (t) => {
+        if (!t) return false;
+        if (K.office.runs.has(t.id)) return true;
+        if (t.normalChatId && K.normalChat?.runs?.has(t.normalChatId)) {
+          const nc = (s.normalChats || []).find(c => c.id === t.normalChatId);
+          if (nc?.messages?.some(m => m.running && m.kanbanTaskId === t.id)) return true;
+        }
+        return false;
+      };
+      const validStatuses = allStatusesFor(s, K.statuses);
+      const res = mergeTaskCards(s.tasks, ids, {
+        title: K.str(p?.title, 240),
+        status: validStatuses.includes(p?.status) ? p.status : '',
+        keepOriginals: Boolean(p?.keepOriginals),
+        isRunning,
+        makeId: () => randomUUID()
+      });
+      for (const t of res.removed) K.clearQuota(t);
+      s.tasks = res.tasks;
+      if (res.removedIds.size && Array.isArray(s.roomMessages)) {
+        s.roomMessages = s.roomMessages.filter(m => !res.removedIds.has(m?.taskId));
+      }
+      const state = commit({ saveNow: true });
+      return { state, mergedId: res.merged.id, mergedCount: res.mergedCount, skippedRunning: res.skippedRunning };
     },
     saveTaskMarkdown: async (p, s, op) => {
       {
@@ -106,6 +463,17 @@ function create(K) {
     },
     taskMarkdownStatus: async (p, s, op) => {
       return kanbanTransfer.resolveMarkdownStatus(K.root(), K.str(p?.path, 500));
+    },
+    deleteTaskMarkdown: async (p, s, op) => {
+      const t = p?.id ? s.tasks.find(x => x.id === p.id) : null;
+      const targetPath = K.str(p?.path || t?.markdownPath, 500);
+      const res = kanbanTransfer.deleteTaskMarkdown(K.root(), targetPath);
+      if (t && t.markdownPath) {
+        t.markdownPath = '';
+        K.save();
+        K.changed();
+      }
+      return res;
     },
     revealProjectFile: async (p, s, op) => {
       {
@@ -154,51 +522,311 @@ function create(K) {
     desktopAppsStatus: async (p, s, op) => {
       return kanbanTransfer.detectDesktopApps();
     },
+    kanbanMcpStatus: async (p, s, op) => {
+      const targets = kanbanMcpTargets().map(readKanbanMcpTargetStatus);
+      return {
+        bridgeRunning: Boolean(K.mcpBridge?.port),
+        scriptPath: KANBAN_MCP_SCRIPT,
+        targets
+      };
+    },
+    installKanbanMcp: async (p, s, op) => {
+      const key = K.str(p?.target, 40);
+      const all = kanbanMcpTargets();
+      const picked = key && key !== 'all'
+        ? all.filter(t => t.key === key)
+        : all.filter(t => readKanbanMcpTargetStatus(t).available);
+      if (!picked.length) throw Error('Kurulacak uygun hedef yapılandırma klasörü bulunamadı.');
+      const results = [];
+      for (const target of picked) {
+        results.push(installKanbanMcpTarget(target));
+      }
+      return {
+        ok: true,
+        installed: results,
+        targets: kanbanMcpTargets().map(readKanbanMcpTargetStatus),
+        message: results.length === 1
+          ? `${results[0].label} için Katman Kanban MCP bağlandı (uygulamayı yeniden başlatınca aktif olur).`
+          : `${results.length} hedef için Katman Kanban MCP bağlandı (${results.map(r => r.label).join(', ')}).`
+      };
+    },
+    taskMarkExternalDone: async (p, s, op) => {
+      const task = s.tasks.find(x => x.id === K.required(p?.id, 80));
+      if (!task) throw Error('Kanban kartı bulunamadı.');
+      const nextStatus = p?.status === 'Kontrol' ? 'Kontrol' : 'Bitti';
+      task.status = nextStatus;
+      if (task.externalRun && typeof task.externalRun === 'object') {
+        task.externalRun.completedAt = Date.now();
+        task.externalRun.completedBy = 'user';
+      }
+      return commit({ saveNow: true });
+    },
+    sendTaskToProject: async (p, s, op) => {
+      const targetId = K.str(p?.projectId, 80);
+      const targetFolderReq = K.str(p?.folder, 1000);
+      const projects = Array.isArray(K.preferences?.projects) ? K.preferences.projects : [];
+      const proj = targetId
+        ? projects.find(x => x.id === targetId)
+        : projects.find(x => x.folder && x.folder.toLowerCase() === targetFolderReq.toLowerCase());
+      if (!proj || !proj.folder) throw Error('Hedef proje bulunamadı.');
+      const curRoot = path.resolve(K.root()).toLowerCase();
+      const dstRoot = path.resolve(proj.folder).toLowerCase();
+      if (curRoot === dstRoot) throw Error('Kart zaten bu projede açık.');
+      if (!fs.existsSync(proj.folder)) throw Error('Hedef proje klasörü diskte bulunamadı: ' + proj.folder);
+
+      const files = (Array.isArray(p?.files) ? p.files : [])
+        .filter(f => typeof f?.path === 'string' && path.dirname(path.resolve(f.path)) === K.attachDir() && fs.existsSync(f.path))
+        .map(f => ({ path: f.path, name: path.basename(f.path).slice(37), size: fs.statSync(f.path).size }));
+      const description = K.str(p?.description, 40000);
+      if (!description && !files.length) throw Error('Gönderilecek görev metni veya ek boş.');
+      const title = K.str(p?.title, 240) || (description ? description.split('\n')[0].trim().slice(0, 100) : (files[0]?.name || 'Görev'));
+      const status = K.statuses.includes(p?.status) ? p.status : 'Yapılacak';
+      const curProjName = projects.find(x => x.folder && path.resolve(x.folder).toLowerCase() === curRoot)?.name || path.basename(K.root());
+
+      const created = transferTaskToProjectStore({
+        storeDir: K.base,
+        targetFolder: proj.folder,
+        taskData: {
+          title,
+          description: description || title,
+          files,
+          plan: Boolean(p?.plan),
+          status,
+          fromProject: curProjName
+        }
+      });
+
+      let moved = false;
+      const sourceId = K.str(p?.id, 80);
+      if (p?.removeFromCurrent && sourceId) {
+        const old = s.tasks.find(x => x.id === sourceId);
+        const normalRunning = Boolean(old?.normalChatId && K.normalChat?.runs?.has(old.normalChatId) && (s.normalChats || []).find(c => c.id === old.normalChatId)?.messages?.some(m => m.running && m.kanbanTaskId === old.id));
+        if (old && !K.office.runs.has(old.id) && !normalRunning) {
+          K.clearQuota(old);
+          s.tasks = s.tasks.filter(x => x.id !== sourceId);
+          if (Array.isArray(s.roomMessages)) s.roomMessages = s.roomMessages.filter(m => m?.taskId !== sourceId);
+          K.save();
+          K.changed();
+          moved = true;
+        }
+      }
+
+      const projLabel = proj.name || path.basename(proj.folder);
+      return {
+        ok: true,
+        taskId: created.id,
+        targetProject: projLabel,
+        targetFolder: proj.folder,
+        status: created.status,
+        moved,
+        message: moved
+          ? `Kart "${projLabel}" projesinin "${created.status}" sütununa taşındı.`
+          : `Kart "${projLabel}" projesinin "${created.status}" sütununa gönderildi.`
+      };
+    },
+    sendTasksToProject: async (p, s, op) => {
+      const ids = [...new Set((Array.isArray(p?.ids) ? p.ids : []).map(x => String(x || '').trim()).filter(Boolean))];
+      if (!ids.length) throw Error('Gönderilecek en az bir kart seçmelisin.');
+      const targetId = K.str(p?.projectId, 80);
+      const targetFolderReq = K.str(p?.folder, 1000);
+      const projects = Array.isArray(K.preferences?.projects) ? K.preferences.projects : [];
+      const proj = targetId
+        ? projects.find(x => x.id === targetId)
+        : projects.find(x => x.folder && x.folder.toLowerCase() === targetFolderReq.toLowerCase());
+      if (!proj || !proj.folder) throw Error('Hedef proje bulunamadı.');
+      const curRoot = path.resolve(K.root()).toLowerCase();
+      const dstRoot = path.resolve(proj.folder).toLowerCase();
+      if (curRoot === dstRoot) throw Error('Kartlar zaten bu projede açık.');
+      if (!fs.existsSync(proj.folder)) throw Error('Hedef proje klasörü diskte bulunamadı: ' + proj.folder);
+
+      const byId = new Map((s.tasks || []).map(t => [t.id, t]));
+      const picked = ids.map(id => byId.get(id)).filter(Boolean);
+      if (!picked.length) throw Error('Seçilen kartlar bulunamadı.');
+
+      const keepStatus = Boolean(p?.keepStatus);
+      const fixedStatus = K.statuses.includes(p?.status) ? p.status : 'Yapılacak';
+      const curProjName = projects.find(x => x.folder && path.resolve(x.folder).toLowerCase() === curRoot)?.name || path.basename(K.root());
+      const attachDir = K.attachDir();
+
+      const store = openStore(K.base, proj.folder);
+      const createdIds = [];
+      try {
+        const loaded = store.load();
+        const dstState = loaded && typeof loaded === 'object' ? loaded : { project: proj.folder, tasks: [] };
+        if (!Array.isArray(dstState.tasks)) dstState.tasks = [];
+        const baseNow = Date.now();
+        picked.forEach((t, idx) => {
+          const validFiles = (Array.isArray(t.files) ? t.files : [])
+            .filter(f => typeof f?.path === 'string' && path.dirname(path.resolve(f.path)) === attachDir && fs.existsSync(f.path))
+            .map(f => ({ path: f.path, name: f.name || path.basename(f.path).slice(37), size: fs.statSync(f.path).size }));
+          const st = keepStatus && K.statuses.includes(t.status) ? t.status : fixedStatus;
+          const newTask = {
+            id: randomUUID(),
+            session: '',
+            title: String(t.title || 'Görev').slice(0, 240),
+            description: String(t.description || t.title || '').slice(0, 40000),
+            files: validFiles,
+            folders: [],
+            markdownPath: '',
+            normalChatId: '',
+            plan: Boolean(t.plan),
+            depth: t.depth || 'dengeli',
+            goal: String(t.goal || '').slice(0, 2000),
+            status: st,
+            target: '',
+            created: baseNow + idx,
+            error: '',
+            fromProject: curProjName
+          };
+          dstState.tasks.push(newTask);
+          createdIds.push(newTask.id);
+        });
+        store.save(dstState);
+      } finally {
+        store.close();
+      }
+
+      let movedCount = 0;
+      let skippedRunningMove = 0;
+      if (p?.removeFromCurrent) {
+        const removableIds = new Set();
+        for (const t of picked) {
+          const normalRunning = Boolean(t.normalChatId && K.normalChat?.runs?.has(t.normalChatId) && (s.normalChats || []).find(c => c.id === t.normalChatId)?.messages?.some(m => m.running && m.kanbanTaskId === t.id));
+          if (K.office.runs.has(t.id) || normalRunning) {
+            skippedRunningMove++;
+            continue;
+          }
+          K.clearQuota(t);
+          removableIds.add(t.id);
+          movedCount++;
+        }
+        if (removableIds.size) {
+          s.tasks = s.tasks.filter(k => !removableIds.has(k.id));
+          if (Array.isArray(s.roomMessages)) s.roomMessages = s.roomMessages.filter(m => !removableIds.has(m?.taskId));
+          K.save();
+          K.changed();
+        }
+      }
+
+      return {
+        ok: true,
+        count: createdIds.length,
+        createdIds,
+        movedCount,
+        skippedRunningMove,
+        targetProjectId: proj.id || '',
+        targetProjectName: proj.name || path.basename(proj.folder),
+        targetFolder: proj.folder,
+        state: K.snapshot()
+      };
+    },
     sendToWarp: async (p, s, op) => {
-      return kanbanTransfer.sendToWarp({
-      targetId: K.str(p?.targetId, 80),
-      text: K.str(p?.text, 200000),
-      files: Array.isArray(p?.files) ? p.files : [],
-      folders: Array.isArray(p?.folders) ? p.folders : [],
-      markdownPath: K.str(p?.markdownPath, 500),
-      projectDir: K.root(),
-      submit: Boolean(p?.submit),
-      submitKey: p?.submitKey === 'ctrl-enter' ? 'ctrl-enter' : 'enter',
-      writeClipboard: v => clipboard.writeText(String(v || '')),
-      writeImageClipboard: fp => kanbanTransfer.writeImageToClipboardWin32(String(fp || ''))
-    });
+      const submit = Boolean(p?.submit);
+      const completeStatus = p?.completeStatus === 'Kontrol' ? 'Kontrol' : 'Bitti';
+      const mcpNotify = Boolean(p?.mcpNotify && submit);
+      const plannedTaskId = K.str(p?.taskId, 80) || (submit ? randomUUID() : '');
+      const rawText = K.str(p?.text, 200000);
+      const deliveryText = mcpNotify ? appendKanbanMcpTag(rawText, plannedTaskId, completeStatus) : rawText;
+      const res = await kanbanTransfer.sendToWarp({
+        targetId: K.str(p?.targetId, 80),
+        text: deliveryText,
+        files: Array.isArray(p?.files) ? p.files : [],
+        folders: Array.isArray(p?.folders) ? p.folders : [],
+        markdownPath: K.str(p?.markdownPath, 500),
+        projectDir: K.root(),
+        submit,
+        submitKey: p?.submitKey === 'ctrl-enter' ? 'ctrl-enter' : 'enter',
+        writeClipboard: v => clipboard.writeText(String(v || '')),
+        writeImageClipboard: fp => kanbanTransfer.writeImageToClipboardWin32(String(fp || ''))
+      });
+      if (res?.ok && res?.submitted) {
+        const task = ensureExternalTaskInProgress(s, { ...p, text: rawText }, {
+          app: 'warp',
+          label: 'Warp',
+          targetTitle: res.targetTitle || 'Warp',
+          viaMcp: mcpNotify,
+          completeStatus,
+          plannedTaskId
+        });
+        res.taskId = task.id;
+        res.taskStatus = task.status;
+        res.message = (res.message || 'Warp’a gönderildi.') + ' Kart "Yapılıyor" sütununa alındı.';
+      }
+      return res;
     },
     sendToAntigravity: async (p, s, op) => {
-      return kanbanTransfer.sendToAntigravity({
-      targetId: K.str(p?.targetId, 80),
-      title: K.str(p?.title, 240),
-      text: K.str(p?.text, 200000),
-      files: Array.isArray(p?.files) ? p.files : [],
-      folders: Array.isArray(p?.folders) ? p.folders : [],
-      markdownPath: K.str(p?.markdownPath, 500),
-      projectDir: K.root(),
-      newChat: Boolean(p?.newChat),
-      submit: Boolean(p?.submit),
-      writeClipboard: v => clipboard.writeText(String(v || '')),
-      writeImageClipboard: fp => kanbanTransfer.writeImageToClipboardWin32(String(fp || ''))
-    });
+      const submit = Boolean(p?.submit);
+      const completeStatus = p?.completeStatus === 'Kontrol' ? 'Kontrol' : 'Bitti';
+      const mcpNotify = Boolean(p?.mcpNotify && submit);
+      const plannedTaskId = K.str(p?.taskId, 80) || (submit ? randomUUID() : '');
+      const rawText = K.str(p?.text, 200000);
+      const deliveryText = mcpNotify ? appendKanbanMcpTag(rawText, plannedTaskId, completeStatus) : rawText;
+      const res = await kanbanTransfer.sendToAntigravity({
+        targetId: K.str(p?.targetId, 80),
+        title: K.str(p?.title, 240),
+        text: deliveryText,
+        files: Array.isArray(p?.files) ? p.files : [],
+        folders: Array.isArray(p?.folders) ? p.folders : [],
+        markdownPath: K.str(p?.markdownPath, 500),
+        projectDir: K.root(),
+        newChat: Boolean(p?.newChat),
+        submit,
+        writeClipboard: v => clipboard.writeText(String(v || '')),
+        writeImageClipboard: fp => kanbanTransfer.writeImageToClipboardWin32(String(fp || ''))
+      });
+      if (res?.ok && res?.submitted) {
+        const task = ensureExternalTaskInProgress(s, { ...p, text: rawText }, {
+          app: 'antigravity',
+          label: 'Antigravity',
+          targetTitle: res.targetTitle || 'Antigravity',
+          viaMcp: mcpNotify,
+          completeStatus,
+          plannedTaskId
+        });
+        res.taskId = task.id;
+        res.taskStatus = task.status;
+        res.message = (res.message || 'Antigravity’ye gönderildi.') + ' Kart "Yapılıyor" sütununa alındı.';
+      }
+      return res;
     },
     sendToDesktopApp: async (p, s, op) => {
-      return kanbanTransfer.sendToDesktopApp({
-      app: K.str(p?.app, 20),
-      mode: p?.mode === 'deeplink' ? 'deeplink' : 'paste',
-      title: K.str(p?.title, 240),
-      text: K.str(p?.text, 200000),
-      files: Array.isArray(p?.files) ? p.files : [],
-      folders: Array.isArray(p?.folders) ? p.folders : [],
-      markdownPath: K.str(p?.markdownPath, 500),
-      projectDir: K.root(),
-      newChat: Boolean(p?.newChat),
-      submit: Boolean(p?.submit),
-      writeClipboard: v => clipboard.writeText(String(v || '')),
-      writeImageClipboard: fp => kanbanTransfer.writeImageToClipboardWin32(String(fp || '')),
-      openExternal: u => shell.openExternal(u)
-    });
+      const appKey = K.str(p?.app, 20);
+      const appLabel = appKey === 'claude' ? 'Claude Desktop' : 'Codex';
+      const submit = Boolean(p?.submit);
+      const completeStatus = p?.completeStatus === 'Kontrol' ? 'Kontrol' : 'Bitti';
+      const mcpNotify = Boolean(p?.mcpNotify && submit && p?.mode !== 'deeplink');
+      const plannedTaskId = K.str(p?.taskId, 80) || (submit ? randomUUID() : '');
+      const rawText = K.str(p?.text, 200000);
+      const deliveryText = mcpNotify ? appendKanbanMcpTag(rawText, plannedTaskId, completeStatus) : rawText;
+      const res = await kanbanTransfer.sendToDesktopApp({
+        app: appKey,
+        mode: p?.mode === 'deeplink' ? 'deeplink' : 'paste',
+        title: K.str(p?.title, 240),
+        text: deliveryText,
+        files: Array.isArray(p?.files) ? p.files : [],
+        folders: Array.isArray(p?.folders) ? p.folders : [],
+        markdownPath: K.str(p?.markdownPath, 500),
+        projectDir: K.root(),
+        newChat: Boolean(p?.newChat),
+        submit,
+        writeClipboard: v => clipboard.writeText(String(v || '')),
+        writeImageClipboard: fp => kanbanTransfer.writeImageToClipboardWin32(String(fp || '')),
+        openExternal: u => shell.openExternal(u)
+      });
+      if (res?.ok && res?.submitted) {
+        const task = ensureExternalTaskInProgress(s, { ...p, text: rawText }, {
+          app: appKey || 'desktop',
+          label: appLabel,
+          targetTitle: res.targetTitle || appLabel,
+          viaMcp: mcpNotify,
+          completeStatus,
+          plannedTaskId
+        });
+        res.taskId = task.id;
+        res.taskStatus = task.status;
+        res.message = (res.message || `${appLabel}’a gönderildi.`) + ' Kart "Yapılıyor" sütununa alındı.';
+      }
+      return res;
     },
     sendToKatmanTerminal: async (p, s, op) => {
       {
@@ -251,9 +879,22 @@ function create(K) {
         pastedText = true;
       }
 
+      const targetTitle = term.label || term.engine || 'Katman Terminal';
+      const completeStatus = p?.completeStatus === 'Kontrol' ? 'Kontrol' : 'Bitti';
+      let linkedTask = null;
       if (p?.submit) {
         await sleepMs(200);
         if (!term.closed) {
+          linkedTask = ensureExternalTaskInProgress(s, { ...p, text: rawText }, {
+            app: 'katman-terminal',
+            label: 'Katman Terminal',
+            targetTitle,
+            terminalId: term.id,
+            viaMcp: false,
+            completeStatus
+          });
+          term.linkedTaskId = linkedTask.id;
+          term.linkedTaskCompleteStatus = completeStatus;
           if (term.engine) term.submittedAt = Date.now();
           term.p.write('\r');
         }
@@ -264,7 +905,6 @@ function create(K) {
       if (pastedText) parts.push('görev metni');
       const what = parts.length ? parts.join(' ve ') : 'Görev';
       const extra = others.length > 0 ? ` (${others.length} ek dosya yoluyla eklendi)` : '';
-      const targetTitle = term.label || term.engine || 'Katman Terminal';
       return {
         ok: true,
         pasted: pastedImages > 0 || pastedText,
@@ -273,25 +913,27 @@ function create(K) {
         pathFilesCount: others.length,
         submitted: Boolean(p?.submit),
         targetTitle,
+        taskId: linkedTask?.id || '',
+        taskStatus: linkedTask?.status || '',
         message: p?.submit
-          ? `${what} "${targetTitle}" terminaline doğrudan yapıştırıldı ve başlatıldı${extra}.`
+          ? `${what} "${targetTitle}" terminaline yapıştırıldı, başlatıldı ve kart "Yapılıyor" sütununa alındı${extra}.`
           : `${what} "${targetTitle}" terminaline doğrudan yapıştırıldı${extra}.`
       };
     }
     },
     deleteReports: async (p, s, op) => {
       {
-      if (p?.all) { s.reports = []; K.save(); return; }
+      if (p?.all) { s.reports = []; return commit({ saveNow: true }); }
       const ids = new Set((Array.isArray(p?.ids) ? p.ids : [p?.id]).filter(x => typeof x === 'string' && x));
       if (!ids.size) throw Error('Silinecek rapor seçilmedi.');
       s.reports = s.reports.filter(r => !ids.has(r.id));
-      K.save(); return;
+      return commit({ saveNow: true });
     }
     },
     deleteDecisions: async (p, s, op) => {
       {
       const isLive = d => K.office.questions.has(d.id) || K.office.reviews.has(d.id);
-      if (p?.all) { s.decisions = s.decisions.filter(isLive); K.save(); return; }
+      if (p?.all) { s.decisions = s.decisions.filter(isLive); return commit({ saveNow: true }); }
       const ids = new Set((Array.isArray(p?.ids) ? p.ids : [p?.id]).filter(x => typeof x === 'string' && x));
       if (!ids.size) throw Error('Silinecek karar seçilmedi.');
       if (ids.size === 1) {
@@ -299,7 +941,7 @@ function create(K) {
         if (only && isLive(only)) throw Error('Aktif görevde yanıt veya onay bekleyen karar silinemez.');
       }
       s.decisions = s.decisions.filter(d => !ids.has(d.id) || isLive(d));
-      K.save(); return;
+      return commit({ saveNow: true });
     }
     },
     deleteFeed: async (p, s, op) => {
@@ -308,12 +950,12 @@ function create(K) {
       const types = Array.isArray(p?.types) && p.types.length ? new Set(p.types.filter(x => typeof x === 'string')) : null;
       if (p?.all) {
         s.feed = types ? s.feed.filter(e => !types.has(e.type)) : [];
-        K.save(); return;
+        return commit({ saveNow: true });
       }
       const ids = new Set((Array.isArray(p?.ids) ? p.ids : [p?.id]).filter(x => typeof x === 'string' && x));
       if (!ids.size) throw Error('Silinecek kayıt seçilmedi.');
       s.feed = s.feed.filter(e => !ids.has(feedKey(e)));
-      K.save(); return;
+      return commit({ saveNow: true });
     }
     },
     previewAttachment: async (p, s, op) => {
@@ -326,7 +968,8 @@ function create(K) {
       const description = K.str(p.description, 40000), title = K.str(p.title, 240) || K.required(description, 100).split('\n')[0];
       const folders = [...new Set((Array.isArray(p.folders) ? p.folders : []).map(v => { const dir = K.inside(v); if (!fs.statSync(dir).isDirectory()) throw Error('Klasör bulunamadı.'); return path.relative(K.root(), dir) || '.' }))];
       const session = p.session || old?.session || ''; if (session && !(old?.session === session && old.target === p.target) && !s.sessions.some(v => v.id === session && v.target === p.target)) throw Error('Oturum hedefi geçersiz.');
-      const task = { id: old?.id || randomUUID(), session, title, description, files, folders, markdownPath: K.str(p.markdownPath ?? old?.markdownPath, 500), normalChatId: K.str(p.normalChatId ?? old?.normalChatId, 80), approval: ['read', 'write', 'full'].includes(p.approval) ? p.approval : old?.approval, autoHandoff: typeof p.autoHandoff === 'boolean' ? p.autoHandoff : old?.autoHandoff, autoApprove: typeof p.autoApprove === 'boolean' ? p.autoApprove : old?.autoApprove, plan: !!p.plan, depth: ['hızlı', 'dengeli', 'derin'].includes(p.depth) ? p.depth : (old?.depth || 'dengeli'), goal: K.str(p.goal, 2000), status: K.statuses.includes(p.status) ? p.status : 'Yapılacak', target: K.str(p.target, 80), created: old?.created || Date.now(), error: old?.error || '' };
+      const validStatuses = allStatusesFor(s, K.statuses);
+      const task = { id: old?.id || randomUUID(), session, title, description, files, folders, markdownPath: K.str(p.markdownPath ?? old?.markdownPath, 500), normalChatId: K.str(p.normalChatId ?? old?.normalChatId, 80), approval: ['read', 'write', 'full'].includes(p.approval) ? p.approval : old?.approval, autoHandoff: typeof p.autoHandoff === 'boolean' ? p.autoHandoff : old?.autoHandoff, autoApprove: typeof p.autoApprove === 'boolean' ? p.autoApprove : old?.autoApprove, plan: !!p.plan, depth: ['hızlı', 'dengeli', 'derin'].includes(p.depth) ? p.depth : (old?.depth || 'dengeli'), goal: K.str(p.goal, 2000), status: validStatuses.includes(p.status) ? p.status : 'Yapılacak', target: K.str(p.target, 80), created: old?.created || Date.now(), error: old?.error || '', ...(old?.pinned ? { pinned: true } : {}), ...(Number.isFinite(old?.boardOrder) ? { boardOrder: old.boardOrder } : {}), ...(old?.groupId ? { groupId: old.groupId } : {}), ...(old?.externalRun ? { externalRun: old.externalRun } : {}), ...(old?.fromProject ? { fromProject: old.fromProject } : {}), ...(old?.autopilot ? { autopilot: old.autopilot } : {}) };
       const responder = K.str(p.responder, 80); if (responder && responder !== task.target) { if (!s.agents.some(a => a.id === task.target)) throw Error('Ajan değiştirme yalnız bireysel sohbette yapılabilir.'); if (!s.agents.some(a => a.id === responder && a.enabled)) throw Error('Seçilen ajan bulunamadı veya kapalı.'); task.responder = responder }
       const mention = K.str(p.mention, 80); if (mention) { const team = s.teams.find(t => t.id === task.target); if (!team) throw Error('Üye etiketi yalnız takım sohbetinde kullanılabilir.'); if (!team.members.includes(mention) || team.paused?.includes(mention) || !s.agents.some(a => a.id === mention && a.enabled)) throw Error('Etiketlenen üye takımda değil veya kapalı.'); task.mention = mention; if (p.soloConsult === true) task.soloConsult = true }
       if (p.run) {
@@ -390,7 +1033,10 @@ function create(K) {
         status: 'Yapılacak',
         target: '',
         created: old?.created || Date.now(),
-        error: ''
+        error: '',
+        ...(old?.pinned ? { pinned: true } : {}),
+        ...(Number.isFinite(old?.boardOrder) ? { boardOrder: old.boardOrder } : {}),
+        ...(old?.autopilot ? { autopilot: old.autopilot } : {})
       };
       if (kind === 'normal') {
         let chat = reqSession && reqSession !== '__new__' ? K.normalChat.list().find(c => c.id === reqSession) : null;
@@ -398,6 +1044,7 @@ function create(K) {
           chat = K.normalChat.create({
             engine: K.str(p.engine, 40) || undefined,
             model: K.str(p.model, 200) || undefined,
+            effort: K.str(p.effort, 40) || undefined,
             title: title.slice(0, 80)
           }, K.preferences.normalChatDefaults || {});
         }
@@ -463,18 +1110,61 @@ function create(K) {
       K.changed(); return task.id
     }
     },
+    pinTask: async (p, s, op) => {
+      {
+        const t = s.tasks.find(x => x.id === p?.id);
+        if (!t) throw Error('Kart bulunamadı.');
+        t.pinned = !t.pinned;
+        const laneItems = sortLaneTasks(s.tasks, t.status);
+        laneItems.forEach((item, idx) => { item.boardOrder = idx; });
+        return commit({ saveNow: true });
+      }
+    },
     move: async (p, s, op) => {
-      { const t = s.tasks.find(t => t.id === p.id); if (!t || K.office.runs.has(t.id) || !K.statuses.includes(p.status)) throw Error('Kart taşınamadı.'); t.status = p.status; return; }
+      {
+        const t = s.tasks.find(t => t.id === p.id);
+        const validStatuses = allStatusesFor(s, K.statuses);
+        if (!t || K.office.runs.has(t.id) || !validStatuses.includes(p.status)) throw Error('Kart taşınamadı.');
+        const targetId = typeof p.targetId === 'string' && p.targetId !== t.id ? p.targetId : '';
+        const position = p.position === 'after' ? 'after' : 'before';
+        const statusChanged = t.status !== p.status;
+        t.status = p.status;
+        if (typeof p.groupId === 'string') {
+          const nextGid = p.groupId.trim();
+          if (!nextGid) delete t.groupId;
+          else if ((s.taskGroups || []).some(g => g && g.id === nextGid)) t.groupId = nextGid;
+        }
+        const laneList = sortLaneTasks(s.tasks, p.status).filter(x => x.id !== t.id);
+        if (targetId) {
+          const targetIdx = laneList.findIndex(x => x.id === targetId);
+          if (targetIdx >= 0) {
+            const targetCard = laneList[targetIdx];
+            t.pinned = Boolean(targetCard.pinned);
+            const insertAt = position === 'after' ? targetIdx + 1 : targetIdx;
+            laneList.splice(insertAt, 0, t);
+          } else {
+            laneList.unshift(t);
+          }
+        } else if (statusChanged) {
+          const firstUnpinned = laneList.findIndex(x => !x.pinned);
+          const insertAt = t.pinned ? 0 : (firstUnpinned < 0 ? laneList.length : firstUnpinned);
+          laneList.splice(insertAt, 0, t);
+        } else {
+          laneList.push(t);
+        }
+        laneList.forEach((item, idx) => { item.boardOrder = idx; });
+        return commit({ saveNow: true });
+      }
     },
     run: async (p, s, op) => {
-      { const t = s.tasks.find(t => t.id === p.id); if (!t) throw Error('Kart bulunamadı.'); K.runTask(t, p.target || t.target); return; }
+      { const t = s.tasks.find(t => t.id === p.id); if (!t) throw Error('Kart bulunamadı.'); K.runTask(t, p.target || t.target); return commit(); }
     },
     recover: async (p, s, op) => {
       {
       // Startup offer for tasks cut off by a crash/close: resume all or dismiss.
       const list = s.tasks.filter(t => t.interrupted && t.status === 'Beklemede' && !K.office.runs.has(t.id));
       for (const t of list) { delete t.interrupted; if (p.mode === 'all' && t.target) K.runTask(t, t.target, { resume: true }) }
-      return;
+      return commit();
     }
     },
     resume: async (p, s, op) => {
@@ -485,26 +1175,26 @@ function create(K) {
       if (K.office.runs.has(t.id)) throw Error('Kart zaten çalışıyor.');
       const blocker = K.office.workdirBlocker(t, t.target);
       if (blocker) throw Error(`Ortak klasörde başka bir oturum yazıyor (${blocker.holderSession}). O işlem bitince devam edebilir veya oturumu yalıtabilirsin.`);
-      delete t.interrupted; K.clearQuota(t); K.runTask(t, t.target, { resume: true }); return;
+      delete t.interrupted; K.clearQuota(t); K.runTask(t, t.target, { resume: true }); return commit();
     }
     },
     quotaCancel: async (p, s, op) => {
-      { const t = s.tasks.find(t => t.id === K.required(p.id, 80)); if (!t?.quotaWait) throw Error('Kota bekleyen görev bulunamadı.'); K.clearQuota(t); t.error = 'Kota beklemesi iptal edildi. ' + t.error.slice(0, 300); K.drainQueue(); return; }
+      { const t = s.tasks.find(t => t.id === K.required(p.id, 80)); if (!t?.quotaWait) throw Error('Kota bekleyen görev bulunamadı.'); K.clearQuota(t); t.error = 'Kota beklemesi iptal edildi. ' + t.error.slice(0, 300); K.drainQueue(); return commit(); }
     },
     stop: async (p, s, op) => {
-      K.office.runs.get(p.id)?.ctl.abort(); return;
+      K.office.runs.get(p.id)?.ctl.abort(); return commit();
     },
     taskSteer: async (p, s, op) => {
       return K.office.steerTask(K.required(p.task, 80), K.required(p.text, 1000));
     },
     leaderNote: async (p, s, op) => {
-      K.office.leaderNote(K.required(p.task, 80), K.required(p.text, 1000)); return;
+      K.office.leaderNote(K.required(p.task, 80), K.required(p.text, 1000)); return commit();
     },
     jobControl: async (p, s, op) => {
-      K.office.jobControl(K.required(p.task, 80), K.required(p.job, 80), K.required(p.action, 10)); return;
+      K.office.jobControl(K.required(p.task, 80), K.required(p.job, 80), K.required(p.action, 10)); return commit();
     },
     unqueue: async (p, s, op) => {
-      { const t = s.tasks.find(t => t.id === p.id); if (!t?.queued || K.office.runs.has(t.id)) throw Error('Sırada bekleyen mesaj bulunamadı.'); s.tasks = s.tasks.filter(k => k.id !== t.id); return; }
+      { const t = s.tasks.find(t => t.id === p.id); if (!t?.queued || K.office.runs.has(t.id)) throw Error('Sırada bekleyen mesaj bulunamadı.'); s.tasks = s.tasks.filter(k => k.id !== t.id); return commit(); }
     },
     queueMove: async (p, s, op) => {
       {
@@ -519,7 +1209,7 @@ function create(K) {
         group[nextIdx].queued = tmp;
         if (group[idx].queued === group[nextIdx].queued) group[nextIdx].queued += 1;
       }
-      return;
+      return commit();
     }
     },
     queueSendNow: async (p, s, op) => {
@@ -536,11 +1226,11 @@ function create(K) {
       } else {
         K.drainQueue();
       }
-      return;
+      return commit();
     }
     },
     answer: async (p, s, op) => {
-      K.office.answer(p.id, K.required(p.text, 10000)); return;
+      K.office.answer(p.id, K.required(p.text, 10000)); return commit();
     },
     delegateQuestion: async (p, s, op) => {
       {
@@ -548,14 +1238,14 @@ function create(K) {
       const key = K.required(p.id, 80), run = K.office.delegateQuestion(key);
       if (s.decisions.find(d => d.id === key)?.status === 'Lider karar veriyor') run.catch(() => {});
       else await run;
-      return;
+      return commit();
     }
     },
     planReview: async (p, s, op) => {
       {
       const d = s.decisions.find(d => d.id === p.decision && d.kind === 'plan'); if (!d || d.task !== p.task) throw Error('Onay bekleyen plan bulunamadı.');
       const jobs = p.action === 'edit' ? (Array.isArray(p.jobs) ? p.jobs.slice(0, 30) : []).map(j => ({ id: K.required(j?.id, 40), agent: K.required(j?.agent, 80), task: K.required(j?.task, 4000), after: (Array.isArray(j?.after) ? j.after : []).slice(0, 30).map(k => K.required(k, 40)) })) : undefined;
-      K.office.planReview(d.id, p.action, jobs, K.str(p.note, 4000)); return;
+      K.office.planReview(d.id, p.action, jobs, K.str(p.note, 4000)); return commit();
     }
     },
     diffReviewGet: async (p, s, op) => {
@@ -606,6 +1296,142 @@ function create(K) {
       K.save(); K.changed();
       return card;
     },
+    laneAdd: async (p, s, op) => {
+      s.customLanes = Array.isArray(s.customLanes) ? s.customLanes : [];
+      if (s.customLanes.length >= MAX_CUSTOM_LANES) throw Error(`En fazla ${MAX_CUSTOM_LANES} özel sütun eklenebilir.`);
+      const name = normalizeLaneName(p?.name);
+      if (!name) throw Error('Sütun adı boş olamaz.');
+      const lower = name.toLocaleLowerCase('tr');
+      if (allStatusesFor(s, K.statuses).some(x => x.toLocaleLowerCase('tr') === lower)) {
+        throw Error('Bu adda bir sütun zaten var.');
+      }
+      const color = typeof p?.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(p.color)
+        ? p.color
+        : LANE_COLORS[s.customLanes.length % LANE_COLORS.length];
+      s.customLanes.push({ id: 'lane-' + randomUUID().slice(0, 8), name, color });
+      return commit({ saveNow: true });
+    },
+    laneRename: async (p, s, op) => {
+      s.customLanes = Array.isArray(s.customLanes) ? s.customLanes : [];
+      const lane = s.customLanes.find(l => l.id === K.required(p?.id, 60));
+      if (!lane) throw Error('Özel sütun bulunamadı (sabit sütunlar yeniden adlandırılamaz).');
+      const nextName = normalizeLaneName(p?.name);
+      if (!nextName) throw Error('Sütun adı boş olamaz.');
+      const lower = nextName.toLocaleLowerCase('tr');
+      const dup = allStatusesFor(s, K.statuses).some(x => x !== lane.name && x.toLocaleLowerCase('tr') === lower);
+      if (dup) throw Error('Bu adda başka bir sütun zaten var.');
+      const oldName = lane.name;
+      lane.name = nextName;
+      if (typeof p?.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(p.color)) lane.color = p.color;
+      if (oldName !== nextName) {
+        for (const t of s.tasks || []) {
+          if (t && t.status === oldName) t.status = nextName;
+        }
+      }
+      return commit({ saveNow: true });
+    },
+    laneDelete: async (p, s, op) => {
+      s.customLanes = Array.isArray(s.customLanes) ? s.customLanes : [];
+      const idx = s.customLanes.findIndex(l => l.id === K.required(p?.id, 60));
+      if (idx < 0) throw Error('Özel sütun bulunamadı (sabit sütunlar silinemez).');
+      const [removed] = s.customLanes.splice(idx, 1);
+      for (const t of s.tasks || []) {
+        if (t && t.status === removed.name) t.status = 'Yapılacak';
+      }
+      return commit({ saveNow: true });
+    },
+    laneReorder: async (p, s, op) => {
+      s.customLanes = Array.isArray(s.customLanes) ? s.customLanes : [];
+      const idx = s.customLanes.findIndex(l => l.id === K.required(p?.id, 60));
+      if (idx < 0) throw Error('Özel sütun bulunamadı.');
+      if (p?.dir === 'left' || p?.dir === 'right') {
+        const nextIdx = p.dir === 'left' ? idx - 1 : idx + 1;
+        if (nextIdx >= 0 && nextIdx < s.customLanes.length) {
+          const [item] = s.customLanes.splice(idx, 1);
+          s.customLanes.splice(nextIdx, 0, item);
+        }
+        return commit({ saveNow: true });
+      }
+      const targetId = K.str(p?.targetId, 60);
+      if (targetId && targetId !== s.customLanes[idx].id) {
+        const [item] = s.customLanes.splice(idx, 1);
+        const tIdx = s.customLanes.findIndex(l => l.id === targetId);
+        if (tIdx >= 0) {
+          const insertAt = p?.position === 'after' ? tIdx + 1 : tIdx;
+          s.customLanes.splice(insertAt, 0, item);
+        } else {
+          s.customLanes.push(item);
+        }
+      }
+      return commit({ saveNow: true });
+    },
+    taskGroupCreate: async (p, s, op) => {
+      const validStatuses = allStatusesFor(s, K.statuses);
+      const lane = validStatuses.includes(p?.lane) ? p.lane : 'Yapılacak';
+      const { group, assigned } = createTaskGroup(s, {
+        name: p?.name,
+        color: p?.color,
+        lane,
+        taskIds: Array.isArray(p?.taskIds) ? p.taskIds : []
+      });
+      const state = commit({ saveNow: true });
+      return { state, group, assigned };
+    },
+    taskGroupRename: async (p, s, op) => {
+      const group = renameTaskGroup(s, { id: p?.id, name: p?.name, color: p?.color });
+      const state = commit({ saveNow: true });
+      return { state, group };
+    },
+    taskGroupDelete: async (p, s, op) => {
+      const res = deleteTaskGroup(s, { id: p?.id });
+      const state = commit({ saveNow: true });
+      return { state, ...res };
+    },
+    taskGroupToggle: async (p, s, op) => {
+      const group = toggleTaskGroup(s, { id: p?.id, lane: p?.lane });
+      const state = commit({ saveNow: true });
+      return { state, group };
+    },
+    taskGroupAssign: async (p, s, op) => {
+      const res = assignTasksToGroup(s, { ids: Array.isArray(p?.ids) ? p.ids : [p?.id], groupId: p?.groupId });
+      const state = commit({ saveNow: true });
+      return { state, ...res };
+    },
+    boardAutopilot: async (p, s, op) => {
+      const ap = K.boardAutopilot;
+      if (!ap) throw Error('Otonom planlayıcı henüz hazır değil.');
+      const sub = String(p?.op || 'status');
+      if (sub === 'status') return ap.status();
+      if (sub === 'configureTask') {
+        const cfg = ap.configureTask(K.required(p?.taskId, 80), p?.config || {});
+        return { config: cfg, status: ap.status(), state: K.snapshot() };
+      }
+      if (sub === 'applyDefaults') {
+        const res = ap.applyDefaultsToTodo(p?.config || {}, { onlyUnconfigured: Boolean(p?.onlyUnconfigured) });
+        return { ...res, status: ap.status(), state: K.snapshot() };
+      }
+      if (sub === 'start') {
+        const st = ap.start({ onError: p?.onError });
+        return { status: st, state: K.snapshot() };
+      }
+      if (sub === 'pause') {
+        const st = ap.pause();
+        return { status: st, state: K.snapshot() };
+      }
+      if (sub === 'resume') {
+        const st = ap.resume();
+        return { status: st, state: K.snapshot() };
+      }
+      if (sub === 'stop') {
+        const st = ap.stop();
+        return { status: st, state: K.snapshot() };
+      }
+      if (sub === 'setOnError') {
+        const st = ap.setOnError(p?.onError);
+        return { status: st, state: K.snapshot() };
+      }
+      throw Error('Geçersiz otonom işlem.');
+    },
     decisionCardApply: async (p, s, op) => {
       const dc = require('../decision-cards.cjs');
       const card = (s.decisionCards || []).find(c => c.id === K.required(p.id, 40));
@@ -629,4 +1455,130 @@ function create(K) {
   return ops;
 }
 
-module.exports = { create };
+function cardBlockText(t) {
+  const title = String(t?.title || '').trim();
+  const desc = String(t?.description || '').trim();
+  if (!desc) return title;
+  if (!title) return desc;
+  const lowTitle = title.toLocaleLowerCase('tr');
+  const lowDesc = desc.toLocaleLowerCase('tr');
+  if (lowDesc === lowTitle || lowDesc.startsWith(lowTitle + '\n') || lowDesc.startsWith(lowTitle + ' —') || lowDesc.startsWith(lowTitle + ':')) {
+    return desc;
+  }
+  return `${title}\n${desc}`;
+}
+
+function mergeTaskCards(tasks, ids, opts = {}) {
+  const list = Array.isArray(tasks) ? tasks : [];
+  const uniqueIds = [...new Set((Array.isArray(ids) ? ids : []).map(x => String(x || '').trim()).filter(Boolean))];
+  if (uniqueIds.length < 2) throw Error('Birleştirmek için en az 2 kart seçmelisin.');
+  const byId = new Map(list.map(t => [t.id, t]));
+  const isRunning = typeof opts.isRunning === 'function' ? opts.isRunning : () => false;
+  const picked = [];
+  let skippedRunning = 0;
+  for (const id of uniqueIds) {
+    const t = byId.get(id);
+    if (!t) continue;
+    if (isRunning(t)) { skippedRunning++; continue; }
+    picked.push(t);
+  }
+  if (picked.length < 2) {
+    throw Error(skippedRunning > 0
+      ? 'Çalışan kartlar birleştirilemez. Birleştirmek için en az 2 durgun kart seç.'
+      : 'Birleştirmek için en az 2 geçerli kart bulunamadı.');
+  }
+  const first = picked[0];
+  const mergedDescription = picked.map(cardBlockText).filter(Boolean).join('\n\n').slice(0, 120000);
+  const customTitle = String(opts.title || '').trim().slice(0, 240);
+  const mergedTitle = customTitle || String(first.title || '').trim() || `Birleşik görev (${picked.length} kart)`;
+  const mergedStatus = String(opts.status || '').trim() || first.status || 'Yapılacak';
+
+  // Tüm görseller ve ek dosyalar seçim sırasıyla, yol bazlı tekilleştirilerek birleştirilir.
+  const files = [];
+  const seenFiles = new Set();
+  for (const t of picked) {
+    for (const f of (Array.isArray(t.files) ? t.files : [])) {
+      const key = String(f?.path || f?.name || '').trim();
+      if (!key || seenFiles.has(key)) continue;
+      seenFiles.add(key);
+      files.push({ ...f });
+    }
+  }
+
+  // Klasörler seçim sırasıyla tekilleştirilir.
+  const folders = [];
+  const seenFolders = new Set();
+  for (const t of picked) {
+    for (const dir of (Array.isArray(t.folders) ? t.folders : [])) {
+      const key = String(dir || '').trim();
+      if (!key || seenFolders.has(key)) continue;
+      seenFolders.add(key);
+      folders.push(key);
+    }
+  }
+
+  const goals = [...new Set(picked.map(t => String(t.goal || '').trim()).filter(Boolean))];
+  const mergedGoal = goals.join('\n\n').slice(0, 4000);
+  const anyPinned = picked.some(t => Boolean(t.pinned));
+  const keepOriginals = Boolean(opts.keepOriginals);
+  const makeId = typeof opts.makeId === 'function' ? opts.makeId : () => randomUUID();
+
+  const merged = {
+    id: makeId(),
+    session: '',
+    title: mergedTitle,
+    description: mergedDescription,
+    files,
+    folders,
+    markdownPath: '',
+    normalChatId: '',
+    approval: first.approval,
+    autoHandoff: first.autoHandoff,
+    autoApprove: first.autoApprove,
+    plan: picked.some(t => Boolean(t.plan)),
+    depth: first.depth || 'dengeli',
+    goal: mergedGoal,
+    status: mergedStatus,
+    target: '',
+    created: Date.now(),
+    error: '',
+    ...(anyPinned ? { pinned: true } : {}),
+    ...(Number.isFinite(first.boardOrder) ? { boardOrder: first.boardOrder } : {})
+  };
+
+  if (keepOriginals) {
+    return {
+      merged,
+      tasks: [...list, merged],
+      removed: [],
+      removedIds: new Set(),
+      mergedCount: picked.length,
+      skippedRunning
+    };
+  }
+
+  const removedIds = new Set(picked.map(t => t.id));
+  const firstIdx = list.findIndex(t => t.id === first.id);
+  const nextTasks = [];
+  let inserted = false;
+  for (let i = 0; i < list.length; i++) {
+    const t = list[i];
+    if (i === firstIdx && !inserted) {
+      nextTasks.push(merged);
+      inserted = true;
+    }
+    if (!removedIds.has(t.id)) nextTasks.push(t);
+  }
+  if (!inserted) nextTasks.push(merged);
+
+  return {
+    merged,
+    tasks: nextTasks,
+    removed: picked,
+    removedIds,
+    mergedCount: picked.length,
+    skippedRunning
+  };
+}
+
+module.exports = { create, sortLaneTasks, appendKanbanMcpTag, kanbanMcpTargets, readKanbanMcpTargetStatus, installKanbanMcpTarget, transferTaskToProjectStore, allStatusesFor, LANE_COLORS, mergeTaskCards, createTaskGroup, renameTaskGroup, deleteTaskGroup, toggleTaskGroup, assignTasksToGroup };

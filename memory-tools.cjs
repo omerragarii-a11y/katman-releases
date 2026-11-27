@@ -23,8 +23,8 @@ const TOKEN_OPTIMIZER_RULES = `# Model Routing & Token Optimization
 
 ## Quick Model Map
 - Okuma/arama için hafif ve hızlı araçları kullan; geniş dosya okumalarını minimize et.
-- Önce hafıza, kod grafiği (CodeGraph / Codebase Memory / Graft) ile hedef sembolleri bul, sonra yalnız ilgili satır aralığını oku.
-- Aynı dosyayı değişmeden tekrar okuma; bağımsız araç çağrılarını paralel çalıştır.
+- Mimari sorularda önce Graphify raporuna, sembol/çağrı yolu sorgularında tek bir kod grafiği aracına (CodeGraph, Codebase Memory veya Graft) başvur; aynı soruyu birden fazla indeks aracına tekrar sorma.
+- Hedef sembolü bulduktan sonra yalnız ilgili satır aralığını oku; aynı dosyayı değişmeden tekrar okuma ve bağımsız çağrıları paralel çalıştır.
 - Gereksiz selamlama, dolgu ve tekrar özetlerden kaçın; yanıtları teknik doğrulukla kısa tut.`;
 
 const RTK_RULE_BLOCK = `# RTK (Token-Saving CLI Proxy)
@@ -362,7 +362,8 @@ function mcpCommands(k, loc) {
 }
 
 function guide(root) {
-  return list(root).filter(t => t.linked && t.available).map(t => {
+  const active = list(root).filter(t => t.linked && t.available);
+  const lines = active.map(t => {
     const artifact = artifacts(root, t.id);
     if (t.hasGraph) return t.id + ': start with ' + path.relative(root, artifact.report) + '; graph JSON: ' + t.artifact;
     if (t.id === 'rtk') return 'RTK: for supported read-only terminal commands, prefix the command with the detected executable ' + JSON.stringify(t.path);
@@ -371,6 +372,11 @@ function guide(root) {
     if (t.id === 'claude-token-efficient') return 'Claude Token Efficient active (drona23/claude-token-efficient): eliminate filler, sycophancy, and verbose prose; output concise, verified engineering results. Rules file: ' + t.path;
     return t.id + ': ' + t.dir + (t.last ? ' (indexed)' : ' (awaiting first index)');
   });
+  const indexCount = active.filter(t => ['codegraph', 'graft', 'codebase-memory-mcp', 'graphify'].includes(t.id)).length;
+  if (indexCount >= 2) {
+    lines.push('Index discipline: pick ONE matching index tool per question (Graphify for architecture, one of CodeGraph/Codebase Memory/Graft for symbol or call lookup) and do not repeat the same query across multiple index tools.');
+  }
+  return lines;
 }
 function list(root) {
   const st = readState(root);

@@ -1,5 +1,15 @@
 // Kart/rapordaki dosya adı → Git sayfasında o dosyanın farkı.
 import {esc,icon} from './shared.js';
+import {loadFlowPrefs} from './flow-motion.js';
+
+export const DIFF_HOVER_DEFAULT_MS=1200;
+export const DIFF_HOVER_MOVE_THRESHOLD=6;
+
+export function resolveDiffHoverDelayMs(prefs){
+  const raw=prefs&&typeof prefs==='object'&&'diffHoverDelayMs' in prefs?Number(prefs.diffHoverDelayMs):DIFF_HOVER_DEFAULT_MS;
+  if(!Number.isFinite(raw)||raw<0)return DIFF_HOVER_DEFAULT_MS;
+  return raw;
+}
 
 const slash=p=>String(p||'').replace(/\\/g,'/');
 
@@ -61,7 +71,9 @@ export function renderDiffPreviewHtml(res,rel){
   return '<div class="hdp-head">'
     +'<div class="hdp-title">'+icon('file-diff')+'<strong>'+esc(base)+'</strong>'+(dir?'<small class="mono">'+esc(dir)+'</small>':'')+'</div>'
     +'<div class="hdp-acts">'+statHtml
+    +'<button type="button" class="hdp-open-btn" data-action="openDocFile" data-rel="'+esc(norm)+'">'+icon('book-open')+'<span>Okuyucuda aç</span></button>'
     +'<button type="button" class="hdp-open-btn" data-action="gitFile" data-name="'+esc(norm)+'">'+icon('git-compare')+'<span>Git’te aç</span></button>'
+    +'<button type="button" class="hdp-close-btn" data-hdp-close aria-label="Önizlemeyi kapat" title="Kapat (Esc)">×</button>'
     +'</div></div>'
     +'<div class="hdp-body">'+bodyHtml+'</div>'+footHtml;
 }
@@ -78,11 +90,67 @@ export function initGlobalDiffHover({api}){
 
   const cache=new Map();
   const CACHE_TTL=4000;
-  let openTimer=null,closeTimer=null,activeEl=null,activeRel='',reqSeq=0;
+  let openTimer=null,closeTimer=null,activeEl=null,activeRel='',pendingEl=null,pendingRel='',pendingWaitMs=DIFF_HOVER_DEFAULT_MS,reqSeq=0;
+  let lastPt={x:0,y:0};
+  let suppressedTitleEl=null;
 
-  const clearTimers=()=>{clearTimeout(openTimer);clearTimeout(closeTimer);openTimer=null;closeTimer=null};
-  const hide=()=>{clearTimers();pop.hidden=true;pop.classList.remove('is-visible');activeEl=null;activeRel=''};
-  const scheduleHide=()=>{clearTimeout(closeTimer);closeTimer=setTimeout(hide,180)};
+  const suppressTitle=el=>{
+    if(suppressedTitleEl&&suppressedTitleEl!==el)restoreTitle();
+    if(!el)return;
+    const t=el.getAttribute('title');
+    if(t){
+      el.dataset.hdpSavedTitle=t;
+      el.removeAttribute('title');
+      suppressedTitleEl=el;
+    }
+  };
+  const restoreTitle=()=>{
+    if(!suppressedTitleEl)return;
+    if(suppressedTitleEl.dataset.hdpSavedTitle){
+      suppressedTitleEl.setAttribute('title',suppressedTitleEl.dataset.hdpSavedTitle);
+      delete suppressedTitleEl.dataset.hdpSavedTitle;
+    }
+    suppressedTitleEl=null;
+  };
+
+  const clearPending=()=>{
+    clearTimeout(openTimer);
+    openTimer=null;
+    if(pendingEl){
+      pendingEl.classList.remove('is-diff-hover-pending');
+      pendingEl.style.removeProperty('--diff-hover-delay');
+      pendingEl=null;
+    }
+    pendingRel='';
+  };
+  const clearTimers=()=>{clearPending();clearTimeout(closeTimer);closeTimer=null};
+  const hide=()=>{
+    clearTimers();
+    restoreTitle();
+    pop.hidden=true;
+    pop.classList.remove('is-visible');
+    activeEl=null;
+    activeRel='';
+  };
+  const scheduleHide=()=>{clearTimeout(closeTimer);closeTimer=setTimeout(hide,240)};
+
+  const startPending=(trigger,rel,waitMs,pt)=>{
+    clearPending();
+    pendingEl=trigger;
+    pendingRel=rel;
+    pendingWaitMs=waitMs;
+    if(pt)lastPt={x:pt.x,y:pt.y};
+    suppressTitle(trigger);
+    trigger.style.setProperty('--diff-hover-delay',waitMs+'ms');
+    // Reflow ile bekleme çizgisi animasyonunu temiz başlat
+    void trigger.offsetWidth;
+    trigger.classList.add('is-diff-hover-pending');
+    openTimer=setTimeout(()=>{
+      const el=pendingEl,r=pendingRel;
+      clearPending();
+      if(el&&el.isConnected&&r)void show(el,r);
+    },waitMs);
+  };
 
   const position=anchor=>{
     if(!anchor?.isConnected)return;
@@ -106,6 +174,7 @@ export function initGlobalDiffHover({api}){
   const show=async(anchor,rel)=>{
     activeEl=anchor;
     activeRel=rel;
+    suppressTitle(anchor);
     const mySeq=++reqSeq;
     const norm=slash(rel);
     const cached=cache.get(norm);
@@ -139,29 +208,46 @@ export function initGlobalDiffHover({api}){
     if(!trigger)return;
     const rel=trigger.dataset.diffHover||trigger.dataset.cdOpen||'';
     if(!rel)return;
+    const delayMs=resolveDiffHoverDelayMs(loadFlowPrefs());
+    if(delayMs===0)return;
     clearTimeout(closeTimer);
     if(activeEl===trigger&&!pop.hidden)return;
-    clearTimeout(openTimer);
-    openTimer=setTimeout(()=>void show(trigger,rel),220);
+    if(pendingEl===trigger)return;
+    // Önizleme zaten açıkken başka dosya satırına geçiliyorsa biraz daha seri geçiş yap
+    const waitMs=(!pop.hidden&&activeEl&&activeEl!==trigger)?Math.min(delayMs,480):delayMs;
+    startPending(trigger,rel,waitMs,{x:e.clientX||0,y:e.clientY||0});
   });
+
+  document.addEventListener('mousemove',e=>{
+    if(!pendingEl)return;
+    const dx=Math.abs((e.clientX||0)-lastPt.x);
+    const dy=Math.abs((e.clientY||0)-lastPt.y);
+    // İmleç dosya satırı üzerinde hâlâ hızlıca hareket ediyorsa bekleme sayacını sıfırla (hover-intent)
+    if(dx>DIFF_HOVER_MOVE_THRESHOLD||dy>DIFF_HOVER_MOVE_THRESHOLD){
+      startPending(pendingEl,pendingRel,pendingWaitMs,{x:e.clientX||0,y:e.clientY||0});
+    }
+  },{passive:true});
 
   document.addEventListener('mouseout',e=>{
     const fromTrigger=e.target.closest?.('[data-diff-hover], [data-cd-open]');
     const fromPop=pop.contains(e.target);
     if(!fromTrigger&&!fromPop)return;
     const to=e.relatedTarget;
-    if(to&&(pop.contains(to)||(activeEl&&activeEl.contains(to))||to.closest?.('[data-diff-hover], [data-cd-open]')===activeEl))return;
-    clearTimeout(openTimer);
-    scheduleHide();
+    if(to&&(pop.contains(to)||(activeEl&&activeEl.contains(to))||(pendingEl&&pendingEl.contains(to))))return;
+    if(fromTrigger&&fromTrigger===pendingEl){
+      clearPending();
+      if(pop.hidden)restoreTitle();
+    }
+    if(!pop.hidden)scheduleHide();
   });
 
   document.addEventListener('click',e=>{
-    if(e.target.closest?.('[data-diff-hover], [data-cd-open], .hdp-open-btn'))hide();
+    if(e.target.closest?.('[data-hdp-close], [data-diff-hover], [data-cd-open], .hdp-open-btn'))hide();
     else if(!pop.hidden&&!pop.contains(e.target))hide();
   },true);
 
   document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!pop.hidden)hide()});
-  window.addEventListener('scroll',()=>{if(!pop.hidden)hide()},true);
+  window.addEventListener('scroll',e=>{if(!pop.hidden&&!pop.contains(e.target))hide()},true);
 }
 
 const REPORT_FILES_SHOWN=8;

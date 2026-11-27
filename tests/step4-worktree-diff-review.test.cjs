@@ -32,7 +32,14 @@ test('Step 12 (E1+B7): worktree node_modules junction, izinli .env, gizli dosya 
 
   const w1 = wt.create(dir, 'sess1', { maxWorktrees: 2 });
   assert.ok(fs.existsSync(w1.path));
-  assert.ok(fs.existsSync(path.join(w1.path, 'node_modules', 'demo', 'index.js')), 'node_modules junction baglanmali');
+  const nmLink = path.join(w1.path, 'node_modules');
+  if (w1.linked.includes('node_modules')) {
+    assert.ok(fs.existsSync(path.join(nmLink, 'demo', 'index.js')), 'node_modules junction baglanmali');
+  } else {
+    // Junction okunamayan ortam: bozuk bag birakilmamali, kullaniciya uyari donmeli.
+    assert.ok(w1.warnings.some(w => /node_modules/.test(w)), 'node_modules uyarisi donmeli');
+    assert.throws(() => fs.lstatSync(nmLink), 'okunamayan bag kaldirilmali');
+  }
   assert.ok(fs.existsSync(path.join(w1.path, '.env')), 'izinli .env kopyalanmali');
 
   const w2 = wt.create(dir, 'sess2', { maxWorktrees: 2 });

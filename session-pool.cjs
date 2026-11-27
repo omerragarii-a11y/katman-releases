@@ -11,6 +11,7 @@ const {
   resolveTool,
   config: diskConfig,
   invocation,
+  writeEphemeralMcpConfig,
   buildChildCliEnv,
   killTree,
   decode,
@@ -56,6 +57,7 @@ function sessionSignature(agent = {}, workdir = '') {
     workdir: String(workdir || ''),
     disabled: [...(Array.isArray(agent.disabled) ? agent.disabled : [])].sort(),
     memoryMcp: (agent.memoryMcp || []).map(m => `${m.name}:${m.url}`).sort(),
+    katmanMcp: !agent.noMcp && agent.katmanMcp?.url ? hashStr(`${agent.katmanMcp.url}|${agent.katmanMcp.runId || ''}|${agent.katmanMcp.agentId || ''}`) : '',
     systemHint: hashStr(agent.systemHint || '')
   });
 }
@@ -73,15 +75,22 @@ function buildWarmCodexFlags(agent, workdir) {
 }
 
 function buildWarmClaudeFlags(agent, workdir) {
-  const { flags, extraEnv } = invocation(agent, '', workdir, []);
+  const { flags, extraEnv, mcpConfigFileData, mcpStrict, mcpTmpDir } = invocation(agent, '', workdir, []);
   const out = [...flags];
+  const tempFiles = [];
+  if (mcpConfigFileData) {
+    const file = writeEphemeralMcpConfig(mcpConfigFileData, mcpTmpDir);
+    tempFiles.push(file);
+    if (mcpStrict) out.push('--strict-mcp-config');
+    out.push('--mcp-config', file);
+  }
   // invocation() -p --verbose --output-format stream-json üretir; kalıcı boru için --input-format stream-json ekle.
   if (!out.includes('--input-format')) {
     const idx = out.indexOf('--output-format');
     if (idx >= 0) out.splice(idx, 0, '--input-format', 'stream-json');
     else out.push('--input-format', 'stream-json');
   }
-  return { flags: out, extraEnv };
+  return { flags: out, extraEnv, tempFiles };
 }
 
 class SessionPool {
@@ -235,9 +244,9 @@ class SessionPool {
 
   spawnWarmClaude(key, agent, workdir, sig, tool) {
     this.evictIfNeeded(key);
-    let flags, extraEnv;
+    let flags, extraEnv, tempFiles = [];
     try {
-      ({ flags, extraEnv } = buildWarmClaudeFlags(agent, workdir));
+      ({ flags, extraEnv, tempFiles } = buildWarmClaudeFlags(agent, workdir));
     } catch {
       return null;
     }
@@ -262,6 +271,7 @@ class SessionPool {
       sig,
       workdir,
       proc,
+      tempFiles,
       startedAt,
       lastUsedAt: startedAt,
       readyAt: 0,
@@ -980,6 +990,10 @@ class SessionPool {
     if (entry.proc.pid && entry.proc.exitCode === null) {
       try { killTree(entry.proc); } catch {}
       try { entry.proc.kill(); } catch {}
+    }
+    if (Array.isArray(entry.tempFiles)) {
+      for (const f of entry.tempFiles) { try { fs.unlinkSync(f); } catch {} }
+      entry.tempFiles = [];
     }
     this.emitChange();
   }

@@ -11,9 +11,13 @@ const { spawn } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const { createInterface } = require('node:readline');
 
-const DEFAULT_IDLE_SHUTDOWN_MS = 10 * 60 * 1000;
+const DEFAULT_IDLE_SHUTDOWN_MS = Math.max(30 * 1000, Number(process.env.KATMAN_LAZY_MCP_IDLE_MS) || 3 * 60 * 1000);
 const DEFAULT_CALL_TIMEOUT_MS = 90 * 1000;
-const SCHEMA_CACHE_VERSION = 1;
+// v2: tools/list sayfalaması (nextCursor) toplanıyor; v1 kayıtlar yalnız ilk sayfayı içeriyordu.
+const SCHEMA_CACHE_VERSION = 2;
+const MAX_TOOL_LIST_PAGES = 50;
+// Sunucu güncellenince yeni araçlar görünmeyebilir: şema bu süreden eskiyse veya binary daha yeniyse yeniden çekilir.
+const SCHEMA_CACHE_MAX_AGE_MS = 6 * 60 * 60 * 1000;
 
 function serverCacheKey(command, args = []) {
   const payload = JSON.stringify({
@@ -28,12 +32,21 @@ function defaultCacheDir(baseDir = '') {
   return baseDir || path.join(os.tmpdir(), 'katman-mcp-schema-cache');
 }
 
-function readCachedSchema(cacheDir, command, args = []) {
+function binaryMtimeMs(file) {
+  if (!file || !path.isAbsolute(file)) return 0;
+  try { return fs.statSync(file).mtimeMs || 0; } catch { return 0; }
+}
+
+function readCachedSchema(cacheDir, command, args = [], { maxAgeMs = SCHEMA_CACHE_MAX_AGE_MS, binaryPath = '', now = Date.now() } = {}) {
   const file = path.join(defaultCacheDir(cacheDir), serverCacheKey(command, args) + '.json');
   try {
     if (!fs.existsSync(file)) return null;
     const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-    if (data && data.v === SCHEMA_CACHE_VERSION && Array.isArray(data.tools)) return data;
+    if (!data || data.v !== SCHEMA_CACHE_VERSION || !Array.isArray(data.tools)) return null;
+    const updatedAt = Number(data.updatedAt) || 0;
+    if (maxAgeMs > 0 && now - updatedAt > maxAgeMs) return null;
+    if (binaryMtimeMs(binaryPath) > updatedAt) return null;
+    return data;
   } catch {}
   return null;
 }
@@ -59,6 +72,44 @@ function writeCachedSchema(cacheDir, command, args = [], tools = [], serverInfo 
     try { fs.rmSync(tmp, { force: true }); } catch {}
   }
   return record;
+}
+
+// Windows'ta child_process.spawn shell'siz çalışırken PATHEXT çözmez: `codegraph`, `npx` gibi .cmd kabukları ENOENT verir.
+// Doğrudan çalışabilen .exe/.com bulunamazsa komut cmd.exe üzerinden başlatılır (Claude CLI'nin kendi davranışıyla aynı).
+function findOnPath(name, env, exts) {
+  const dirs = String(env.PATH || env.Path || '').split(path.delimiter).filter(Boolean);
+  for (const dir of dirs) {
+    for (const ext of exts) {
+      const file = path.join(dir, name + ext);
+      try { if (fs.statSync(file).isFile()) return file; } catch {}
+    }
+  }
+  return '';
+}
+
+function resolveSpawnTarget(command, args = [], env = process.env, platform = process.platform) {
+  const cmd = String(command || '');
+  const list = Array.isArray(args) ? args.map(String) : [];
+  if (platform !== 'win32' || !cmd) return { command: cmd, args: list };
+  const ext = path.extname(cmd).toLowerCase();
+  if (ext === '.exe' || ext === '.com') return { command: cmd, args: list };
+  const viaCmd = { command: env.ComSpec || 'cmd.exe', args: ['/d', '/c', cmd, ...list] };
+  if (ext === '.cmd' || ext === '.bat') return viaCmd;
+  if (/[\\/]/.test(cmd)) {
+    for (const e of ['.exe', '.com']) { try { if (fs.statSync(cmd + e).isFile()) return { command: cmd + e, args: list }; } catch {} }
+    return viaCmd;
+  }
+  const direct = findOnPath(cmd, env, ['.exe', '.com']);
+  return direct ? { command: direct, args: list } : viaCmd;
+}
+
+// app.asar içindeki script'i dış süreç olarak çalıştırmak için asarUnpack kopyası varsa onu tercih et.
+function unpackedScript(file) {
+  const s = String(file || '');
+  if (!/app\.asar[\\/]/.test(s)) return s;
+  const alt = s.replace(/app\.asar([\\/])/, 'app.asar.unpacked$1');
+  try { if (fs.existsSync(alt)) return alt; } catch {}
+  return s;
 }
 
 class LazyMcpProxy {
@@ -92,7 +143,33 @@ class LazyMcpProxy {
     this.idleTimer = null;
     this.lastActivityAt = 0;
     this.spawnCount = 0;
-    this.cached = readCachedSchema(this.cacheDir, this.command, this.args);
+    this.schemaRefreshed = false;
+    const target = resolveSpawnTarget(this.command, this.args, { ...process.env, ...this.env });
+    this.cached = readCachedSchema(this.cacheDir, this.command, this.args, { binaryPath: target.command });
+  }
+
+  // Gerçek sunucu zaten açıkken şemayı bir kez sessizce tazele; yeni araçlar sonraki oturumda görünür.
+  refreshSchemaInBackground() {
+    if (this.schemaRefreshed || !this.isRunning()) return;
+    this.schemaRefreshed = true;
+    this.fetchAllTools().then(tools => {
+      this.cached = writeCachedSchema(this.cacheDir, this.command, this.args, tools, this.serverInfo);
+    }).catch(() => {});
+  }
+
+  async fetchAllTools() {
+    const tools = [];
+    const seen = new Set();
+    let cursor;
+    for (let page = 0; page < MAX_TOOL_LIST_PAGES; page++) {
+      const res = await this.rpc('tools/list', cursor === undefined ? {} : { cursor });
+      if (Array.isArray(res?.tools)) tools.push(...res.tools);
+      const next = res?.nextCursor;
+      if (next === undefined || next === null || next === '' || seen.has(String(next))) break;
+      seen.add(String(next));
+      cursor = next;
+    }
+    return tools;
   }
 
   isRunning() {
@@ -120,7 +197,8 @@ class LazyMcpProxy {
 
     this.initPromise = (async () => {
       this.spawnCount++;
-      const child = this.spawnFn(this.command, this.args, {
+      const target = resolveSpawnTarget(this.command, this.args, { ...process.env, ...this.env });
+      const child = this.spawnFn(target.command, target.args, {
         cwd: this.cwd,
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
@@ -220,15 +298,16 @@ class LazyMcpProxy {
         return { tools: this.cached.tools };
       }
       await this.ensureStarted();
-      const res = await this.rpc('tools/list', req?.params || {});
-      const tools = Array.isArray(res?.tools) ? res.tools : [];
+      const tools = await this.fetchAllTools();
       this.cached = writeCachedSchema(this.cacheDir, this.command, this.args, tools, this.serverInfo);
+      this.schemaRefreshed = true;
       this.touchIdle();
       return { tools };
     }
     if (method === 'tools/call') {
       await this.ensureStarted();
       const res = await this.rpc('tools/call', req?.params || {});
+      this.refreshSchemaInBackground();
       this.touchIdle();
       return res;
     }
@@ -270,9 +349,12 @@ function wrapMcpServersWithLazyProxy(servers = {}, { cacheDir = '', proxyScript 
     const safeArgs = Array.isArray(cfg.args) ? cfg.args.map(String) : [];
     out[name] = {
       command: nodeExe,
-      args: [proxyScript, '--stdio'],
+      args: [unpackedScript(proxyScript), '--stdio'],
       env: {
         ...(cfg.env && typeof cfg.env === 'object' ? cfg.env : {}),
+        // Paketli uygulamada process.execPath Katman.exe'dir; bu bayrak olmadan Electron script yerine ikinci bir uygulama açar
+        // (tek örnek kilidi onu hemen kapatır ve MCP sunucusu "failed" kalır).
+        ELECTRON_RUN_AS_NODE: '1',
         KATMAN_LAZY_MCP_NAME: name,
         KATMAN_LAZY_MCP_CMD: String(cfg.command),
         KATMAN_LAZY_MCP_ARGS: JSON.stringify(safeArgs),
@@ -293,6 +375,7 @@ function runStdioShim() {
   delete env.KATMAN_LAZY_MCP_CMD;
   delete env.KATMAN_LAZY_MCP_ARGS;
   delete env.KATMAN_LAZY_MCP_CACHE;
+  delete env.ELECTRON_RUN_AS_NODE;
 
   const proxy = new LazyMcpProxy({
     name,
@@ -335,6 +418,9 @@ module.exports = {
   readCachedSchema,
   writeCachedSchema,
   wrapMcpServersWithLazyProxy,
+  resolveSpawnTarget,
+  unpackedScript,
   DEFAULT_IDLE_SHUTDOWN_MS,
-  SCHEMA_CACHE_VERSION
+  SCHEMA_CACHE_VERSION,
+  SCHEMA_CACHE_MAX_AGE_MS
 };

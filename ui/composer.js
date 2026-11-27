@@ -1,6 +1,7 @@
 import {avatar,esc,icon,mark,registry,stamp,memberDisplay,effortLabel} from './shared.js';
 import {fileLink} from './file-link.js';
 import {renderSessionQuotaCard} from './quota-report.js';
+import {renderSessionCodeStatsCard} from './session-code-stats.js';
 const api=(op,p)=>window.katman.do(op,p);
 export function contextFor(t={}){
   return {files:[...(t.files||[])],folders:[...(t.folders||[])],plan:!!t.plan,goal:t.goal||''};
@@ -415,6 +416,7 @@ export function roster(s,id,expanded=new Set(),mode=activityView()){
   const waitCount=tasks.filter(t=>['Yapılacak','Beklemede'].includes(t.status)).length;
   const edited=[...new Set(tasks.flatMap(t=>t.edited||[]))];
   const quotaHtml=renderSessionQuotaCard(tasks.filter(t=>t.quotaReport).map(t=>t.quotaReport));
+  const codeStatsHtml=renderSessionCodeStatsCard(tasks.map(t=>({id:t.id,title:t.title||t.description,sessionChanges:t.sessionChanges,edited:t.edited,editedStats:t.editedStats})));
 
   const heroTitle=team?team.name:(person?memberDisplay(s,person).independentLabel:'Oturum');
   const personProvider=person?(registry[person.engine]||{name:person.engine,vendor:'CLI Motoru'}):null;
@@ -484,7 +486,7 @@ export function roster(s,id,expanded=new Set(),mode=activityView()){
     :'';
 
   return '<div class="ni-panel">'
-    +'<section class="ni-section ni-hero-sec"><div class="ni-hero-head"><div class="ni-hero-id">'+heroIcon+'<div class="ni-hero-copy"><strong>'+esc(heroTitle)+'</strong><small>'+esc(heroSub)+'</small></div></div>'+statusPill+'</div><div class="ni-stat-grid">'+primaryTile+secondTile+tokenTile+workTile+'</div>'+quotaHtml+sessionRow+'</section>'
+    +'<section class="ni-section ni-hero-sec"><div class="ni-hero-head"><div class="ni-hero-id">'+heroIcon+'<div class="ni-hero-copy"><strong>'+esc(heroTitle)+'</strong><small>'+esc(heroSub)+'</small></div></div>'+statusPill+'</div><div class="ni-stat-grid">'+primaryTile+secondTile+tokenTile+workTile+'</div>'+quotaHtml+codeStatsHtml+sessionRow+'</section>'
     +(team?activitySec+filesSec:filesSec+activitySec)
     +'</div>';
 }

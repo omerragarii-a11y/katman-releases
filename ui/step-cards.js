@@ -305,10 +305,14 @@ export function summaryLiveHtml(s, target, session = '') {
     if (fallback) activeAgents = [fallback];
   }
   if (!activeAgents.length) return '';
+  if (team && activeAgents.length > 1) {
+    activeAgents = [...activeAgents].sort((a, b) => (a.id === team.lead ? -1 : b.id === team.lead ? 1 : 0));
+  }
 
   const allSteps = runningTask ? collectSteps(s?.feed || [], runningTask.id) : [];
   const rows = activeAgents.map(a => {
     const md = memberDisplay(s, a, team);
+    const isLeadRow = Boolean(team && a.id === team.lead);
     const busy = busyMap[a.id];
     const live = s?.live?.[a.id];
     const lastStep = [...allSteps].reverse().find(st => st.agent === a.id) || (activeAgents.length === 1 ? allSteps.at(-1) : null);
@@ -323,7 +327,7 @@ export function summaryLiveHtml(s, target, session = '') {
     const roleText = md.isAuto ? '' : (team ? md.roleTop : md.roleTitle);
     const liveStreamTxt = String(runningTask?.liveStreams?.[a.id]?.text || '').trim();
     const liveSnippet = liveStreamTxt ? liveStreamTxt.slice(-260).replace(/\s+/g, ' ') : '';
-    return `<div class="summary-live-row" data-agent="${esc(a.id)}" data-status="${st.id}" data-anim="${esc(st.anim)}">`
+    return `<div class="summary-live-row${isLeadRow ? ' is-team-lead' : ''}" data-agent="${esc(a.id)}" data-status="${st.id}" data-anim="${esc(st.anim)}">`
       + `<div class="summary-live-avatar is-living-frame">${typeof document !== 'undefined' ? livingAvatar(a, 'work') : icon('bot')}</div>`
       + `<div class="summary-live-body">`
       + `<div class="summary-live-head">`
@@ -362,5 +366,5 @@ export function summaryLiveHtml(s, target, session = '') {
       });
     }
   }
-  return `<div class="summary-live-stack" role="status" aria-live="polite" aria-label="Canlı ajan durumu">${narrationHtml}${rows}</div>`;
+  return `<div class="summary-live-stack${team ? ' is-team-summary-live' : ''}" data-flow-scope="${team ? 'team' : 'solo'}" role="status" aria-live="polite" aria-label="Canlı ajan durumu">${narrationHtml}${rows}</div>`;
 }

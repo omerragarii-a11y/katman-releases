@@ -75,7 +75,7 @@ export function refreshOperationLogs(){
   logTimer=setTimeout(()=>{
     logTimer=null;
     for(const pre of document.querySelectorAll('[data-op-details][open] [data-op-log]')){
-      const follow=pre.scrollHeight-pre.scrollTop-pre.clientHeight<24;
+      const follow=pre.scrollHeight-pre.scrollTop-pre.clientHeight<80;
       void api('operationOutput',{id:pre.dataset.opLog}).then(output=>{
         if(pre.isConnected){
           pre.textContent=output||'Çıktı bekleniyor…';

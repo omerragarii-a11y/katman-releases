@@ -96,6 +96,27 @@
 .chat-directory .session-row:has(.session-confirm) .session-open{max-width:45%}
 .session-rename{flex:1;display:flex;gap:5px;padding:5px}
 .session-rename input{flex:1;min-width:0;padding:5px 8px;border-radius:7px;border:1px solid #56693f;background:#161b17;color:var(--ink);font:inherit;font-size:12px}
+/* Oturum grupları ve sürükle-bırak */
+.session-group{display:grid;gap:2px;margin-bottom:6px;padding:4px;border-radius:11px;border:1px solid rgba(200,233,114,.1);background:rgba(16,22,18,.55);transition:border-color .15s,background .15s,box-shadow .15s}
+.session-group-head{display:flex;align-items:center;gap:2px;min-height:28px;border-radius:8px;transition:background .14s}
+.session-group-head:hover{background:rgba(255,255,255,.04)}
+.session-group-toggle{flex:1;min-width:0;display:flex;align-items:center;gap:6px;padding:4px 6px;border:0;background:transparent;color:var(--ink);font:inherit;font-size:12px;font-weight:600;text-align:left;cursor:pointer}
+.session-group-chev{display:inline-flex;color:var(--faint);flex:none}
+.session-group-chev .ico{width:13px;height:13px}
+.session-group-ico{display:inline-flex;color:var(--lime);flex:none}
+.session-group-ico .ico{width:14px;height:14px}
+.session-group-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.session-group-count{flex:none;padding:0 6px;border-radius:999px;background:rgba(210,244,122,.11);color:var(--muted);font:600 10px var(--mono);line-height:17px}
+.session-group-actions{display:none;align-items:center;gap:1px;padding-right:2px}
+.session-group-head:hover .session-group-actions,.session-group-head:focus-within .session-group-actions{display:inline-flex}
+.session-group-actions .icon-btn{width:22px;height:22px;padding:3px}
+.session-group-actions .icon-btn .ico{width:12px;height:12px}
+.session-group-body{display:grid;gap:2px;padding:2px 0 2px 6px;border-left:1px solid rgba(200,233,114,.14);margin-left:10px}
+.session-group-empty,.session-ungrouped-hint{margin:2px 4px;padding:7px 8px;border-radius:8px;border:1px dashed rgba(200,233,114,.18);color:var(--faint);font-size:11px;text-align:center}
+.session-ungrouped-zone{display:grid;gap:2px;min-height:28px;border-radius:10px;transition:background .15s,box-shadow .15s}
+.session-group.is-drop-target,.session-ungrouped-zone.is-drop-target{border-color:var(--lime);background:rgba(210,244,122,.1);box-shadow:inset 0 0 0 1px rgba(210,244,122,.45)}
+.chat-directory .session-row[draggable="true"]{cursor:grab}
+.chat-directory .session-row.is-dragging{opacity:.45;cursor:grabbing}
 @keyframes session-pulse{50%{opacity:.35;transform:scale(.8)}}
 @keyframes session-pop{from{opacity:0;transform:translateY(-4px)}}
 /* Aktif oturum noktası her sistemde canlı kalır */

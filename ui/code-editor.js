@@ -204,19 +204,24 @@ export function cursorLineCol(text, pos) {
   return { line: lines.length, col: lines[lines.length - 1].length + 1 };
 }
 
-export function renderFileHeader(rel, { editing = false, dirty = false, isImage = false, wrap = false } = {}) {
+export function renderFileHeader(rel, { editing = false, dirty = false, isImage = false, wrap = false, readerMode = false, canReader = false } = {}) {
   if (!rel) return '<b id="fileName" class="mono">Önizleme</b>';
-  const lang = detectLanguage(rel);
   const parts = String(rel).replace(/\\/g, '/').split('/');
   const crumb = parts.map((p, i) => `<span class="${i === parts.length - 1 ? 'vsc-crumb-file' : 'vsc-crumb-dir'}">${esc(p)}</span>`).join('<span class="vsc-crumb-sep">/</span>');
   const dirtyDot = dirty ? '<span class="vsc-dirty-dot" title="Kaydedilmemiş değişiklik">● Kaydedilmedi</span>' : '';
+  const readerSeg = canReader && !editing && !isImage
+    ? `<span class="vsc-mode-seg" role="group" aria-label="Görünüm modu"><button type="button" class="mini${readerMode ? ' active' : ''}" data-vsc-act="reader" title="Editoryal okuma modu ve İçindekiler">${icon('book-open')}Okuma</button><button type="button" class="mini${!readerMode ? ' active' : ''}" data-vsc-act="source" title="Ham kaynak kodu">${icon('file-code-2')}Kaynak</button></span>`
+    : '';
   const rightBtns = isImage
-    ? `<button type="button" class="mini" data-vsc-act="copyPath">${icon('copy')}Yolu kopyala</button>`
+    ? `<button type="button" class="mini" data-vsc-act="popout" title="Geniş önizlemede aç">${icon('maximize-2')}Büyüt</button>`
+      + `<button type="button" class="mini" data-vsc-act="copyPath">${icon('copy')}Yolu kopyala</button>`
     : editing
       ? `<button type="button" class="mini${wrap ? ' active' : ''}" data-vsc-act="wrap" title="Sözcük kaydır">${icon('wrap-text')}</button>`
         + `<button type="button" class="mini" data-vsc-act="cancel">${icon('x')}İptal</button>`
         + `<button type="button" class="mini primary" data-vsc-act="save">${icon('save')}Kaydet</button>`
-      : `<button type="button" class="mini${wrap ? ' active' : ''}" data-vsc-act="wrap" title="Sözcük kaydır">${icon('wrap-text')}</button>`
+      : readerSeg
+        + (!readerMode ? `<button type="button" class="mini${wrap ? ' active' : ''}" data-vsc-act="wrap" title="Sözcük kaydır">${icon('wrap-text')}</button>` : '')
+        + `<button type="button" class="mini" data-vsc-act="popout" title="Tam ekran okuyucuda aç">${icon('maximize-2')}</button>`
         + `<button type="button" class="mini" data-vsc-act="copy">${icon('copy')}Kopyala</button>`
         + `<button type="button" class="mini primary" data-vsc-act="edit">${icon('pencil')}Düzenle</button>`;
   return `<div class="vsc-head-left" id="fileName">${fileBadgeHtml(rel)}<span class="vsc-crumbs" title="${esc(rel)}">${crumb}</span>${dirtyDot}</div><div class="vsc-head-actions">${rightBtns}</div>`;

@@ -226,3 +226,173 @@ test('context-inspector konsey modunda her katılımcının bağlam ve ısınma 
   assert.ok(html.includes('Claude Code'));
   assert.ok(html.includes('Codex'));
 });
+
+test('Mod 1 (parallel): tartışma sırayla yürür, birleşik taslak ve nihai plan Katman Office/konsey içine yazılır', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'katman-council-m1-'));
+  try {
+    const state = { project: tmpRoot, councils: [] };
+    const calls = [];
+    let inFlightDebate = 0;
+    let maxConcurrentDebate = 0;
+    const runner = async (spec, prompt) => {
+      const isDebate = prompt.includes('sıralı tartışma turu');
+      if (isDebate) {
+        inFlightDebate++;
+        maxConcurrentDebate = Math.max(maxConcurrentDebate, inFlightDebate);
+        await new Promise(r => setTimeout(r, 10));
+        inFlightDebate--;
+      }
+      calls.push({ spec, prompt });
+      let text = '# Ortak Nihai Plan\n1. Birleştirilmiş adım\nKARAR: ONAYLIYORUM';
+      if (prompt.includes('bağımsız plan')) text = `# ${spec.engine} Planı\n1. Adım ${spec.engine}`;
+      else if (isDebate) text = `${spec.engine} değerlendirmesi: diğerlerini okudum.\nKARAR: KATILIYORUM`;
+      return { sessionId: spec.engine + '-sid', text, context: { contextTokens: 1000 } };
+    };
+    const mgr = new CouncilManager({ getState: () => state, changed: () => {}, runner });
+    const c = mgr.create({
+      topic: 'Önbellek katmanı tasarımı',
+      participants: [{ engine: 'claude' }, { engine: 'codex' }, { engine: 'gemini' }],
+      protocol: 'parallel',
+      instruction: 'Kesin sonuca 2 turda ulaş.'
+    });
+    await mgr.start(c.id).promise;
+    assert.equal(c.phase, 'done');
+    assert.equal(c.consensus, true);
+    assert.equal(maxConcurrentDebate, 1, 'Tartışma turu paralel değil, strictly sıralı çalışmalı');
+    // 2. konuşmacı (codex) aynı turda 1. konuşmacının (claude) görüşünü görmeli
+    const debateCalls = calls.filter(x => x.prompt.includes('sıralı tartışma turu'));
+    assert.equal(debateCalls.length, 3);
+    assert.ok(debateCalls[1].prompt.includes('claude değerlendirmesi'));
+    assert.ok(debateCalls[2].prompt.includes('codex değerlendirmesi'));
+    // Konsey özel talimatı ve uzlaşma kuralı systemHint içinde olmalı
+    assert.ok(calls[0].spec.systemHint.includes('Kesin sonuca 2 turda ulaş.'));
+    assert.ok(calls[0].spec.systemHint.includes('sonsuz tartışma döngüsüne girme'));
+    // Katman Office/konsey içine hem taslak hem nihai .md yazılmalı
+    assert.ok(c.draftMarkdownPath.startsWith('Katman Office/konsey/'));
+    assert.ok(c.markdownPath.startsWith('Katman Office/konsey/'));
+    assert.ok(fs.existsSync(path.join(tmpRoot, c.draftMarkdownPath)));
+    assert.ok(fs.existsSync(path.join(tmpRoot, c.markdownPath)));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('Mod 2 (leader): Ana Beyin v1 yazar, 2 motor sırayla madde bildirir, Ana Beyin hepsini birleştirip v2 yazar ve ikisi onaylar', async () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'katman-council-m2-'));
+  try {
+    const state = { project: tmpRoot, councils: [] };
+    const sequence = [];
+    const prompts = [];
+    let activeConsults = 0;
+    let maxConcurrentConsults = 0;
+    const runner = async (spec, prompt) => {
+      sequence.push(spec.engine);
+      prompts.push({ engine: spec.engine, prompt });
+      if (prompt.includes('İnceleme Turu')) {
+        activeConsults++;
+        maxConcurrentConsults = Math.max(maxConcurrentConsults, activeConsults);
+        await new Promise(r => setTimeout(r, 8));
+        activeConsults--;
+        const text = prompt.includes('v1')
+          ? (spec.engine === 'codex'
+            ? '1. Codex maddesi: Hata yakalama ekle.\nKARAR: İTİRAZ'
+            : '1. Antigravity maddesi: Test matrisi ekle.\nKARAR: İTİRAZ')
+          : 'Hem kendi maddem hem diğer ajanın maddesi eklenmiş, uygulanabilir.\nKARAR: ONAYLIYORUM';
+        return { sessionId: spec.engine + '-sid', text, context: { contextTokens: 1000 } };
+      }
+      if (prompt.includes('Birleşik Revizyonu (Plan v2)')) {
+        return { sessionId: spec.engine + '-sid', text: '## Revizyon Özeti\nCodex ve Antigravity maddeleri eklendi.\n\n# Plan v2\n1. Hata yakalama\n2. Test matrisi', context: { contextTokens: 1200 } };
+      }
+      return { sessionId: spec.engine + '-sid', text: '# Plan v1\n1. İlk mimari taslak', context: { contextTokens: 900 } };
+    };
+    const mgr = new CouncilManager({ getState: () => state, changed: () => {}, runner });
+    const c = mgr.create({
+      topic: 'Hibrit ekip modu planı',
+      participants: [{ engine: 'claude' }, { engine: 'codex' }, { engine: 'gemini' }],
+      protocol: 'leader',
+      moderator: 0,
+      maxRounds: 3
+    });
+    await mgr.start(c.id).promise;
+    assert.equal(c.phase, 'done');
+    assert.equal(c.consensus, true);
+    assert.equal(c.planVersion, 2);
+    assert.equal(maxConcurrentConsults, 1, 'İnceleyicilere tek tek sırayla danışılmalı');
+    // Sıra: claude(v1) -> codex(itiraz) -> gemini(itiraz) -> claude(v2 birleşik revizyon) -> codex(onay) -> gemini(onay)
+    assert.deepEqual(sequence, ['claude', 'codex', 'gemini', 'claude', 'codex', 'gemini']);
+    // 2. inceleyici (gemini) aynı turda 1. inceleyicinin (codex) notlarını anında görmeli
+    const geminiConsultPrompt = prompts[2].prompt;
+    assert.ok(geminiConsultPrompt.includes('Bu turda senden önce inceleyen motorların notları'));
+    assert.ok(geminiConsultPrompt.includes('Codex maddesi: Hata yakalama ekle'));
+    // Ana Beyin revizyon prompt'u HEM Codex HEM Antigravity maddelerini birlikte almalı
+    const revisePrompt = prompts[3].prompt;
+    assert.ok(revisePrompt.includes('Codex maddesi: Hata yakalama ekle'));
+    assert.ok(revisePrompt.includes('Antigravity maddesi: Test matrisi ekle'));
+    assert.ok(c.finalPlan.includes('# Plan v2'));
+    assert.ok(c.markdownPath.startsWith('Katman Office/konsey/'));
+    const diskMd = fs.readFileSync(path.join(tmpRoot, c.markdownPath), 'utf8');
+    assert.ok(diskMd.includes('# Plan v2'));
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test('Mod 2 (leader) maxRounds sınırında taze revizyonu tekrar sentezlemeden doğrudan son onaya geçer', async () => {
+  const sequence = [];
+  const state = { project: '', councils: [] };
+  const runner = async (spec, prompt) => {
+    sequence.push({ engine: spec.engine, isApproval: prompt.startsWith('# Konsey · son onay'), isSynth: prompt.startsWith('# Konsey · ortak nihai plan') });
+    if (prompt.includes('İnceleme Turu')) return { sessionId: spec.engine + '-s', text: 'Eksik var.\nKARAR: İTİRAZ' };
+    if (prompt.includes('Birleşik Revizyonu (Plan v2)')) return { sessionId: spec.engine + '-s', text: '# Plan v2 (Taze Revizyon)\n1. Düzeltildi' };
+    if (prompt.startsWith('# Konsey · son onay')) return { sessionId: spec.engine + '-s', text: 'Uygun.\nKARAR: KATILIYORUM' };
+    return { sessionId: spec.engine + '-s', text: '# Plan v1' };
+  };
+  const mgr = new CouncilManager({ getState: () => state, changed: () => {}, runner });
+  const c = mgr.create({
+    topic: 'Tek tur lider testi',
+    participants: [{ engine: 'claude' }, { engine: 'codex' }],
+    protocol: 'leader',
+    moderator: 0,
+    maxRounds: 1
+  });
+  await mgr.start(c.id).promise;
+  assert.equal(c.phase, 'done');
+  assert.equal(c.consensus, true);
+  assert.equal(sequence.some(x => x.isSynth), false, 'Taze lider revizyonu üzerine gereksiz tekrar sentez çalışmamalı');
+  assert.equal(sequence.some(x => x.isApproval && x.engine === 'codex'), true, 'İnceleyici son onaya alınmalı');
+  assert.ok(c.finalPlan.includes('Plan v2 (Taze Revizyon)'));
+});
+
+test('updateTools ortak ve motor bazlı CLI araç filtrelerini kaydeder ve spec/context-inspector içine yansır', async () => {
+  const path = require('node:path');
+  const { pathToFileURL } = require('node:url');
+  const { mgr, calls } = setup({ reply: agree });
+  const c = mgr.create({ topic: 'Araç filtresi testi', participants: two });
+  mgr.updateTools(c.id, { disabled: ['subagents:off', 'mcp:rea', 'mcp:lazy'], applyAll: true });
+  assert.deepEqual(c.participants[0].disabled, ['subagents:off', 'mcp:rea', 'mcp:lazy']);
+  assert.deepEqual(c.participants[1].disabled, ['subagents:off', 'mcp:rea', 'mcp:lazy']);
+  mgr.updateTools(c.id, { participantId: c.participants[1].id, disabled: ['mcp:blender'], applyAll: false });
+  assert.deepEqual(c.participants[1].disabled, ['mcp:blender']);
+  mgr.updateSettings(c.id, { instruction: 'Yalnızca kritik risklere odaklan.' });
+  await mgr.start(c.id).promise;
+  const claudeCall = calls.find(x => x.spec.engine === 'claude');
+  assert.deepEqual(claudeCall.spec.disabled, ['subagents:off', 'mcp:rea', 'mcp:lazy']);
+  assert.ok(claudeCall.spec.systemHint.includes('Yalnızca kritik risklere odaklan.'));
+
+  const ci = await import(pathToFileURL(path.resolve(__dirname, '..', 'ui', 'context-inspector.js')).href);
+  const sMock = {
+    project: 'C:/proje',
+    engines: { claude: { installed: true, mcp: ['rea', 'codegraph'], skills: [], plugins: [] } }
+  };
+  const snap = ci.computeContextSnapshot(sMock, { mode: 'council', council: c, selectedMember: c.participants[0].id });
+  assert.equal(snap.mcp.find(m => m.name === 'rea')?.active, false);
+  assert.equal(snap.mcp.find(m => m.name === 'codegraph')?.active, true);
+  const html = ci.contextInspectorHtml(sMock, { mode: 'council', council: c, selectedMember: c.participants[0].id });
+  assert.ok(html.includes('data-cn="openTools"'), 'Konsey bağlam panelinde MCP Yönet butonu bulunmalı');
+});

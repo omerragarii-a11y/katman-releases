@@ -316,6 +316,8 @@ export function computeContextSnapshot(s,opts={}){
     effort=picked?.effort||'';
     accessLabel='Salt okunur (Konsey)';
     nativeId=picked?.sessionId||'';
+    disabledList=Array.isArray(picked?.disabled)?picked.disabled:['subagents:off'];
+    instructionText=council.instruction||'';
     const msgs=(council.messages||[]).filter(m=>!picked||!m.by||m.by===picked.id);
     const priv=(picked&&council.privateChats?.[picked.id])||[];
     messagesText=[council.topic||'',...msgs.map(m=>String(m.text||'')),...priv.map(m=>String(m.text||''))].join('\n');
@@ -595,7 +597,11 @@ export function computeContextSnapshot(s,opts={}){
   const diskMemFiles=(caps.footprint?.memoryFiles||[]).filter(f=>!(userContextOff&&(f.scope==='user'||String(f.name||'').startsWith('~/'))));
   const memoryNotes=(s?.notes||[]).filter(n=>n?.text||n?.body);
   const diskMemTokens=diskMemFiles.reduce((sum,f)=>sum+(Number(f.tokens)||0),0);
-  const noteTokens=memoryNotes.reduce((sum,n)=>sum+estimateTextTokens(n.text||n.body||''),0);
+  const rawNoteTokens=memoryNotes.reduce((sum,n)=>sum+estimateTextTokens(n.text||n.body||''),0);
+  const hasDiskMemoryMd=diskMemFiles.some(f=>/MEMORY\.md|Proje Hafızası/i.test(String(f.name||'')));
+  const noteBudgetCap=Number(s?.memoryBudget)||1200;
+  // Tüm hafıza arşivini değil, oturum başına enjeksiyon bütçesiyle sınırlı payı say.
+  const noteTokens=hasDiskMemoryMd?Math.min(rawNoteTokens,noteBudgetCap):Math.min(rawNoteTokens,noteBudgetCap*2);
   const memoryTokens=diskMemTokens+noteTokens;
 
   const sysPromptTokens=Math.max(1200,estimateTextTokens(instructionText)+estimateTextTokens(rolePromptText)+1200);
@@ -1016,7 +1022,7 @@ export function contextInspectorHtml(s,opts={}){
       <header class="ctx-sec-head">
         <h3>Bağlayıcılar (MCP)</h3>
         <div class="ctx-sec-right">
-          ${ctx.mode==='council'?'':`<button type="button" class="ctx-manage-btn" data-action="${ctx.mode==='normal'?'normalChatTools':'chatTools'}" ${ctx.mode==='normal'&&opts.chat?.id?`data-id="${esc(opts.chat.id)}"`:''} title="MCP, beceri ve eklentileri yönet">Yönet</button>`}
+          ${ctx.mode==='council'?`<button type="button" class="ctx-manage-btn" data-cn="openTools" title="MCP, beceri ve eklentileri yönet">Yönet</button>`:`<button type="button" class="ctx-manage-btn" data-action="${ctx.mode==='normal'?'normalChatTools':'chatTools'}" ${ctx.mode==='normal'&&opts.chat?.id?`data-id="${esc(opts.chat.id)}"`:''} title="MCP, beceri ve eklentileri yönet">Yönet</button>`}
           <span class="ctx-sec-cnt mono">${ctx.activeMcp.length}/${ctx.mcp.length}</span>
         </div>
       </header>

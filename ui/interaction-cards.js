@@ -3,25 +3,31 @@
 import { esc, icon } from './shared.js';
 
 const LOCALHOST_RE = /\bhttps?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):\d{2,5}(?:\/[^\s"'<>)]*)?/gi;
+const READER_DOC_RE = /\.(md|mdx|markdown|txt)$/i;
 
 export function richResultStripHtml(text, edited = []) {
   const src = String(text || '');
   const urls = [...new Set((src.match(LOCALHOST_RE) || []).map(u => u.replace(/[.,;!?]+$/, '')))].slice(0, 3);
-  const folders = [...new Set((Array.isArray(edited) ? edited : [])
-    .map(f => {
-      const clean = String(f || '').replace(/\\/g, '/');
+  const cleanEdited = (Array.isArray(edited) ? edited : []).map(f => String(f || '').replace(/\\/g, '/').trim()).filter(Boolean);
+  const docFiles = [...new Set(cleanEdited.filter(f => READER_DOC_RE.test(f)))].slice(0, 3);
+  const folders = [...new Set(cleanEdited
+    .map(clean => {
       const idx = clean.lastIndexOf('/');
       return idx > 0 ? clean.slice(0, idx) : '';
     })
     .filter(Boolean))].slice(0, 3);
-  const firstFile = Array.isArray(edited) && edited.length ? String(edited[0]) : '';
-  if (!urls.length && !folders.length && !firstFile) return '';
+  const firstFile = cleanEdited[0] || '';
+  if (!urls.length && !docFiles.length && !folders.length && !firstFile) return '';
 
+  const docBtns = docFiles.map(rel => {
+    const base = rel.split('/').at(-1) || rel;
+    return `<button type="button" class="mini rich-chip is-doc-chip" data-action="openDocFile" data-rel="${esc(rel)}" title="Belge okuyucuda aç: ${esc(rel)}">${icon('book-open')}<span>Belgeyi aç: ${esc(base)}</span></button>`;
+  }).join('');
   const urlBtns = urls.map(u => `<a class="mini rich-chip" href="${esc(u)}" target="_blank" rel="noopener noreferrer" title="Yerel önizlemeyi aç">${icon('globe')}<span>Önizle: ${esc(u.replace(/^https?:\/\//, ''))}</span></a>`).join('');
   const revealBtn = firstFile
     ? `<button type="button" class="mini rich-chip" data-action="revealEditedFile" data-path="${esc(firstFile)}" title="Değişen dosyayı klasörde göster">${icon('folder-open')}<span>Klasörde göster</span></button>`
     : '';
-  return `<div class="rich-result-bar" role="group" aria-label="Zengin sonuç kısayolları">${urlBtns}${revealBtn}</div>`;
+  return `<div class="rich-result-bar" role="group" aria-label="Zengin sonuç kısayolları">${docBtns}${urlBtns}${revealBtn}</div>`;
 }
 
 export function pendingPermissionCardsHtml(s, { sessionKey = '' } = {}) {

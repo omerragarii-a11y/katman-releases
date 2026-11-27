@@ -105,6 +105,12 @@ test('Step 8 (N2): LazyMcpProxy önbellekten 0 spawn ile tools/list döner, ilk 
   const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'katman-lazymcp-'));
   writeCachedSchema(cacheDir, 'fake-mcp', ['--mode', 'fast'], [{ name: 'ping', description: 'test tool' }]);
   assert.equal(readCachedSchema(cacheDir, 'fake-mcp', ['--mode', 'fast']).tools.length, 1);
+  assert.equal(readCachedSchema(cacheDir, 'fake-mcp', ['--mode', 'fast'], { now: Date.now() + 7 * 60 * 60 * 1000 }), null, 'eski şema yeniden çekilmeli');
+  const fakeBin = path.join(cacheDir, 'fake-mcp.exe');
+  fs.writeFileSync(fakeBin, '');
+  const future = new Date(Date.now() + 60_000);
+  fs.utimesSync(fakeBin, future, future);
+  assert.equal(readCachedSchema(cacheDir, 'fake-mcp', ['--mode', 'fast'], { binaryPath: fakeBin }), null, 'güncellenen binary şemayı geçersiz kılmalı');
 
   let spawns = 0;
   let seenEnvSecret = '';
@@ -137,6 +143,25 @@ test('Step 8 (N2): LazyMcpProxy önbellekten 0 spawn ile tools/list döner, ilk 
   const wrapped = wrapMcpServersWithLazyProxy({ demo: { command: 'fake-mcp', args: ['--a'], env: { TOKEN: 's3cr3t' } } }, { cacheDir });
   assert.ok(!wrapped.demo.args.join(' ').includes('s3cr3t'), 'sır asla argv içinde olmamalı');
   assert.equal(wrapped.demo.env.TOKEN, 's3cr3t');
+  proxy.shutdown('test-done');
+});
+
+test('LazyMcpProxy sayfalı tools/list (nextCursor) yanıtının tüm sayfalarını toplayıp önbelleğe yazar', async () => {
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'katman-lazymcp-page-'));
+  const pages = { '': { tools: [{ name: 'a' }, { name: 'b' }], nextCursor: '2' }, '2': { tools: [{ name: 'c' }], nextCursor: '3' }, '3': { tools: [{ name: 'd' }] } };
+  const proxy = new LazyMcpProxy({
+    name: 'paged',
+    command: 'paged-mcp',
+    cacheDir,
+    idleShutdownMs: 600,
+    spawnFn: () => makeFakeProc((req, send) => {
+      if (req.method === 'initialize') return send({ jsonrpc: '2.0', id: req.id, result: { serverInfo: { name: 'paged' } } });
+      if (req.method === 'tools/list') return send({ jsonrpc: '2.0', id: req.id, result: pages[String(req.params?.cursor ?? '')] });
+    })
+  });
+  const listed = await proxy.handleRequest({ method: 'tools/list' });
+  assert.deepEqual(listed.tools.map(t => t.name), ['a', 'b', 'c', 'd']);
+  assert.equal(readCachedSchema(cacheDir, 'paged-mcp', []).tools.length, 4);
   proxy.shutdown('test-done');
 });
 

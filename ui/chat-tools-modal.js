@@ -86,8 +86,8 @@ export function countDisabledTools(s,engine,disabled=[]){
   return total;
 }
 
-const GRAPH_MCPS=['codegraph','codebase-memory-mcp','graft'];
-const HEAVY_SPECIAL_MCPS=new Set(['rea','testsprite','context-mode','token-savior','node_repl','unitymcp','stitch','blender','blockbench']);
+// Kod grafiği/bağlam tasarruf MCP'leri (codegraph, graft, codebase-memory, context-mode, token-savior) yalın profilde korunur.
+const HEAVY_SPECIAL_MCPS=new Set(['rea','testsprite','node_repl','unitymcp','stitch','blender','blockbench']);
 
 // Bağlam kapsamı ve alt ajan kota koruması: üç modda da aynı belirteçler.
 export const CONTEXT_USER_OFF='context:user';
@@ -98,7 +98,7 @@ function contextScopeHtml(engine,disabledSet){
   const subOff=supported&&disabledSet.has(SUBAGENTS_OFF);
   const lazyOn=supported&&disabledSet.has(LAZY_MCP_ON);
   const note=supported
-    ?'Kullanıcı düzeyindeki CLAUDE.md, hook, eklenti ve izin ayarları bu oturuma yüklenmez; proje talimatları kalır.'
+    ?'Kullanıcı düzeyindeki CLAUDE.md, eklenti ve izin ayarları yüklenmez. Uyarı: Kod araçlarını kullanıcı düzeyine (~/.claude) kurduysan bunu kapalı bırak; açıkken yalnızca tasarruf hook\'ları ve bütçe sınırları korunur.'
     :'Bu motor kullanıcı düzeyi talimatları her zaman yükler; rol tanımlı ajanlarda "proje bağlamı, kimlik değil" çerçevesi uygulanır.';
   return `<label class="ctm-group-toggle${on?' is-off':''}${supported?'':' is-locked'}">
     <input type="checkbox" data-ctm-wildcard="${CONTEXT_USER_OFF}" ${on?'checked':''} ${supported?'':'disabled'}>
@@ -108,7 +108,7 @@ function contextScopeHtml(engine,disabledSet){
     <span><b>Alt ajanları kapat (kota koruma)</b><small>Claude normal sohbette Agent/Task ile paralel alt ajan başlatamaz; ani kota ve bağlam patlamasını önler.</small></span>
   </label><label class="ctm-group-toggle${lazyOn?' is-on':''}">
     <input type="checkbox" data-ctm-wildcard="${LAZY_MCP_ON}" ${lazyOn?'checked':''}>
-    <span><b>Lazy MCP Proxy (0 ms şema önbelleği)</b><small>MCP sunucularını oturum başında değil yalnızca ilk araç çağrısında başlatır; 10 dk boşta kalınca kapatır.</small></span>
+    <span><b>Lazy MCP Proxy (0 ms şema önbelleği)</b><small>MCP sunucularını oturum başında değil yalnızca ilk araç çağrısında başlatır; 3 dk boşta kalınca kapatır.</small></span>
   </label>`:''}`;
 }
 // Yalın kodlama profili: en fazla 1 kod grafiği MCP'si bırakır, ağır/alakasız MCP'leri kapatır.
@@ -116,16 +116,9 @@ export function computeLeanDisabled(engine,caps={mcp:[],skills:[],plugins:[]}){
   const sup=engineToolSupport(engine);
   const out=new Set();
   if(sup.mcp==='individual'){
-    let keptGraph='';
-    const preferredGraph=GRAPH_MCPS.find(g=>(caps.mcp||[]).some(m=>m.toLowerCase()===g));
     for(const name of caps.mcp||[]){
       if(sup.noDotMcpPlugins&&name.includes('.'))continue;
-      const low=name.toLowerCase();
-      if(HEAVY_SPECIAL_MCPS.has(low)){out.add('mcp:'+name);continue}
-      if(GRAPH_MCPS.includes(low)){
-        if(!keptGraph&&low===preferredGraph){keptGraph=low;continue}
-        out.add('mcp:'+name);
-      }
+      if(HEAVY_SPECIAL_MCPS.has(name.toLowerCase()))out.add('mcp:'+name);
     }
   }
   return [...out];
@@ -149,10 +142,17 @@ export function buildToolsModalHtml({s,mode='normal',engine='claude',disabled=[]
   const pluginsAllOff=disabledSet.has('plugins:*')||disabledSet.has('plugin:*');
   const pluginsActive=sup.plugins==='none'?caps.plugins.length:(pluginsAllOff?0:(sup.plugins==='individual'?caps.plugins.filter(p=>!isItemDisabled(disabledSet,'plugins',p)).length:caps.plugins.length));
 
-  const memberStrip=mode==='team'&&members.length>1?`<div class="ctm-members" role="tablist" aria-label="Takım üyesi seç">
+  const memberStrip=(mode==='team'||mode==='council')&&members.length>1?`<div class="ctm-members" role="tablist" aria-label="${mode==='council'?'Konsey motoru seç':'Takım üyesi seç'}">
     ${members.map(m=>{
-      const md=memberDisplay(s,m,team);
       const cnt=countDisabledTools(s,m.engine,m._draftDisabled??m.disabled);
+      if(mode==='council'){
+        return `<button type="button" class="ctm-member-btn${m.id===selectedMemberId?' is-active':''}" data-ctm-member="${esc(m.id)}" title="${esc(m.name+' · '+(registry[m.engine]?.name||m.engine))}">
+          ${mark(m.engine)}
+          <span class="ctm-member-copy"><b>${esc(m.name)}</b><small>${esc(registry[m.engine]?.name||m.engine)}</small></span>
+          ${cnt?`<em class="ctm-member-cnt">${cnt} kapalı</em>`:''}
+        </button>`;
+      }
+      const md=memberDisplay(s,m,team);
       return `<button type="button" class="ctm-member-btn${m.id===selectedMemberId?' is-active':''}" data-ctm-member="${esc(m.id)}" title="${esc(md.roleTop+' · '+md.nameBottom)}">
         ${avatar(m)}
         <span class="ctm-member-copy"><b>${esc(m.name)}</b><small>${esc(registry[m.engine]?.name||m.engine)}</small></span>
@@ -259,12 +259,15 @@ export function buildToolsModalHtml({s,mode='normal',engine='claude',disabled=[]
   const defaultBox=mode==='normal'?`<label class="ctm-default-opt">
     <input type="checkbox" name="saveAsDefault" ${saveAsDefault?'checked':''}>
     <span>Yeni <strong>${esc(engName)}</strong> Normal CLI sohbetleri için de varsayılan yap</span>
+  </label>`:mode==='council'?`<label class="ctm-default-opt">
+    <input type="checkbox" name="saveAsDefault" ${saveAsDefault?'checked':''}>
+    <span>Bu araç filtresini <strong>bu konseydeki tüm motorlara ortak</strong> uygula</span>
   </label>`:'';
 
   return `<div class="ctm-shell">
     ${memberStrip}
     <div class="ctm-head-bar">
-      <div class="ctm-eng-pill">${mark(engine)}<div><strong>${esc(engName)}</strong><small>${mode==='normal'?'Bu Normal CLI oturumuna özel araç filtresi':mode==='team'?'Seçili ekip üyesinin araç filtresi':'Bu ajanın profil araç filtresi'}</small></div></div>
+      <div class="ctm-eng-pill">${mark(engine)}<div><strong>${esc(engName)}</strong><small>${mode==='normal'?'Bu Normal CLI oturumuna özel araç filtresi':mode==='council'?'Zihin Konseyi motor araç filtresi (MCP, Beceri, Eklenti, Kota Koruma)':mode==='team'?'Seçili ekip üyesinin araç filtresi':'Bu ajanın profil araç filtresi'}</small></div></div>
       <div class="ctm-preset-bar">
         ${sup.mcp==='individual'?`<button type="button" class="mini" data-ctm-preset="lean" title="Çakışan kod grafiği ve ağır/alakasız MCP sunucularını kapatıp modeli hızlandırır">${icon('zap')}<span>Yalın Kodlama</span></button>`:''}
         <button type="button" class="mini" data-ctm-preset="all" title="Tüm araçları yeniden aç">Tümünü aç</button>
@@ -282,34 +285,36 @@ export function buildToolsModalHtml({s,mode='normal',engine='claude',disabled=[]
   </div>`;
 }
 
-export function openChatToolsModal({s,mode='normal',chat=null,target='',initialMemberId='',api,apply,toast,errorMsg}){
+export function openChatToolsModal({s,mode='normal',chat=null,council=null,target='',initialMemberId='',api,apply,toast,errorMsg}){
   let state=s;
   const team=mode==='team'?state.teams.find(t=>t.id===target):null;
-  const members=mode==='team'
-    ?(team?team.members.map(id=>state.agents.find(a=>a.id===id)).filter(Boolean):[])
-    :mode==='individual'?[state.agents.find(a=>a.id===target)].filter(Boolean):[];
+  const members=mode==='council'
+    ?(Array.isArray(council?.participants)?council.participants:[])
+    :mode==='team'
+      ?(team?team.members.map(id=>state.agents.find(a=>a.id===id)).filter(Boolean):[])
+      :mode==='individual'?[state.agents.find(a=>a.id===target)].filter(Boolean):[];
   if(mode!=='normal'&&!members.length)return;
   if(mode==='normal'&&!chat)return;
 
   let activeTab='mcp';
   let query='';
   let saveAsDefault=false;
-  let selectedMemberId=mode==='team'
+  let selectedMemberId=(mode==='team'||mode==='council')
     ?((initialMemberId&&members.some(m=>m.id===initialMemberId))?initialMemberId:(team?.lead||members[0]?.id||''))
     :(members[0]?.id||'');
 
-  // Taslak kapalı listeler (takım modunda üye değiştirirken düzenlemeler kaybolmaz)
+  // Taslak kapalı listeler (takım/konsey modunda üye değiştirirken düzenlemeler kaybolmaz)
   const drafts=new Map();
   if(mode==='normal'){
     drafts.set('__normal__',new Set(chat.disabled||[]));
   }else{
-    for(const m of members)drafts.set(m.id,new Set(m.disabled||[]));
+    for(const m of members)drafts.set(m.id,new Set(Array.isArray(m.disabled)?m.disabled:(mode==='council'?['subagents:off']:[])));
   }
 
   const currentKey=()=>mode==='normal'?'__normal__':selectedMemberId;
   const currentEngine=()=>mode==='normal'?chat.engine:(members.find(m=>m.id===selectedMemberId)?.engine||'claude');
-  const currentRunning=()=>mode==='normal'?(state.normalChatRunning||[]).includes(chat.id):Boolean(state.busy?.[selectedMemberId]);
-  const title=mode==='normal'?'CLI Araçları · MCP, Beceri, Eklenti':mode==='team'?'Ekip Araçları · MCP, Beceri, Eklenti':'Ajan Araçları · MCP, Beceri, Eklenti';
+  const currentRunning=()=>mode==='normal'?(state.normalChatRunning||[]).includes(chat.id):mode==='council'?(state.councilRunning||[]).includes(council?.id):Boolean(state.busy?.[selectedMemberId]);
+  const title=mode==='normal'?'CLI Araçları · MCP, Beceri, Eklenti':mode==='council'?'Zihin Konseyi Araçları · MCP, Beceri, Eklenti':mode==='team'?'Ekip Araçları · MCP, Beceri, Eklenti':'Ajan Araçları · MCP, Beceri, Eklenti';
 
   const renderInner=()=>{
     const host=$('#ctmRoot');
@@ -352,7 +357,7 @@ export function openChatToolsModal({s,mode='normal',chat=null,target='',initialM
         set.clear();
         if(preset==='lean'){
           for(const k of computeLeanDisabled(eng,caps))set.add(k);
-          if(eng==='claude'){set.add(CONTEXT_USER_OFF);set.add(SUBAGENTS_OFF)}
+          if(eng==='claude'){set.add(SUBAGENTS_OFF);set.add(LAZY_MCP_ON)}
         }
         return renderInner();
       }
@@ -414,6 +419,29 @@ export function openChatToolsModal({s,mode='normal',chat=null,target='',initialM
         const nextState=await api('normalChatConfigure',{id:chat.id,disabled:nextDisabled,saveAsDefault});
         apply(nextState);
         toast?.(saveAsDefault?'CLI araç ayarları bu oturuma ve varsayılana kaydedildi.':'CLI araç ayarları bu oturum için kaydedildi.');
+      }else if(mode==='council'){
+        let nextState=state;
+        if(saveAsDefault){
+          const sharedList=[...(drafts.get(selectedMemberId)||[])];
+          nextState=await api('councilUpdateTools',{id:council.id,disabled:sharedList,applyAll:true});
+          apply?.(nextState);
+          toast?.('Araç ayarları konseydeki tüm motorlara ortak uygulandı.');
+        }else{
+          let savedAny=false;
+          for(const m of members){
+            const nextList=[...(drafts.get(m.id)||[])];
+            const prevList=Array.isArray(m.disabled)?m.disabled:['subagents:off'];
+            const changed=nextList.length!==prevList.length||nextList.some(x=>!prevList.includes(x));
+            if(changed){
+              nextState=await api('councilUpdateTools',{id:council.id,participantId:m.id,disabled:nextList,applyAll:false});
+              savedAny=true;
+            }
+          }
+          if(savedAny){
+            apply?.(nextState);
+            toast?.('Zihin Konseyi araç ayarları kaydedildi.');
+          }
+        }
       }else{
         let nextState=state;
         let savedAny=false;

@@ -14,8 +14,12 @@ const { Office, fresh } = require('../office.cjs');
 const { CouncilManager } = require('../council.cjs');
 const memory = require('../memory.cjs');
 
-test('Tüm 4 motor (Claude, Codex, Antigravity/Gemini, OpenCode): schema ve noMcp turlarında MCP, beceri ve alt ajan yükü kesilir', () => {
+test('Tüm 4 motor (Claude, Codex, Antigravity/Gemini, OpenCode): schema ve noMcp turlarında MCP, beceri ve alt ajan yükü kesilir', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'katman-tok-eng-'));
+  // Claude Code içinden çalışınca bu değişken miras gelir ve engine extraEnv'e eklemez; testi ortamdan bağımsız tut.
+  const prevTraffic = process.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC;
+  delete process.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC;
+  t.after(() => { if (prevTraffic !== undefined) process.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = prevTraffic; });
   try {
     // 1. Claude: --strict-mcp-config {"mcpServers":{}}, --disable-slash-commands, --setting-sources project,local, Agent/Task kapalı
     const claudeSchema = invocation({ engine: 'claude', access: 'read', normalChat: true, schema: { type: 'object' } }, 'plan', dir);
@@ -56,16 +60,16 @@ test('Tüm 4 motor (Claude, Codex, Antigravity/Gemini, OpenCode): schema ve noMc
   }
 });
 
-test('computeSmartLeanDisabled ağır ve yinelenen MCP sunucularını ayıklar; NormalChatManager yeni sohbete akıllı varsayılanı uygular', () => {
-  const inv = { mcp: ['codegraph', 'graft', 'codebase-memory-mcp', 'rea', 'blender', 'testsprite', 'context7', 'my.dot'] };
+test('computeSmartLeanDisabled ağır MCP sunucularını ayıklar, tasarruf araçlarını korur; NormalChatManager yeni sohbete akıllı varsayılanı uygular', () => {
+  const inv = { mcp: ['codegraph', 'graft', 'codebase-memory-mcp', 'context-mode', 'token-savior', 'rea', 'blender', 'testsprite', 'context7', 'my.dot'] };
   const claudeLean = computeSmartLeanDisabled('claude', inv);
   assert.ok(claudeLean.includes('mcp:rea'));
   assert.ok(claudeLean.includes('mcp:blender'));
   assert.ok(claudeLean.includes('mcp:testsprite'));
-  assert.ok(claudeLean.includes('mcp:graft'));
-  assert.ok(claudeLean.includes('mcp:codebase-memory-mcp'));
-  assert.ok(!claudeLean.includes('mcp:codegraph'), 'tercih edilen 1 kod grafiği MCP açık kalmalı');
-  assert.ok(!claudeLean.includes('mcp:context7'), 'hafif belge MCP açık kalmalı');
+  for (const keep of ['codegraph', 'graft', 'codebase-memory-mcp', 'context-mode', 'token-savior', 'context7']) {
+    assert.ok(!claudeLean.includes('mcp:' + keep), keep + ' tasarruf/yardımcı MCP açık kalmalı');
+  }
+  assert.ok(claudeLean.includes('mcp:lazy'), 'Claude varsayılanında Lazy MCP açık olmalı');
   assert.ok(claudeLean.includes(SUBAGENTS_OFF), 'Claude varsayılanında alt ajan kota koruması açık olmalı');
 
   const codexLean = computeSmartLeanDisabled('codex', inv);
@@ -84,7 +88,8 @@ test('computeSmartLeanDisabled ağır ve yinelenen MCP sunucularını ayıklar; 
   });
   const autoChat = mgr.create({ engine: 'claude' });
   assert.ok(autoChat.disabled.includes('mcp:rea'));
-  assert.ok(autoChat.disabled.includes('mcp:graft'));
+  assert.ok(!autoChat.disabled.includes('mcp:graft'), 'graft tasarruf MCP açık kalmalı');
+  assert.ok(autoChat.disabled.includes('mcp:lazy'));
   assert.ok(autoChat.disabled.includes(SUBAGENTS_OFF));
 
   // Kullanıcının kayıtlı özel varsayılanı varsa ezilmez

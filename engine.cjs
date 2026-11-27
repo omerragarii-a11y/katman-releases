@@ -606,34 +606,155 @@ async function inspect(id,project,{refreshModels=false}={}){
 const CONTEXT_USER_OFF='context:user';
 const SUBAGENTS_OFF='subagents:off';
 const LAZY_MCP_ON='mcp:lazy';
-const SMART_GRAPH_MCPS=['codegraph','codebase-memory-mcp','graft'];
-const SMART_HEAVY_MCPS=new Set(['rea','testsprite','context-mode','token-savior','node_repl','unitymcp','stitch','blender','blockbench']);
-// Yeni oturumlar için motor bazlı akıllı yalın varsayılan: ağır/uzmanlık MCP'lerini ve yinelenen kod grafiği MCP'lerini kapatır;
-// Claude'da ani kota patlamasını önlemek için alt ajan üretimini (subagents:off) kapatır.
+const TOOL_SEARCH_ON='mcp:tool-search';
+// Kod grafiği ve bağlam tasarruf MCP'leri yalın profilde de açık kalır (hook'lar bunlara yönlendirir; Lazy MCP ile açılış maliyeti yok).
+const SMART_HEAVY_MCPS=new Set(['rea','testsprite','node_repl','unitymcp','stitch','blender','blockbench']);
+const CODE_TOOL_HOOK_RE=/\b(rtk|graft|codegraph|codebase-memory|cbm|graphify|context-mode|token-optimizer|token-savior|caveman)\b/i;
+const EXTERNAL_NOISE_HOOK_RE=/\b(evren-agent-hook|herdr-agent-state)\b/i;
+function collectHookCommands(hooks){
+  const cmds=new Set();
+  if(!hooks||typeof hooks!=='object'||Array.isArray(hooks))return cmds;
+  for(const groups of Object.values(hooks)){
+    if(!Array.isArray(groups))continue;
+    for(const g of groups){
+      for(const h of Array.isArray(g?.hooks)?g.hooks:[]){
+        const cmd=String(h?.command||'').trim();
+        if(cmd)cmds.add(cmd);
+      }
+    }
+  }
+  return cmds;
+}
+function projectClaudeHookCommands(project){
+  if(!project)return new Set();
+  const cmds=new Set();
+  for(const rel of ['.claude/settings.json','.claude/settings.local.json']){
+    const c=json(path.join(project,rel));
+    for(const cmd of collectHookCommands(c?.hooks))cmds.add(cmd);
+  }
+  return cmds;
+}
+// Tasarruf/kod aracı hook'larını korur, Katman dışı takip/bildirim gürültüsünü ve proje ayarlarında zaten bulunan komutları tekilleştirir.
+function filterCodeToolHooks(hooks,{excludeCommands=new Set(),onlyCodeTools=false}={}){
+  if(!hooks||typeof hooks!=='object'||Array.isArray(hooks))return null;
+  const seen=new Set(excludeCommands);
+  const out={};
+  for(const [eventName,groups] of Object.entries(hooks)){
+    if(!Array.isArray(groups))continue;
+    const keptGroups=[];
+    for(const g of groups){
+      if(!g||typeof g!=='object')continue;
+      const list=Array.isArray(g.hooks)?g.hooks:[];
+      const keptHooks=[];
+      for(const h of list){
+        if(!h||typeof h!=='object')continue;
+        const cmd=String(h.command||'').trim();
+        if(!cmd)continue;
+        if(EXTERNAL_NOISE_HOOK_RE.test(cmd))continue;
+        if(onlyCodeTools&&!CODE_TOOL_HOOK_RE.test(cmd))continue;
+        const dedupeKey=eventName+'\0'+(g.matcher||'')+'\0'+cmd;
+        if(seen.has(cmd)||seen.has(dedupeKey))continue;
+        seen.add(dedupeKey);
+        keptHooks.push(h);
+      }
+      if(keptHooks.length)keptGroups.push({...g,hooks:keptHooks});
+    }
+    if(keptGroups.length)out[eventName]=keptGroups;
+  }
+  return Object.keys(out).length?out:null;
+}
+const SAFE_USER_EFFICIENCY_ENV_KEYS=[
+  'ENABLE_TOOL_SEARCH',
+  'MAX_THINKING_TOKENS',
+  'CLAUDE_CODE_CACHE_ENABLED',
+  'CLAUDE_CODE_CONTEXT_WINDOW_RATIO',
+  'CLAUDE_COMPACT_AGGRESSIVE',
+  'CONTEXT_MODE_DEFAULT',
+  'TOKEN_OPTIMIZER_AUTO_COMPACT_THRESHOLD'
+];
+const SAFE_USER_EFFICIENCY_SETTING_KEYS=[
+  'skillListingMaxDescChars',
+  'skillListingBudgetFraction',
+  'includeGitInstructions'
+];
+let userSettingsCache={file:'',mtime:-1,raw:null};
+function readUserClaudeSettingsRaw(){
+  const file=path.join(process.env.CLAUDE_CONFIG_DIR||path.join(os.homedir(),'.claude'),'settings.json');
+  try{
+    const mtime=fs.statSync(file).mtimeMs;
+    if(userSettingsCache.file!==file||userSettingsCache.mtime!==mtime){
+      const parsed=JSON.parse(fs.readFileSync(file,'utf8'));
+      userSettingsCache={file,mtime,raw:parsed&&typeof parsed==='object'&&!Array.isArray(parsed)?parsed:null};
+    }
+    return userSettingsCache.raw;
+  }catch{return null}
+}
+function userClaudeEfficiencySettings(){
+  const raw=readUserClaudeSettingsRaw();
+  if(!raw)return {settings:{},env:{}};
+  const settings={}, env={};
+  for(const k of SAFE_USER_EFFICIENCY_SETTING_KEYS){
+    if(raw[k]!==undefined)settings[k]=raw[k];
+  }
+  if(raw.env&&typeof raw.env==='object'&&!Array.isArray(raw.env)){
+    for(const k of SAFE_USER_EFFICIENCY_ENV_KEYS){
+      if(raw.env[k]!==undefined&&raw.env[k]!==null&&String(raw.env[k]).trim()!=='')env[k]=String(raw.env[k]);
+    }
+  }
+  return {settings,env};
+}
+function userClaudeHooks(project=''){
+  const raw=readUserClaudeSettingsRaw();
+  const hooks=raw?.hooks;
+  if(!hooks||typeof hooks!=='object'||Array.isArray(hooks)||!Object.keys(hooks).length)return null;
+  return filterCodeToolHooks(hooks,{excludeCommands:projectClaudeHookCommands(project),onlyCodeTools:false});
+}
+// Yeni oturumlar için motor bazlı akıllı yalın varsayılan: yalnız ağır/uzmanlık MCP'lerini kapatır, tasarruf araçlarını korur;
+// Claude'da MCP'leri Lazy Proxy ile ilk çağrıda başlatır ve ani kota patlamasını önlemek için alt ajan üretimini kapatır.
 function computeSmartLeanDisabled(engine,inventory={}){
   const mcps=Array.isArray(inventory?.mcp)?inventory.mcp.filter(x=>typeof x==='string'&&x.trim()):[];
   const out=new Set();
   if(mcps.length&&engine!=='gemini'){
-    let keptGraph='';
-    const preferredGraph=SMART_GRAPH_MCPS.find(g=>mcps.some(m=>m.toLowerCase()===g));
     for(const name of mcps){
       if(engine==='codex'&&name.includes('.'))continue;
-      const low=name.toLowerCase();
-      if(SMART_HEAVY_MCPS.has(low)){out.add('mcp:'+name);continue}
-      if(SMART_GRAPH_MCPS.includes(low)){
-        if(!keptGraph&&low===preferredGraph){keptGraph=low;continue}
-        out.add('mcp:'+name);
-      }
+      if(SMART_HEAVY_MCPS.has(name.toLowerCase()))out.add('mcp:'+name);
     }
   }
+  if(engine==='claude'&&mcps.length>0)out.add(LAZY_MCP_ON);
   if(engine==='claude'&&(mcps.length>0||inventory?.installed===true))out.add(SUBAGENTS_OFF);
   return [...out];
+}
+const TEAM_MCP_ENGINES=new Set(['claude','codex','opencode']);
+function supportsTeamMcp(engineId){return TEAM_MCP_ENGINES.has(String(engineId||''))}
+function cleanupStaleMcpFiles(dir){
+  const targetDir=dir||neutral;
+  try{
+    if(!fs.existsSync(targetDir))return 0;
+    let removed=0;
+    for(const name of fs.readdirSync(targetDir)){
+      if(!/^katman-mcp-[a-f0-9-]+\.json$/i.test(name))continue;
+      try{fs.unlinkSync(path.join(targetDir,name));removed++}catch{}
+    }
+    return removed;
+  }catch{return 0}
+}
+function writeEphemeralMcpConfig(mcpConfig,dir){
+  const targetDir=dir||neutral;
+  fs.mkdirSync(targetDir,{recursive:true});
+  const file=path.join(targetDir,'katman-mcp-'+require('node:crypto').randomUUID()+'.json');
+  fs.writeFileSync(file,JSON.stringify(mcpConfig),{mode:0o600});
+  return file;
 }
 function invocation(agent,prompt,project,files=[]){
   const {engine:id,model,effort,fast,disabled=[]}=agent;
   const access=accessOf(agent);
-  const schemaOrNoMcp=Boolean(agent.schema)||Boolean(agent.noMcp);
+  // keepCodeTools=true olan yapılandırılmış çağrılar (ör. ekip QA, derin planlama, kod inceleme) JSON şemasını zorlarken 8 kod aracını korur.
+  const noMcp=Boolean(agent.noMcp);
+  const schemaOrNoMcp=noMcp||(Boolean(agent.schema)&&!agent.keepCodeTools);
+  // Yerel Katman ekip MCP köprüsü yalnız noMcp:false ve desteklenen motorlarda açılır.
+  const teamMcp=(!noMcp&&supportsTeamMcp(id)&&agent.katmanMcp?.url&&agent.katmanMcp?.token)?agent.katmanMcp:null;
   const flags=[], extraEnv={};
+  let mcpConfigFileData=null, mcpStrict=false;
   if(agent.accountProfile&&agent.accountTermsAccepted){
     try{Object.assign(extraEnv,require('./account-profiles.cjs').envForProfile(id,agent.accountProfile,{termsAccepted:true}))}catch{}
   }
@@ -645,19 +766,47 @@ function invocation(agent,prompt,project,files=[]){
     flags.push('exec','--json','--skip-git-repo-check','--sandbox',{read:'read-only',write:'workspace-write',full:'danger-full-access'}[access],'-c','features.multi_agent=false','-c','features.multi_agent_v2=false');
     if(['on','off'].includes(agent.webMode))flags.push('-c','web_search='+encoded(agent.webMode==='on'?'live':'disabled'));
     for(const m of agent.memoryMcp||[])flags.push('-c','mcp_servers.katman_'+m.name+'.url='+encoded(m.url));
+    if(teamMcp){
+      flags.push('-c','mcp_servers.katman_team.url='+encoded(teamMcp.url),'-c','mcp_servers.katman_team.bearer_token_env_var="KATMAN_MCP_TOKEN"','-c','mcp_servers.katman_team.tool_timeout_sec=120');
+      extraEnv.KATMAN_MCP_TOKEN=teamMcp.token;
+    }
     if(effort)flags.push('-c','model_reasoning_effort='+encoded(effort));
     if(fast)flags.push('-c','service_tier='+encoded(fast));
     const skillsAllOff=schemaOrNoMcp||disabled.includes('skills:*')||disabled.includes('skill:*');
     const offSkills=skillsAllOff?inventory.skills:inventory.skills.filter(s=>disabled.includes('skills:'+s.name));
     if(offSkills.length){
+      const CODEX_SKILLS_ARG_LIMIT=4000;
       const rules=[...codexSettings(project).skillRules,...offSkills.map(s=>({path:s.file,enabled:false}))];
-      flags.push('-c','skills.config=['+rules.map(s=>'{'+(s.path?'path='+encoded(s.path):'name='+encoded(s.name))+',enabled='+s.enabled+'}').join(',')+']');
+      const skillExpr='skills.config=['+rules.map(s=>'{'+(s.path?'path='+encoded(s.path):'name='+encoded(s.name))+',enabled='+s.enabled+'}').join(',')+']';
+      if(skillExpr.length<=CODEX_SKILLS_ARG_LIMIT){
+        flags.push('-c',skillExpr);
+      }else if(skillsAllOff){
+        // Çok sayıda kurulu beceride Windows CreateProcess komut satırı sınırını (ENAMETOOLONG) aşmamak için kısa özellik bayrakları kullanılır.
+        flags.push('-c','features.skip_host_skill_discovery=true','-c','features.omit_skill_descriptions=true');
+      }else{
+        const kept=[];
+        let len=15;
+        for(const r of rules){
+          const item='{'+(r.path?'path='+encoded(r.path):'name='+encoded(r.name))+',enabled='+r.enabled+'}';
+          if(len+item.length+1>CODEX_SKILLS_ARG_LIMIT)break;
+          kept.push(item);
+          len+=item.length+1;
+        }
+        if(kept.length)flags.push('-c','skills.config=['+kept.join(',')+']');
+      }
     }
     const mcpAllOff=schemaOrNoMcp||disabled.includes('mcp:*');
-    for(const kind of ['plugins','mcp'])for(const name of inventory[kind])if(disabled.includes(kind+':'+name)||(kind==='mcp'&&mcpAllOff)){
-      // Codex splits -c paths on literal dots; quotes would become part of the key.
-      if(name.includes('.')){if(mcpAllOff&&kind==='mcp')continue;throw Error('Codex bu öğenin noktalı adını oturum bazında kapatamıyor: '+name)}
-      flags.push('-c',(kind==='mcp'?'mcp_servers':'plugins')+'.'+name+'.enabled=false');
+    const pluginsAllOff=schemaOrNoMcp||disabled.includes('plugins:*')||disabled.includes('plugin:*');
+    if(pluginsAllOff&&inventory.plugins.length>6){
+      flags.push('-c','features.plugins=false');
+    }
+    for(const kind of ['plugins','mcp']){
+      if(kind==='plugins'&&pluginsAllOff&&inventory.plugins.length>6)continue;
+      for(const name of inventory[kind])if(disabled.includes(kind+':'+name)||(kind==='mcp'&&mcpAllOff)){
+        // Codex splits -c paths on literal dots; quotes would become part of the key.
+        if(name.includes('.')){if(mcpAllOff&&kind==='mcp')continue;throw Error('Codex bu öğenin noktalı adını oturum bazında kapatamıyor: '+name)}
+        flags.push('-c',(kind==='mcp'?'mcp_servers':'plugins')+'.'+name+'.enabled=false');
+      }
     }
     if(model)flags.push('-m',model);
     for(const f of files)if(typeof f?.path==='string'&&path.isAbsolute(f.path)&&/\.(?:png|jpe?g|webp|gif)$/i.test(f.path))flags.push('-i',f.path);
@@ -668,6 +817,8 @@ function invocation(agent,prompt,project,files=[]){
     if(model&&model!=='default')flags.push('--model',model);
     if(effort){flags.push('--effort',effort);extraEnv.CLAUDE_CODE_EFFORT_LEVEL=effort}
     if(!process.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC)extraEnv.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1';
+    if(agent.toolSearch===true||disabled.includes(TOOL_SEARCH_ON))extraEnv.ENABLE_TOOL_SEARCH='true';
+    else if(agent.toolSearch===false)extraEnv.ENABLE_TOOL_SEARCH='false';
     if(agent.resumeId)flags.push('--resume',agent.resumeId);
     if(agent.schema)flags.push('--json-schema',JSON.stringify(agent.schema));
     const mcpAllOff=schemaOrNoMcp||disabled.includes('mcp:*');
@@ -683,11 +834,26 @@ function invocation(agent,prompt,project,files=[]){
       }
       for(const m of agent.memoryMcp||[])keepMcp['katman_'+m.name]={type:'http',url:m.url};
       const finalMcp=lazyMcpEnabled?require('./mcp-lazy-proxy.cjs').wrapMcpServersWithLazyProxy(keepMcp,{cacheDir:agent.lazyMcpCacheDir||''}):keepMcp;
-      flags.push('--strict-mcp-config','--mcp-config',JSON.stringify({mcpServers:finalMcp}));
+      if(teamMcp){
+        finalMcp.katman_team={type:'http',url:teamMcp.url,headers:{Authorization:'Bearer '+teamMcp.token}};
+        mcpConfigFileData={mcpServers:finalMcp};
+        mcpStrict=true;
+        if(!process.env.MCP_TOOL_TIMEOUT&&!extraEnv.MCP_TOOL_TIMEOUT)extraEnv.MCP_TOOL_TIMEOUT='120000';
+      }else{
+        flags.push('--strict-mcp-config','--mcp-config',JSON.stringify({mcpServers:finalMcp}));
+      }
+    }else if(teamMcp){
+      const cfgServers={};
+      for(const m of agent.memoryMcp||[])cfgServers['katman_'+m.name]={type:'http',url:m.url};
+      cfgServers.katman_team={type:'http',url:teamMcp.url,headers:{Authorization:'Bearer '+teamMcp.token}};
+      mcpConfigFileData={mcpServers:cfgServers};
+      if(!process.env.MCP_TOOL_TIMEOUT&&!extraEnv.MCP_TOOL_TIMEOUT)extraEnv.MCP_TOOL_TIMEOUT='120000';
     }else if(agent.memoryMcp?.length){
       flags.push('--mcp-config',JSON.stringify({mcpServers:Object.fromEntries(agent.memoryMcp.map(m=>['katman_'+m.name,{type:'http',url:m.url}]))}));
     }
-    const settings={ultracode:false,disableAllHooks:true},deny=(!schemaOrNoMcp&&agent.normalChat&&!disabled.includes(SUBAGENTS_OFF))?[]:['Agent','Task','TeamCreate','Workflow'];
+    // Tasarruf hook'ları (rtk, graft, codegraph-sync, context-mode…) her ajan turunda açık kalır.
+    // Yalnız araçsız iç çağrılarda (hızlı takım planı, kurtarma, bahçıvan, checkpoint) kapanır.
+    const settings=noMcp?{ultracode:false,disableAllHooks:true}:{ultracode:false},deny=(!schemaOrNoMcp&&!agent.schema&&agent.normalChat&&!disabled.includes(SUBAGENTS_OFF))?[]:['Agent','Task','TeamCreate','Workflow'];
     if(agent.webMode==='on')flags.push('--allowedTools','WebSearch','WebFetch');if(agent.webMode==='off')deny.push('WebSearch','WebFetch');
     for(const n of inventory.mcp)if(mcpAllOff||disabled.includes('mcp:'+n))deny.push('mcp__'+n+'__*');
     const offSkills=inventory.skills.filter(s=>disabled.includes('skills:'+s.name)).map(s=>s.name);
@@ -696,8 +862,20 @@ function invocation(agent,prompt,project,files=[]){
       for(const n of offSkills)deny.push('Skill('+n+')','Skill('+n+' *)');
     }
     if(schemaOrNoMcp||disabled.includes('skills:*')||disabled.includes('skill:*'))flags.push('--disable-slash-commands');
-    // Yalnız proje bağlamı: kullanıcı düzeyi CLAUDE.md, hook, eklenti ve izin ayarları yüklenmez.
-    if(schemaOrNoMcp||disabled.includes(CONTEXT_USER_OFF))flags.push('--setting-sources','project,local');
+    // Yalnız proje bağlamı: kullanıcı düzeyi CLAUDE.md, eklenti ve izin ayarları yüklenmez;
+    // kullanıcı tasarruf hook'ları ile token/bütçe sınırları (ENABLE_TOOL_SEARCH, MAX_THINKING_TOKENS, skill bütçesi) korunur.
+    if(schemaOrNoMcp||disabled.includes(CONTEXT_USER_OFF)){
+      flags.push('--setting-sources','project,local');
+      if(!noMcp){
+        const hooks=userClaudeHooks(project);
+        if(hooks)settings.hooks=hooks;
+        const eff=userClaudeEfficiencySettings();
+        Object.assign(settings,eff.settings);
+        for(const [k,v] of Object.entries(eff.env)){
+          if(!(k in extraEnv))extraEnv[k]=v;
+        }
+      }
+    }
     const offPlugins=inventory.plugins.filter(n=>disabled.includes('plugins:'+n));
     if(offPlugins.length)settings.enabledPlugins=Object.fromEntries(offPlugins.map(n=>[n,false]));
     if(fast==='fast')settings.fastMode=true;
@@ -731,11 +909,12 @@ function invocation(agent,prompt,project,files=[]){
     const offSkills=(skillsAllOff?inventory.skills:inventory.skills.filter(s=>disabled.includes('skills:'+s.name))).map(s=>s.name);
     if(offSkills.length)permission.skill=Object.fromEntries(offSkills.map(n=>[n,'deny']));
     for(const m of agent.memoryMcp||[])mcp['katman_'+m.name]={type:'remote',url:m.url,enabled:true};
+    if(teamMcp)mcp.katman_team={type:'remote',url:teamMcp.url,headers:{Authorization:'Bearer '+teamMcp.token},enabled:true,timeout:120000};
     const pluginsAllOff=schemaOrNoMcp||disabled.includes('plugins:*')||disabled.includes('plugin:*');
     const ocConfig={permission,mcp,...(pluginsAllOff?{plugin:[]}:{})};
     extraEnv.OPENCODE_CONFIG_CONTENT=JSON.stringify(ocConfig);
   }else throw Error('Motor tanınmadı.');
-  return {flags,prompt,extraEnv,policy,schema:id==='codex'&&agent.schema?agent.schema:null};
+  return {flags,prompt,extraEnv,policy,schema:id==='codex'&&agent.schema?agent.schema:null,mcpConfigFileData,mcpStrict,mcpTmpDir:teamMcp?.tmpDir||''};
 }
 const TEST_COMMAND=/\b(jest|vitest|mocha|pytest|playwright|node\s+--test|(npm|pnpm|yarn|bun)\s+(run\s+)?test|go\s+test|cargo\s+test|dotnet\s+test)\b/i;
 const READ_TOOL=/^(read|read_file|view_file|view_file_outline|view_code_item|grep|grep_search|glob|ls|list|list_dir|view|find|find_by_name|search|websearch|web_search|webfetch|fetch|mcp)\b/i;
@@ -1374,7 +1553,7 @@ function createTurnTracker(engineId,{warmHit=false,spawnedAt=Date.now()}={}){
 
 function runSingleProcess(agent,prompt,project,signal,onActivity,files=[]){
   const t=resolveTool(agent.engine);if(!t)throw Error(engines[agent.engine].name+' kurulu değil.');
-  const {flags,extraEnv,policy,schema,prompt:input}=invocation(agent,prompt,project,files);
+  const {flags,extraEnv,policy,schema,prompt:input,mcpConfigFileData,mcpStrict,mcpTmpDir}=invocation(agent,prompt,project,files);
   const cfg=agent._timeouts||{};
   const toolIdleMs=Number(cfg.toolIdleMs)||DEFAULT_TOOL_IDLE_MS;
   const toolHardMs=Number(cfg.toolHardMs)||Math.max(DEFAULT_TOOL_HARD_MS,toolIdleMs*2);
@@ -1386,9 +1565,14 @@ function runSingleProcess(agent,prompt,project,signal,onActivity,files=[]){
 
   return new Promise((resolve,reject)=>{
     signal.throwIfAborted();
-    let policyDir;
+    let policyDir, mcpFile;
     if(policy||schema)policyDir=fs.mkdtempSync(path.join(neutral,'katman-policy-'));
     if(policy){const file=path.join(policyDir,'session.toml');fs.writeFileSync(file,policy,{mode:0o600});flags.push('--policy',file)}
+    if(mcpConfigFileData){
+      mcpFile=writeEphemeralMcpConfig(mcpConfigFileData,mcpTmpDir||neutral);
+      if(mcpStrict)flags.push('--strict-mcp-config');
+      flags.push('--mcp-config',mcpFile);
+    }
     // Codex şemayı dosyadan okur; son argüman '-' (stdin) olduğundan şema bayrağı ondan önce girer.
     if(schema){const file=path.join(policyDir,'schema.json');fs.writeFileSync(file,JSON.stringify(schema),{mode:0o600});flags.splice(flags.length-1,0,'--output-schema',file)}
     const tracker=createTurnTracker(agent.engine,{warmHit:false});
@@ -1410,6 +1594,7 @@ function runSingleProcess(agent,prompt,project,signal,onActivity,files=[]){
       clearTimers();
       signal.removeEventListener('abort',kill);
       if(policyDir){try{fs.rmSync(policyDir,{recursive:true,force:true})}catch{} policyDir=null}
+      if(mcpFile){try{fs.unlinkSync(mcpFile)}catch{} mcpFile=null}
     };
     const finish=(ok,val)=>{
       if(settled)return;
@@ -1772,7 +1957,7 @@ async function compactSession(engineId,{sessionId='',cwd=neutral,model='',signal
     const compactEnv=process.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC?{}:{CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:'1'};
     return await new Promise(resolve=>{
       const p=spawn(t.file,[...t.args,...flags],{cwd,windowsHide:true,env:buildChildCliEnv(compactEnv)});
-      let buf='',errOut='',confirmed=false,returnedSid=sid,failure='',settled=false;
+      let buf='',errOut='',confirmed=false,returnedSid=sid,failure='',settled=false,usage=null,cost=null;
       const done=res=>{if(settled)return;settled=true;clearTimeout(timer);if(p.exitCode===null)killTree(p);resolve(res)};
       const timer=setTimeout(()=>done({ok:false,unsupported:false,confirmed:false,sessionId:returnedSid,reason:'Sıkıştırma zaman aşımına uğradı.'}),timeoutMs);
       if(signal)signal.addEventListener('abort',()=>done({ok:false,unsupported:false,confirmed:false,sessionId:returnedSid,reason:'İptal edildi.'}),{once:true});
@@ -1782,7 +1967,11 @@ async function compactSession(engineId,{sessionId='',cwd=neutral,model='',signal
           const e=JSON.parse(line);
           if(e.session_id)returnedSid=String(e.session_id);
           if(e.type==='system'&&e.subtype==='compact_boundary')confirmed=true;
-          if(e.type==='result'&&e.is_error)failure=String(e.result||e.subtype||'Claude sıkıştırma hatası');
+          if(e.type==='result'){
+            if(e.usage&&typeof e.usage==='object')usage=e.usage;
+            if(typeof e.total_cost_usd==='number')cost=e.total_cost_usd;
+            if(e.is_error)failure=String(e.result||e.subtype||'Claude sıkıştırma hatası');
+          }
         }catch{}
       };
       p.stdout.on('data',d=>{buf+=d;const lines=buf.split(/\r?\n/);buf=lines.pop();lines.forEach(parseLine)});
@@ -1791,7 +1980,7 @@ async function compactSession(engineId,{sessionId='',cwd=neutral,model='',signal
       p.on('close',code=>{
         if(buf)parseLine(buf);
         const ok=confirmed&&!failure&&code===0;
-        done({ok,unsupported:false,confirmed,sessionId:returnedSid,reason:ok?'':(failure||errOut.trim().slice(0,240)||'CLI sıkıştırma onayı dönmedi.')});
+        done({ok,unsupported:false,confirmed,sessionId:returnedSid,usage,cost,reason:ok?'':(failure||errOut.trim().slice(0,240)||'CLI sıkıştırma onayı dönmedi.')});
       });
       p.stdin.end();
     });
@@ -1855,5 +2044,5 @@ async function compactSession(engineId,{sessionId='',cwd=neutral,model='',signal
   return {ok:false,unsupported:true,confirmed:false,reason:'Desteklenmeyen motor.'};
 }
 
-module.exports={CONTEXT_USER_OFF,SUBAGENTS_OFF,LAZY_MCP_ON,computeSmartLeanDisabled,canRecoverContext,engines,FALLBACK_MODELS,agyModels,inspect,scanCapabilities,claudeQuota,codexQuota,geminiQuota,parseAgyUsage,call,resolveTool,clearConfigCache,claudeMcpServers,createTurnTracker,execute,stopHandshakes,killTree,isSafeToKillPid,buildChildCliEnv,decode,testResult,activityKind,invocation,config,openModels,parseClaudeLimits,observedQuota,recordObservedQuota,cliInfo,normalizeContextTelemetry,extractMarkdownTodos,applyClaudeTaskTools,bindClaudeTaskResults,COMPACTION_SUPPORT,compactSession};
+module.exports={CONTEXT_USER_OFF,SUBAGENTS_OFF,LAZY_MCP_ON,TOOL_SEARCH_ON,supportsTeamMcp,cleanupStaleMcpFiles,writeEphemeralMcpConfig,filterCodeToolHooks,userClaudeHooks,computeSmartLeanDisabled,canRecoverContext,engines,FALLBACK_MODELS,agyModels,inspect,scanCapabilities,claudeQuota,codexQuota,geminiQuota,parseAgyUsage,call,resolveTool,clearConfigCache,claudeMcpServers,createTurnTracker,execute,stopHandshakes,killTree,isSafeToKillPid,buildChildCliEnv,decode,testResult,activityKind,invocation,config,openModels,parseClaudeLimits,observedQuota,recordObservedQuota,cliInfo,normalizeContextTelemetry,extractMarkdownTodos,applyClaudeTaskTools,bindClaudeTaskResults,COMPACTION_SUPPORT,compactSession};
 

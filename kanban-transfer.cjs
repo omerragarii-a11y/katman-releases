@@ -86,6 +86,19 @@ function saveTaskMarkdown(project, { title = '', description = '', files = [], f
   return { path: fullPath, relPath, fileName, number, updated };
 }
 
+function deleteTaskMarkdown(project, storedRelPath) {
+  const dir = path.resolve(markdownDir(project));
+  const st = resolveMarkdownStatus(project, storedRelPath);
+  if (!st.exists) return { deleted: false, existed: false, fileName: '' };
+  const full = path.resolve(st.fullPath);
+  const relToDir = path.relative(dir, full);
+  if (!relToDir || relToDir.startsWith('..') || path.isAbsolute(relToDir) || !/\.md$/i.test(full)) {
+    throw Error('Yalnızca Kanban Markdown klasöründeki .md dosyaları buradan silinebilir.');
+  }
+  fs.unlinkSync(full);
+  return { deleted: true, existed: true, fileName: st.fileName, relPath: st.relPath };
+}
+
 // ---------------------------------------------------------------------------
 // Win32 pencere bulma / odaklama / atomik PNG+DIB pano / yapıştırma yardımcısı
 // ---------------------------------------------------------------------------
@@ -1127,6 +1140,7 @@ module.exports = {
   resolveMarkdownStatus,
   buildMarkdownContent,
   saveTaskMarkdown,
+  deleteTaskMarkdown,
   listWarpTargets,
   listAntigravityTargets,
   matchWarpFrames,

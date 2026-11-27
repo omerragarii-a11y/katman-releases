@@ -12,6 +12,7 @@ import { activityView, messageContext, messageImages, roster, trace, viewToggle 
 import { computeContextSnapshot, contextInspectorHtml, inspectorTabBar, warmthAlertHtml } from './context-inspector.js';
 import { countDisabledTools } from './chat-tools-modal.js';
 import { agentChatTurns, turnRailHtml } from './turn-rail.js';
+import { chatSideDockHtml } from './chat-side-dock.js';
 import { fileLink, projectRel } from './file-link.js';
 import { overBudget, totals, teamBudget, teamBudgetLabel } from './sessions.js';
 import { mentionTarget } from './mention.js';
@@ -19,6 +20,7 @@ import { verifyBadge } from './verify.js';
 import { buildInterleavedSegments, renderInterleavedTimelineHtml, renderRichStepRows } from './interleaved-stream.js';
 import { heartbeatBadgeHtml, summarizeHeartbeats } from './heartbeat-display.js';
 import { richResultStripHtml, interactionCardsHtml } from './interaction-cards.js';
+import { reportCapRailHtml } from './report-cap-rail.js';
 
 const LIVE_DIFF_FILES = 8;
 export function liveDiff(s, active, scopedItems = null) {
@@ -124,6 +126,7 @@ export function changesDockHtml(s, { running = false, items = [], open = true, s
         <span class="cd-path mono">${esc(shortMiddlePath(full))}</span>
       </button>
       <div class="cd-row-acts">
+        <button type="button" class="cd-row-btn" data-cd-read="${esc(rel)}" title="Belge okuyucuda aç">${icon('book-open')}</button>
         <button type="button" class="cd-row-btn" data-cd-edit="${esc(rel)}" title="Editörde aç">${icon('external-link')}</button>
       </div>
     </div>`;
@@ -508,16 +511,11 @@ export function chatView(s, target, draft, messages, session = '', settings = {}
   const recipients = [...s.teams.map(t => ({ id: t.id, name: t.name, label: 'Ekip · ' + t.members.length + ' üye' })), ...s.agents.filter(a => a.enabled && !teamOf(s, a.id)).map(a => ({ ...a, label: memberDisplay(s, a).roleTitle + ' · ' + registry[a.engine].name }))];
   const picker = '<details class="chat-recipient"><summary aria-label="Alıcı seç">' + icon('at-sign') + ' ' + esc(name) + '</summary><div class="chat-recipient-pop"><input id="recipientSearch" placeholder="Alıcı ara" aria-label="Alıcı ara"><div class="chat-recipient-list">' + recipients.map(a => btn('channel', (a.engine ? avatar(a) : icon('users')) + '<span><b>' + esc(a.name) + '</b><small>' + esc(a.label) + '</small></span>', '', 'listbtn', 'data-recipient="' + esc(a.name) + '" ' + idAttr(a.id))).join('') + '</div></div></details>';
 
-  const viewBar = messages.length ? `<div class="chat-view-bar">
-    <div class="chat-view-bar-left">
-      <i class="dot ${isDetailed ? 'is-det' : 'is-sum'}"></i>
-      <span>${isDetailed ? '<strong>Detaylı mod</strong> · Ajan adımları, araç çağrıları, ayrıntılar ve kod blokları' : '<strong>Özet modu</strong> · Canlı kısa ajan durumu ve temiz özet raporları'}</span>
-    </div>
-    <div class="chat-view-bar-switch" role="group" aria-label="Sohbet görünüm modu">
-      <button type="button" data-activity-view="ozet" class="${!isDetailed ? 'active' : ''}" aria-pressed="${!isDetailed}">Özet</button>
-      <button type="button" data-activity-view="detayli" class="${isDetailed ? 'active' : ''}" aria-pressed="${isDetailed}">Detaylı</button>
-    </div>
-  </div>`: '';
+  const viewModePill = `<div class="composer-view-switch" role="group" aria-label="Sohbet görünüm modu">
+    <i class="dot ${isDetailed ? 'is-det' : 'is-sum'}" aria-hidden="true"></i>
+    <button type="button" data-activity-view="ozet" class="${!isDetailed ? 'active' : ''}" aria-pressed="${!isDetailed}" title="Özet modu · Canlı kısa ajan durumu ve temiz özet raporları">Özet</button>
+    <button type="button" data-activity-view="detayli" class="${isDetailed ? 'active' : ''}" aria-pressed="${isDetailed}" title="Detaylı mod · Ajan adımları, araç çağrıları, ayrıntılar ve kod blokları">Detaylı</button>
+  </div>`;
 
   const lastAgentMsgByTask = new Map();
   for (const m of messages) { if (m.who !== 'user' && m.task) lastAgentMsgByTask.set(m.task, m.id || m.time) }
@@ -589,22 +587,43 @@ export function chatView(s, target, draft, messages, session = '', settings = {}
       <article class="conversation-message is-agent" data-who="${esc(m.who || '')}" data-turn-anchor="${esc('reply-' + String(m.id || m.time || msgIdx))}">
         <div class="message-avatar is-living-frame${isLead ? ' is-lead' : ''}">${a ? livingAvatar(a, 'wave') : icon('message-circle')}</div>
         <div class="message-content">
-          <div class="message-text report-card${isDetailed ? ' is-detailed' : ''}${isLead ? ' is-lead' : ''}${isSoloMemberTurn ? ' is-solo-member' : ''}">
-            <div class="report-head">
-              <div class="report-head-left">
-                <strong class="report-author">${esc(displayName)}</strong>
-                <span class="report-badge${isLead ? ' is-lead' : ''}">${icon('clipboard-check')}${esc(badgeLabel)}</span>
-                ${guestTag}
+          <div class="report-card-row">
+            <div class="message-text report-card${isDetailed ? ' is-detailed' : ''}${isLead ? ' is-lead' : ''}${isSoloMemberTurn ? ' is-solo-member' : ''}">
+              <div class="report-head">
+                <div class="report-head-left">
+                  <strong class="report-author">${esc(displayName)}</strong>
+                  <span class="report-badge${isLead ? ' is-lead' : ''}">${icon('clipboard-check')}${esc(badgeLabel)}</span>
+                  ${guestTag}
+                </div>
+                <div class="report-head-right">
+                  <time class="report-time">${stampClock(m.time)}</time>
+                  <button type="button" class="report-expand-btn" data-action="openAgentReplyReader" ${idAttr(m.id)} title="Detaylı belge okuyucuda aç" aria-label="Detaylı belge okuyucuda aç">${icon('maximize-2')}</button>
+                </div>
               </div>
-              <time class="report-time">${stampClock(m.time)}</time>
+              ${cardBody}
             </div>
-            ${cardBody}
+            ${isFinalTaskMsg ? reportCapRailHtml((s.feed || []).filter(e => e.task === m.task)) : ''}
           </div>
           ${isFinalTaskMsg ? richResultStripHtml(raw, taskObj?.edited || []) : ''}
+          ${isFinalTaskMsg && Array.isArray(taskObj?.screenshots) && taskObj.screenshots.length ? `<div class="chat-shot-strip" aria-label="Tarayıcı ekran görüntüleri">${messageImages(taskObj.screenshots)}</div>` : ''}
           ${taskChangesHtml}
           ${taskMetaBarHtml}
           ${soloFollowBar}
-          <div class="reply-tools">${btn('replyCopy', 'Kopyala', 'copy', 'mini', idAttr(m.id))}${btn('replyMemory', 'Hafızaya ekle', 'brain', 'mini', idAttr(m.id))}</div>
+          <div class="reply-tools">${btn('openAgentReplyReader', 'Detaylı aç', 'book-open', 'mini', idAttr(m.id))}${btn('replyCopy', 'Kopyala', 'copy', 'mini', idAttr(m.id))}${btn('replyMemory', 'Hafızaya ekle', 'brain', 'mini', idAttr(m.id))}${(() => {
+            if (!isFinalTaskMsg) return '';
+            const rep = s.reports.findLast(r => r.task === m.task);
+            const mr = rep?.memoryResult;
+            if (rep?.memoryPending || mr?.status === 'pending') {
+              return `<button type="button" class="mini reply-memory-pill is-pending" data-action="memoryInbox" title="Onay bekleyen hafıza önerilerini incele">${icon('brain')}<span>Hafızaya eklensin mi?${mr?.pending > 1 ? ' (' + mr.pending + ')' : ''}</span></button>`;
+            }
+            if (mr?.status === 'saved') {
+              return `<button type="button" class="mini reply-memory-pill is-saved" data-action="memory" title="Otomatik hafıza güncellendi · proje notlarını aç">${icon('brain')}<span>Otomatik hafıza güncellendi${mr.added > 0 ? ' (+' + mr.added + ')' : ''}</span></button>`;
+            }
+            if (mr?.status === 'existing') {
+              return `<button type="button" class="mini reply-memory-pill is-existing" data-action="memory" title="Bu yanıttaki notlar zaten proje hafızasında">${icon('brain')}<span>Hafızada güncel</span></button>`;
+            }
+            return '';
+          })()}</div>
         </div>
       </article>
     </div>`;
@@ -614,7 +633,7 @@ export function chatView(s, target, draft, messages, session = '', settings = {}
     const author = s.agents.find(a => a.id === d.agent), nameOf = id => { const m = s.agents.find(a => a.id === id); if (!m) return id; const md = memberDisplay(s, m, team); return md.roleTop + ' · ' + md.nameBottom };
     const stepOf = ref => { const i = d.jobs.findIndex(j => j.id === ref); return i < 0 ? ref : '#' + (i + 1); };
     const steps = d.jobs.map((j, i) => `<li class="plan-step"><span class="plan-step-no">${i + 1}</span><div><div class="plan-step-head"><b>${esc(nameOf(j.agent))}</b>${(j.after || []).length ? '<small>' + icon('corner-down-right') + ' ' + esc(j.after.map(stepOf).join(', ')) + ' sonrası</small>' : ''}</div><p>${esc(j.task)}</p></div></li>`).join('');
-    return `<article class="plan-card" role="group" aria-label="Plan onayı"><header>${icon('list-checks')}<div><strong>${esc(d.title)}</strong><small>${esc(author?.name || 'Lider')} hazırladı · ${d.jobs.length} adım · onayın bekleniyor</small></div></header><ol class="plan-steps">${steps}</ol><footer>${btn('planReject', 'Reddet', 'x', '', idAttr(d.id))}${btn('planSoloLead', 'Sen tek başına yap', 'user-check', '', idAttr(d.id))}${btn('plan', 'Düzenle', 'pencil', '', idAttr(d.id))}${btn('planApprove', 'Onayla ve başlat', 'check', 'primary', idAttr(d.id))}</footer></article>`;
+    return `<article class="plan-card" role="group" aria-label="Plan onayı"><header>${icon('list-checks')}<div class="plan-head-copy"><strong>${esc(d.title)}</strong><small>${esc(author?.name || 'Lider')} hazırladı · ${d.jobs.length} adım · onayın bekleniyor</small></div>${btn('openPlanReader', 'Detaylı aç', 'book-open', 'mini plan-reader-btn', idAttr(d.id))}</header><ol class="plan-steps">${steps}</ol><footer>${btn('planReject', 'Reddet', 'x', '', idAttr(d.id))}${btn('planSoloLead', 'Sen tek başına yap', 'user-check', '', idAttr(d.id))}${btn('plan', 'Düzenle', 'pencil', '', idAttr(d.id))}${btn('planApprove', 'Onayla ve başlat', 'check', 'primary', idAttr(d.id))}</footer></article>`;
   };
   const teamLabel = team ? `<span class="channel-team">${icon('users-round')}</span><div><h2>${esc(name)}</h2><small>${members.length} üye${leaderDisp ? ' · ' + esc(leaderDisp.roleTop) + ': ' + esc(leaderDisp.nameBottom) : ''}</small></div>` : person ? identity(s, person) : esc(name);
   const model = person ? registry[person.engine].name + ' · ' + (person.model || 'Varsayılan model') : 'Ekip motorları';
@@ -645,7 +664,70 @@ export function chatView(s, target, draft, messages, session = '', settings = {}
   const toolsDisabledCount = team
     ? members.reduce((sum, m) => sum + countDisabledTools(s, m.engine, m.disabled), 0)
     : (speaker ? countDisabledTools(s, speaker.engine, speaker.disabled) : 0);
-  const toolsBtn = target ? btn('chatTools', toolsDisabledCount ? 'Araçlar · ' + toolsDisabledCount + ' kapalı' : 'Araçlar', 'wrench', 'mini' + (toolsDisabledCount ? ' is-active-tools' : ''), 'title="MCP sunucuları, beceriler ve eklentileri aç/kapat"') + (ctxSnap.nativeId ? btn('openSessionTerminal', 'Terminalde aç', 'terminal', 'mini', 'title="Bu oturumun yerel CLI oturumunu terminalde aç"') : '') : '';
+  const sideDockItems = [
+    {
+      action: 'sessions',
+      label: curEntry?.name || 'Genel sohbet',
+      ico: 'messages-square',
+      title: 'Oturumlar arasında geçiş yap veya yeni oturum aç'
+    },
+    {
+      action: 'sessionWorktree',
+      label: curEntry?.worktree ? 'Yalıtılmış ⑂' : 'Yalıt',
+      ico: 'git-branch',
+      cls: curEntry?.worktree ? 'is-active-wt' : '',
+      badge: curEntry?.worktree ? '⑂' : '',
+      title: 'Oturumu ayrı git çalışma ağacında çalıştır'
+    },
+    {
+      action: 'sessionInstruction',
+      label: curEntry?.instruction ? 'Talimat ✓' : 'Talimat',
+      ico: 'scroll-text',
+      cls: curEntry?.instruction ? 'is-active-inst' : '',
+      badge: curEntry?.instruction ? '✓' : '',
+      title: 'Bu oturumdaki her göreve eklenecek talimat'
+    },
+    target ? {
+      action: 'chatTools',
+      label: toolsDisabledCount ? 'Araçlar · ' + toolsDisabledCount + ' kapalı' : 'Araçlar',
+      ico: 'wrench',
+      cls: toolsDisabledCount ? 'is-active-tools' : '',
+      badge: toolsDisabledCount ? String(toolsDisabledCount) : '',
+      title: 'MCP sunucuları, beceriler ve eklentileri aç/kapat'
+    } : null,
+    target && ctxSnap.nativeId ? {
+      action: 'openSessionTerminal',
+      label: 'Terminalde aç',
+      ico: 'terminal',
+      title: 'Bu oturumun yerel CLI oturumunu terminalde aç'
+    } : null,
+    {
+      action: 'openGlobalSearch',
+      label: 'Ara & Dallar',
+      ico: 'search',
+      title: 'Tüm geçmişte arama ve dallanma ağacı'
+    },
+    {
+      action: 'toggleBrowserPane',
+      label: s.browser?.open ? 'Tarayıcıyı gizle' : 'Tarayıcı',
+      ico: 'globe',
+      cls: s.browser?.open ? 'is-active-browser' : '',
+      title: 'Gömülü AI Tarayıcı: kalıcı oturum, proje geçmişi ve AgentShot'
+    },
+    messages.length ? {
+      action: 'sessionCompact',
+      label: 'Özetle',
+      ico: 'fold-vertical',
+      title: 'Geçmişi kısa özetle yeni oturumda sürdür'
+    } : null,
+    {
+      action: 'chatRecords',
+      label: 'Kayıtlar',
+      ico: 'notebook-text',
+      title: 'Konuşma kayıtları: revizyonlar, raporlar, kararlar, yapılacaklar'
+    }
+  ];
+  const sideDockHtml = chatSideDockHtml(sideDockItems, { ariaLabel: team ? 'Ekip sohbeti araçları' : 'Ajan sohbeti araçları' });
   const todoDockMarkup = settings.todoDockHtml ?? todoDockHtml(resolveAgentTodoDock(s, target, session, collectSteps), { open: settings.todoOpen !== false });
   const liveStripMarkup = composerLiveStripHtml(s, target, session);
   const warmOwnerId = team ? team.lead : target;
@@ -662,12 +744,12 @@ export function chatView(s, target, draft, messages, session = '', settings = {}
   return `<div class="conversation-space"><div class="chats conversation-grid">
     ${directory}
     <section class="panel chat-main" aria-label="Aktif sohbet">
-      <header class="chat-header"><div class="chat-header-identity row">${teamLabel}</div><div class="chat-header-actions"><div class="chat-toolbar-capsule">${btn('sessions', esc(curEntry?.name || 'Genel sohbet'), 'messages-square', 'mini')}${btn('sessionWorktree', curEntry?.worktree ? 'Yalıtılmış ⑂' : 'Yalıt', 'git-branch', 'mini' + (curEntry?.worktree ? ' is-active-wt' : ''), 'title="Oturumu ayrı git çalışma ağacında çalıştır"')}${btn('sessionInstruction', curEntry?.instruction ? 'Talimat ✓' : 'Talimat', 'scroll-text', 'mini' + (curEntry?.instruction ? ' is-active-inst' : ''), 'title="Bu oturumdaki her göreve eklenecek talimat"')}${toolsBtn}${btn('openGlobalSearch', 'Ara & Dallar', 'search', 'mini', 'title="Tüm geçmişte arama ve dallanma ağacı"')}${ctxSnap.nativeId ? btn('openSessionTerminal', 'Terminalde aç', 'terminal', 'mini', 'title="Bu oturumun yerel CLI oturumunu terminalde aç"') : ''}${messages.length ? btn('sessionCompact', 'Özetle', 'fold-vertical', 'mini', 'title="Geçmişi kısa özetle yeni oturumda sürdür"') : ''}${btn('sessionUsage', (usageWarn ? '⚠ ' : '') + totals(s).tokens + ' token · ' + (totals(s).price === 'Bildirilmiyor' ? '$ —' : totals(s).price), 'gauge', 'mini' + (usageWarn ? ' is-warn' : ''), 'title="Maliyet ve kullanım"')}${budgetPill}</div>${running ? btn('stop', 'Durdur', 'square', 'mini danger', idAttr(running.id)) : ''}<div class="chat-toolbar-icons">${btn('deleteCurrentSession', '', 'trash-2', 'icon-btn', 'title="' + (running ? 'Ajanı durdur ve oturumu sil' : 'Bu oturumu sil') + '" aria-label="' + (running ? 'Ajanı durdur ve oturumu sil' : 'Bu oturumu sil') + '"')}${btn('chatRecords', '', 'notebook-text', 'icon-btn', 'title="Konuşma kayıtları: revizyonlar, raporlar, kararlar, yapılacaklar" aria-label="Konuşma kayıtları"')}${btn('chatPanel', '', 'panel-right', 'icon-btn chat-panel-toggle', 'title="Çalışma ayrıntıları" aria-label="Çalışma ayrıntıları" aria-controls="chatInspector" aria-expanded="false"')}</div></div></header>${team ? filterBar(members, settings.memberFilter) : ''}
-      <div class="chat-log-wrap">${turnRailHtml(agentChatTurns(messages, s.tasks))}<div class="chat-log conversation-log" id="chatLog" aria-label="Mesaj geçmişi"><div class="conversation-thread ${isDetailed ? 'is-detailed-mode' : 'is-summary-mode'}">${viewBar}${history || modeCards + welcome}${s.reports.some(r => r.memoryPending) ? btn('memoryInbox', 'Hafızaya eklensin mi? Önerileri incele', 'brain', 'chat-question') : ''}<div id="chatSummaryLive">${summaryLiveHtml(s, target, session)}</div><div id="chatSteps">${liveTimelineHtml(s, target, session, { formatText: formatRichReport })}</div><div id="chatChangesDock">${changesDockHtml(s, { running: Boolean(running || active), items: activeTaskItems, open: settings.changesOpen !== false, scopeLabel: 'Aktif görev', id: 'live', compact: true })}</div>${interactionCardsHtml(s, { sessionKey: 'chat:' + target + ':' + (session || ''), taskId: running?.id || '', teamId: team ? team.id : '' })}${pendingPlan ? planCard(pendingPlan) : ''}${question ? btn('answer', esc(question.title), 'reply', 'chat-question', idAttr(question.id)) : ''}${(issue || lastTask?.quotaWait) ? issueBox(lastTask, issue || '') : ''}</div></div><button type="button" id="btnScrollBottom" class="chat-scroll-btn" title="En alta in" aria-label="En alta in" hidden>${icon('arrow-down')}</button></div>
+      <header class="chat-header"><div class="chat-header-identity row">${teamLabel}</div><div class="chat-header-actions"><div class="chat-header-metrics">${btn('sessionUsage', (usageWarn ? '⚠ ' : '') + totals(s).tokens + ' token · ' + (totals(s).price === 'Bildirilmiyor' ? '$ —' : totals(s).price), 'gauge', 'mini' + (usageWarn ? ' is-warn' : ''), 'title="Maliyet ve kullanım"')}${budgetPill}</div>${running ? btn('stop', 'Durdur', 'square', 'mini danger', idAttr(running.id)) : ''}<div class="chat-toolbar-icons">${btn('deleteCurrentSession', '', 'trash-2', 'icon-btn', 'title="' + (running ? 'Ajanı durdur ve oturumu sil' : 'Bu oturumu sil') + '" aria-label="' + (running ? 'Ajanı durdur ve oturumu sil' : 'Bu oturumu sil') + '"')}${btn('chatPanel', '', 'panel-right', 'icon-btn chat-panel-toggle', 'title="Çalışma ayrıntıları" aria-label="Çalışma ayrıntıları" aria-controls="chatInspector" aria-expanded="false"')}</div></div></header>${team ? filterBar(members, settings.memberFilter) : ''}
+      <div class="chat-log-wrap">${turnRailHtml(agentChatTurns(messages, s.tasks))}${sideDockHtml}<div class="chat-log conversation-log" id="chatLog" aria-label="Mesaj geçmişi"><div class="conversation-thread ${isDetailed ? 'is-detailed-mode' : 'is-summary-mode'}">${history || modeCards + welcome}${s.reports.some(r => r.memoryPending) ? btn('memoryInbox', 'Hafızaya eklensin mi? Önerileri incele', 'brain', 'chat-question') : ''}<div id="chatSummaryLive">${summaryLiveHtml(s, target, session)}</div><div id="chatSteps">${liveTimelineHtml(s, target, session, { formatText: formatRichReport })}</div><div id="chatChangesDock">${changesDockHtml(s, { running: Boolean(running || active), items: activeTaskItems, open: settings.changesOpen !== false, scopeLabel: 'Aktif görev', id: 'live', compact: true })}</div>${interactionCardsHtml(s, { sessionKey: 'chat:' + target + ':' + (session || ''), taskId: running?.id || '', teamId: team ? team.id : '' })}${pendingPlan ? planCard(pendingPlan) : ''}${question ? btn('answer', esc(question.title), 'reply', 'chat-question', idAttr(question.id)) : ''}${(issue || lastTask?.quotaWait) ? issueBox(lastTask, issue || '') : ''}</div></div><button type="button" id="btnScrollBottom" class="chat-scroll-btn" title="En alta in" aria-label="En alta in" hidden>${icon('arrow-down')}</button></div>
       <div class="chat-fixed-docks"><div id="todoDock" class="todo-dock-host">${todoDockMarkup}</div><div id="bgTasksDock" class="bg-dock-host">${settings.bgDockHtml || ''}</div></div>
       <div id="chatWarmthAlert" data-warmth-alert-host data-warmth-expires="${ctxSnap.warmth?.expiresAt || 0}" data-compaction-state="${esc(ctxSnap.compaction?.state || 'idle')}">${warmthAlertHtml(ctxSnap.warmth, ctxSnap.compaction)}</div>
       <div id="chatQueue" class="queue-dock-host">${queueList(s, target, session, { open: settings.queueOpen !== false })}</div>
-      <form class="ctx-composer conversation-composer" id="composer"><div class="conversation-editor"><div id="composerLiveStrip" class="composer-live-strip${liveStripMarkup ? ' is-active' : ''}" role="status" aria-live="polite">${liveStripMarkup}</div><div class="composer-scope">${team ? teamTargetPicker : (agentPick ? '' : picker)}<span title="${esc(s.project)}">${icon('folder-open')} ${esc(s.projects?.find(p => p.folder === s.project)?.name || s.project.split(/[\\/]/).at(-1))}</span>${warmPillHtml}</div>
+      <form class="ctx-composer conversation-composer" id="composer"><div class="conversation-editor"><div id="composerLiveStrip" class="composer-live-strip${liveStripMarkup ? ' is-active' : ''}" role="status" aria-live="polite">${liveStripMarkup}</div><div class="composer-scope">${team ? teamTargetPicker : (agentPick ? '' : picker)}<span title="${esc(s.project)}">${icon('folder-open')} ${esc(s.projects?.find(p => p.folder === s.project)?.name || s.project.split(/[\\/]/).at(-1))}</span><div class="composer-scope-right">${warmPillHtml}${viewModePill}</div></div>
         ${team ? '<div class="mention-pop" id="mentionPop" role="listbox" aria-label="Üye etiketle" hidden><div class="pop-head"><span>@ Tek Üye Seç</span><em>↑↓ · Enter</em></div>' + activeMembers.map(a => { const md = memberDisplay(s, a, team); return '<button type="button" role="option" class="mention-option" data-mention="' + esc(a.id) + '" data-name="' + esc(a.name) + '">' + avatar(a) + '<span class="member-stack"><small class="member-role-top">' + esc(md.roleTop) + '</small><b>' + esc(md.nameBottom) + '</b></span></button>' }).join('') + '</div>' : ''}${commandPopHtml()}<textarea id="chatInput" data-target="${esc(target)}" placeholder="${placeholderText}" aria-label="Mesaj" required rows="2">${esc(draft || '')}</textarea>
         <div class="conversation-toolbar"><div id="chatContext" class="ctx-context"></div><div class="conversation-controls">${approval}${handoff}${btn('notebook', '', 'notebook-pen', 'icon-btn', 'aria-label="Not defteri"')}${agentPick || btn('chatSettings', esc(model), 'sliders-horizontal', 'chat-model', 'title="Ekip motoru: üyelerin motor, model ve araç ayarları"')}${running ? `<button type="button" id="chatSteerBtn" class="send-now-icon-btn" data-task="${esc(running.id)}" title="Çalışan turu kesmeden canlı yönlendir" aria-label="Çalışan turu kesmeden canlı yönlendir">${icon('navigation')}</button>` : ''}${sendButton(!!running, target)}</div></div>
       </div><small class="conversation-key"><span>Komutlar için <kbd>/</kbd> yaz${team ? ' · Tek üye için <kbd>@</kbd>' : ''}</span><span><kbd>Enter</kbd> ile gönder · <kbd>Shift</kbd> + <kbd>Enter</kbd> yeni satır</span></small></form>

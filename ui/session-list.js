@@ -145,8 +145,58 @@ export function visibleRows(rows,{query='',filter='all'}={}){
     .sort((a,b)=>Number(b.pinned)-Number(a.pinned)||b.updated-a.updated||a.name.localeCompare(b.name,'tr'));
 }
 
+export function groupVisibleRows(shown,groups=[],groupMap={},options={}){
+  const list=Array.isArray(groups)?groups:[];
+  const map=groupMap&&typeof groupMap==='object'?groupMap:{};
+  const validGroupIds=new Set(list.map(g=>g.id));
+  const buckets=new Map(list.map(g=>[g.id,[]]));
+  const ungrouped=[];
+  for(const row of shown){
+    const gid=map[row.key];
+    if(gid&&validGroupIds.has(gid))buckets.get(gid).push(row);
+    else ungrouped.push(row);
+  }
+  const searching=Boolean(options?.searching);
+  const grouped=list
+    .map(group=>({group,rows:buckets.get(group.id)||[]}))
+    .filter(item=>!searching||item.rows.length>0);
+  return {grouped,ungrouped};
+}
+
 // Okunmamış rozeti: dikkat isteyen durum + görülmemiş güncelleme, açık oturum hariç.
 export function unreadOf(row,seen,current){
   if(row.key===current||!ATTENTION.has(row.status))return '';
   return row.updated>(seen[row.key]||0)?row.status:'';
+}
+
+// Görev kartından ilgili sohbet oturumuna ve kullanıcının ilk görev mesajına güvenli yönlendirme.
+export function resolveTaskChatTarget(s,task){
+  if(!s||!task)return {exists:false,deleted:false,reason:''};
+  const norm=v=>String(v||'').replace(/\s+/g,' ').trim();
+  if(task.normalChatId){
+    const nc=(s.normalChats||[]).find(c=>c.id===task.normalChatId);
+    if(!nc)return {exists:false,deleted:true,reason:'Oturum silinmiştir.'};
+    const msgs=Array.isArray(nc.messages)?nc.messages:[];
+    let idx=msgs.findIndex(m=>m&&m.role==='user'&&m.kanbanTaskId===task.id);
+    if(idx<0){
+      const desc=norm(task.description);
+      const title=norm(task.title);
+      idx=msgs.findIndex(m=>m&&m.role==='user'&&(norm(m.text)===desc||(title&&norm(m.text)===title)));
+    }
+    const anchorId=idx>=0?'turn-'+String(msgs[idx].id||idx):'';
+    return {exists:true,deleted:false,target:NORMAL_TARGET,sessionId:nc.id,anchorId};
+  }
+  if(task.target){
+    const hasTarget=(s.agents||[]).some(a=>a.id===task.target)||(s.teams||[]).some(t=>t.id===task.target);
+    if(!hasTarget)return {exists:false,deleted:true,reason:'Oturum silinmiştir.'};
+    const sid=task.session||'';
+    if(sid&&!(s.sessions||[]).some(v=>v.id===sid&&v.target===task.target)){
+      return {exists:false,deleted:true,reason:'Oturum silinmiştir.'};
+    }
+    const scoped=(s.messages||[]).filter(m=>m.target===task.target&&sessionOf(s,m)===sid);
+    const idx=scoped.findIndex(m=>m&&m.who==='user'&&m.task===task.id);
+    const anchorId=idx>=0?'turn-'+String(scoped[idx].id||scoped[idx].task||idx):'';
+    return {exists:true,deleted:false,target:task.target,sessionId:sid,anchorId};
+  }
+  return {exists:false,deleted:false,reason:''};
 }

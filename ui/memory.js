@@ -5,7 +5,7 @@ import {modal} from './forms.js';
 const api=(op,p)=>window.katman.do(op,p);
 const types=['Bilgi','Karar','Ders','Uyarı','Yapılacak','Referans','Desen','Bağlam'];
 const budgets=[600,1200,2500];
-const tabs={active:'Notlar',pending:'Gelen kutusu',graph:'Graf',archive:'Arşiv'};
+const tabs={active:'Notlar',pending:'Gelen kutusu',instructions:'Talimatlar',graph:'Graf',archive:'Arşiv'};
 const scopes={all:'Tümü',proje:'Proje',global:'Global',oturum:'Oturum'};
 const action=(key,title,glyph='',extra='')=>'<button type="button" class="mini" data-mem="'+key+'" '+extra+'>'+(glyph?icon(glyph):'')+esc(title)+'</button>';
 const lower=v=>String(v||'').toLocaleLowerCase('tr');
@@ -67,29 +67,121 @@ function archiveView(list){
   +(list.map(n=>row(n,'archive')).join('')||'<p class="mem-empty">Arşivlenmiş not yok. Bahçıvan bayat notları buraya taşır, istediğin an geri alabilirsin.</p>')+'</div>';
 }
 
+function instructionsView(projItems,sessItems){
+ const kindLabel={normal:'Normal CLI',team:'Ekip',agent:'Bireysel'};
+ const projHtml=projItems.length
+  ? projItems.map(it=>`<article class="mem-inst-card${it.enabled===false?' is-off':''}" data-pinst="${esc(it.id)}">
+      <div class="mem-inst-head">
+        <label class="mem-inst-toggle" title="${it.enabled===false?'Pasif — etkinleştirmek için tıkla':'Aktif — tüm oturumlara otomatik eklenir'}">
+          <input type="checkbox" data-pinst-toggle="${esc(it.id)}" ${it.enabled!==false?'checked':''}>
+          <strong>${esc(it.title||'Proje talimatı')}</strong>
+        </label>
+        <div class="mem-inst-acts">
+          ${it.fromSession?`<span class="mem-inst-badge" title="Oturumdan aktarıldı">${icon('corner-up-right')}${esc(it.fromSession)}</span>`:''}
+          <button type="button" class="mini" data-pinst-edit="${esc(it.id)}" title="Düzenle">${icon('pencil')}</button>
+          <button type="button" class="mini danger" data-pinst-del="${esc(it.id)}" title="Sil">${icon('trash-2')}</button>
+        </div>
+      </div>
+      <p class="mem-inst-body">${esc(it.text)}</p>
+    </article>`).join('')
+  : '<p class="info-text">Henüz proje geneli talimat yok. Sağ üstteki <b>+ Yeni proje talimatı</b> ile ekle veya aşağıdaki oturum talimatlarından birini proje geneline geçir.</p>';
+
+ const sessHtml=sessItems.length
+  ? sessItems.map((it,idx)=>`<article class="mem-inst-card is-session" data-sinst-idx="${idx}">
+      <div class="mem-inst-head">
+        <div class="mem-inst-title">
+          <span class="mem-inst-kind is-${esc(it.kind)}">${esc(kindLabel[it.kind]||'Oturum')}</span>
+          <strong>${esc(it.name)}</strong>
+        </div>
+        <div class="mem-inst-acts">
+          ${it.alreadyGlobal
+            ? `<span class="mem-inst-badge is-done">${icon('check')}Proje genelinde</span>`
+            : `<button type="button" class="mini primary mem-inst-promote" data-sinst-promote="${idx}" title="Bu oturum talimatını projenin tüm oturumlarına kalıcı olarak uygula">${icon('globe')}<span>Proje geneline geçir</span></button>`}
+        </div>
+      </div>
+      <p class="mem-inst-body">${esc(it.text)}</p>
+    </article>`).join('')
+  : '<p class="info-text">Bu projede henüz oturum bazlı talimat eklenmiş sohbet yok.</p>';
+
+ return `<div class="mem-inst-wrap">
+  <section class="mem-inst-section">
+    <div class="mem-inst-sec-head">
+      <div>
+        <h4>${icon('globe')}Proje geneli talimatlar <small>(${projItems.filter(x=>x.enabled!==false).length}/${projItems.length} aktif)</small></h4>
+        <p>CLAUDE.md gibi çalışır: bu projedeki her Normal CLI, Bireysel Ajan ve Ekip oturumuna otomatik uygulanır.</p>
+      </div>
+      <button type="button" class="mini primary" data-pinst-add>${icon('plus')}<span>Yeni proje talimatı</span></button>
+    </div>
+    <div class="mem-inst-list">${projHtml}</div>
+  </section>
+  <section class="mem-inst-section">
+    <div class="mem-inst-sec-head">
+      <div>
+        <h4>${icon('scroll-text')}Oturum bazlı talimat geçmişi <small>(${sessItems.length})</small></h4>
+        <p>Tek bir sohbet için verdiğin talimatları buradan tek tıkla proje geneline geçirebilirsin.</p>
+      </div>
+    </div>
+    <div class="mem-inst-list">${sessHtml}</div>
+  </section>
+ </div>`;
+}
+
+function addOrEditProjectInstruction(existing,back){
+ const isEdit=Boolean(existing);
+ modal(isEdit?'Proje talimatını düzenle':'Yeni proje talimatı',
+  '<div class="fields">'
+   +label('Başlık (isteğe bağlı)','<input name="title" maxlength="120" value="'+esc(existing?.title||'')+'" placeholder="ör. Kod stili ve test kuralı">')
+   +label('Talimat metni','<textarea name="text" rows="6" maxlength="4000" required placeholder="Bu projedeki tüm oturumlarda uyulacak kalıcı kuralları yaz…">'+esc(existing?.text||'')+'</textarea>')
+   +'<small>Etkin olduğu sürece bu projedeki her yeni ve mevcut oturuma otomatik uygulanır.</small></div>',
+  '<button class="primary" type="submit">'+icon('check')+(isEdit?'Kaydet':'Proje talimatı ekle')+'</button>',
+  async f=>{
+   await api('projectInstruction',{op:isEdit?'edit':'add',...(isEdit?{id:existing.id}:{}),title:String(f.get('title')||''),text:String(f.get('text')||'')});
+   setTimeout(back,0);
+  },{kind:'memory',glyph:'scroll-text'});
+}
+
 export async function memoryWindow(s,tab='active',opts={}){
  const m=await api('memory');
- if(!m.active){
-  modal('Hafıza','<div class="memory-window"><div class="mem-start">'+icon('brain')+'<h3>Bu projenin ortak hafızası</h3><p>Onayladığın notlar tek ajan ve takım görevlerine bağlam sağlar.</p><small>'+esc(s.project)+'/Katman Office/hafiza</small><p>'+action('init','Hafızayı başlat','plus')+'</p></div></div>','',null,{kind:'memory',glyph:'brain'});
+ const instData=await api('projectInstruction',{op:'list'}).catch(()=>({items:[],sessionInstructions:[]}));
+ const projItems=Array.isArray(instData?.items)?instData.items:[];
+ const sessItems=Array.isArray(instData?.sessionInstructions)?instData.sessionInstructions:[];
+ if(!m.active&&tab!=='instructions'){
+  modal('Hafıza','<div class="memory-window"><div class="mem-start">'+icon('brain')+'<h3>Bu projenin ortak hafızası</h3><p>Onayladığın notlar tek ajan ve takım görevlerine bağlam sağlar.</p><small>'+esc(s.project)+'/Katman Office/hafiza</small><p>'+action('init','Hafızayı başlat','plus')+' '+action('instructions','Proje talimatları ('+projItems.length+')','scroll-text')+'</p></div></div>','',null,{kind:'memory',glyph:'brain'});
   const form=document.querySelector('#form');
   form.querySelector('[data-mem=init]').onclick=async()=>{try{await api('memoryAction',{op:'init'});await memoryWindow(s,tab,opts)}catch(err){form.querySelector('.form-error').textContent=err.message}};
+  form.querySelector('[data-mem=instructions]').onclick=()=>void memoryWindow(s,'instructions',opts);
   return;
  }
  if(tab==='tools')return openToolsPage();
- const g=await api('memoryGlobal').catch(()=>null);
- const all=[...m.notes.map(n=>({...n,src:'proje'})),...(g?.active?g.notes.map(n=>({...n,src:'global'})):[])];
+ const g=m.active?await api('memoryGlobal').catch(()=>null):null;
+ const all=m.active?[...m.notes.map(n=>({...n,src:'proje'})),...(g?.active?g.notes.map(n=>({...n,src:'global'})):[])]:[];
  const by=st=>all.filter(n=>n.status===st).sort((a,b)=>(b.updated||b.time)-(a.updated||a.time));
  const active=by('active'),pending=by('pending'),archive=by('archive');
- const counts={total:active.length,pending:pending.length,archive:archive.length};
- const tabBar='<nav class="mem-tabs" role="tablist">'+Object.entries(tabs).map(([k,v])=>'<button type="button" class="mem-tab" data-mem="'+k+'" '+(k===tab?'aria-current="page"':'')+'>'+v+(k==='active'?' <span>'+counts.total+'</span>':k==='pending'?' <span class="'+(counts.pending?'hot':'')+'">'+counts.pending+'</span>':k==='archive'?' <span>'+counts.archive+'</span>':'')+'</button>').join('')+'</nav>';
- const view=tab==='pending'?inboxView(pending):tab==='archive'?archiveView(archive):tab==='graph'?noteGraph(active):notesView(active,counts.pending,opts);
+ const counts={total:active.length,pending:pending.length,archive:archive.length,instructions:projItems.filter(x=>x.enabled!==false).length};
+ const tabBar='<nav class="mem-tabs" role="tablist">'+Object.entries(tabs).map(([k,v])=>'<button type="button" class="mem-tab" data-mem="'+k+'" '+(k===tab?'aria-current="page"':'')+'>'+v+(k==='active'?' <span>'+counts.total+'</span>':k==='pending'?' <span class="'+(counts.pending?'hot':'')+'">'+counts.pending+'</span>':k==='instructions'?' <span>'+counts.instructions+'</span>':k==='archive'?' <span>'+counts.archive+'</span>':'')+'</button>').join('')+'</nav>';
+ const view=tab==='pending'?inboxView(pending):tab==='instructions'?instructionsView(projItems,sessItems):tab==='archive'?archiveView(archive):tab==='graph'?noteGraph(active):notesView(active,counts.pending,opts);
  modal('Hafıza','<div class="memory-window">'+tabBar+view+'</div>','',null,{kind:'memory',glyph:'brain'});
  const form=document.querySelector('#form');
- form.querySelector('.dialog-head [data-action=close]').insertAdjacentHTML('beforebegin',header(m,counts,s));
+ if(m.active)form.querySelector('.dialog-head [data-action=close]').insertAdjacentHTML('beforebegin',header(m,counts,s));
  bindGraph(form,id=>id.startsWith('moc:')?reopen('active',{query:id.slice(4)}):noteDrawer(s,all.find(n=>n.id===id),'graph',()=>reopen('graph',{})));
  const find=el=>all.find(n=>n.id===el.dataset.note&&n.src===el.dataset.src);
  const fail=err=>{form.querySelector('.form-error').textContent=err.message};
  const reopen=(t=tab,o=opts)=>memoryWindow(s,t,o);
+ // Talimatlar sekmesi olayları
+ form.addEventListener('change',async e=>{
+  const tog=e.target.closest?.('[data-pinst-toggle]');
+  if(!tog)return;
+  try{await api('projectInstruction',{op:'toggle',id:tog.dataset.pinstToggle,enabled:tog.checked});await reopen('instructions',{})}catch(err){fail(err)}
+ });
+ form.addEventListener('click',async e=>{
+  if(e.target.closest?.('[data-pinst-add]'))return addOrEditProjectInstruction(null,()=>reopen('instructions',{}));
+  const editBtn=e.target.closest?.('[data-pinst-edit]');
+  if(editBtn){const it=projItems.find(x=>x.id===editBtn.dataset.pinstEdit);if(it)return addOrEditProjectInstruction(it,()=>reopen('instructions',{}));return}
+  const delBtn=e.target.closest?.('[data-pinst-del]');
+  if(delBtn){try{delBtn.disabled=true;await api('projectInstruction',{op:'delete',id:delBtn.dataset.pinstDel});await reopen('instructions',{})}catch(err){fail(err)}return}
+  const promBtn=e.target.closest?.('[data-sinst-promote]');
+  if(promBtn){const it=sessItems[Number(promBtn.dataset.sinstPromote)];if(!it)return;try{promBtn.disabled=true;await api('projectInstruction',{op:'promote',title:it.name,text:it.text,fromSession:it.name});await reopen('instructions',{})}catch(err){fail(err)}return}
+ });
  // Notes tab: client-side filtering keeps typing responsive.
  const state={query:opts.query||'',type:opts.type||'',scope:opts.scope||'all',today:!!opts.today};
  const filter=()=>{let shown=0;form.querySelectorAll('.mem-list [data-note]').forEach(el=>{const n=find(el);const ok=(!state.type||n.type===state.type)&&(state.scope==='all'||el.dataset.scope===state.scope)&&(!state.today||el.dataset.today==='1')&&lower(n.title+' '+n.body+' '+n.tags.join(' ')).includes(lower(state.query));el.hidden=!ok;shown+=ok});const h=form.querySelector('#memCount');if(h)h.textContent=(state.scope==='all'?'Tümü':scopes[state.scope])+' · '+shown};

@@ -1078,41 +1078,260 @@ main.is-council {
 .cn-xfer-row-l small { font-size: 10.5px; color: var(--cn-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cn-xfer-quick { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 6px; border-top: 1px solid var(--cn-border); }
 
-/* Alt Prompt Çubuğu */
+/* Alt Prompt Çubuğu — Modern Dark Olive & Acid-Lime Studio Composer */
 .cn-prompt-bar {
-  padding: 10px 14px;
-  border-top: 1px solid var(--cn-border);
-  background: #0d1210;
+  padding: 10px 14px 12px;
+  border-top: 1px solid rgba(255, 255, 255, .06);
+  background: linear-gradient(180deg, rgba(13, 18, 16, .92) 0%, #0a0f0d 100%);
   flex-shrink: 0;
 }
-.cn-prompt-row {
+.cn-composer-box {
   max-width: 980px;
   margin: 0 auto;
-  display: flex;
-  align-items: flex-end;
-  gap: 9px;
+  border-radius: 15px;
+  background: linear-gradient(180deg, #141c17 0%, #101713 100%);
+  border: 1px solid rgba(211, 237, 148, .18);
+  box-shadow: 0 12px 28px -14px rgba(0, 0, 0, .75), inset 0 1px 0 rgba(255, 255, 255, .04);
+  overflow: hidden;
+  transition: border-color .16s ease, box-shadow .16s ease;
 }
-.cn-prompt-row textarea {
-  flex: 1;
-  min-height: 46px;
-  max-height: 120px;
-  padding: 9px 12px;
-  border-radius: 10px;
+.cn-composer-box:focus-within {
+  border-color: rgba(211, 237, 148, .48);
+  box-shadow: 0 0 0 1px rgba(211, 237, 148, .14), 0 16px 34px -14px rgba(0, 0, 0, .82);
+}
+.cn-composer-scope {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 7px 11px;
+  background: rgba(9, 13, 11, .55);
+  border-bottom: 1px solid rgba(255, 255, 255, .055);
+}
+.cn-scope-left,
+.cn-scope-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.cn-scope-pill,
+.cn-scope-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, .08);
+  background: rgba(255, 255, 255, .035);
+  color: #b7c8ba;
+  font-size: 11px;
+  font-weight: 560;
+}
+.cn-scope-pill .ico,
+.cn-scope-btn .ico {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+}
+.cn-scope-pill.is-proto {
+  background: rgba(211, 237, 148, .09);
+  border-color: rgba(211, 237, 148, .25);
+  color: var(--cn-lime);
+}
+.cn-scope-pill.is-proto em {
+  font-style: normal;
+  font-size: 10px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(211, 237, 148, .18);
+}
+.cn-scope-pill.is-md {
+  cursor: pointer;
+  color: #93c5fd;
+  border-color: rgba(125, 211, 252, .25);
+  background: rgba(125, 211, 252, .08);
+}
+.cn-scope-pill.is-md:hover {
+  background: rgba(125, 211, 252, .16);
+}
+.cn-scope-btn {
+  cursor: pointer;
+  transition: background .14s, border-color .14s, color .14s;
+}
+.cn-scope-btn:hover {
+  background: rgba(211, 237, 148, .12);
+  border-color: rgba(211, 237, 148, .35);
+  color: var(--cn-text);
+}
+.cn-scope-btn.is-active {
+  background: rgba(211, 237, 148, .14);
+  border-color: rgba(211, 237, 148, .42);
+  color: var(--cn-lime);
+}
+.cn-composer-box textarea {
+  width: 100%;
+  min-height: 44px;
+  max-height: 118px;
+  padding: 10px 13px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--cn-text);
+  font-size: 13px;
+  resize: none;
+  line-height: 1.48;
+  outline: none;
+}
+.cn-composer-box textarea::placeholder {
+  color: #6b7f71;
+}
+.cn-composer-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px 8px 13px;
+}
+.cn-composer-hint {
+  font-size: 11px;
+  color: #6f8274;
+}
+.cn-composer-hint kbd {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, .06);
+  border: 1px solid rgba(255, 255, 255, .09);
+  font: 10px var(--mono);
+  color: #a9bca9;
+}
+.cn-think-btn {
+  height: 34px;
+  padding: 0 16px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 650;
+  flex-shrink: 0;
+}
+
+/* Tam Aktarım Çubuğu (Image 8 tarzı iki sıralı şık kapsül şeridi) */
+.cn-transfer-shell {
+  padding: 9px 10px;
+  border-radius: 13px;
+  background: rgba(11, 16, 13, .9);
+  border: 1px solid rgba(255, 255, 255, .07);
+}
+.cn-xfer-btn {
+  padding: 6px 11px;
+  border-radius: 9px;
+  font-size: 11.8px;
+  font-weight: 550;
+  background: #171f1a;
+  border: 1px solid rgba(255, 255, 255, .09);
+  color: #dce7dc;
+  gap: 6px;
+  transition: border-color .14s, background .14s, color .14s, transform .12s;
+}
+.cn-xfer-btn:hover:not(:disabled) {
+  border-color: rgba(211, 237, 148, .42);
+  background: #1e2922;
+  color: #f4f9f2;
+}
+.cn-xfer-btn.is-ag {
+  background: linear-gradient(135deg, rgba(56, 189, 248, .12), rgba(24, 34, 38, .92));
+  border-color: rgba(125, 211, 252, .34);
+  color: #e0f2fe;
+}
+.cn-xfer-btn.is-chat-hi {
+  background: linear-gradient(135deg, rgba(211, 237, 148, .16), rgba(30, 42, 26, .92));
+  border-color: rgba(211, 237, 148, .44);
+  color: #e7f9b0;
+}
+
+/* Sağ Panel: Araçlar & Konsey Talimatı Hızlı Kartları */
+.cn-tools-quick-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cn-quick-ctrl {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 9px;
   background: var(--cn-card);
   border: 1px solid var(--cn-border);
   color: var(--cn-text);
-  font-size: 12.5px;
-  resize: none;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color .14s, background .14s;
+}
+.cn-quick-ctrl:hover {
+  border-color: rgba(211, 237, 148, .45);
+  background: var(--cn-card-hi);
+}
+.cn-quick-ctrl.is-on {
+  border-color: rgba(211, 237, 148, .42);
+  background: rgba(211, 237, 148, .08);
+}
+.cn-quick-ctrl .ico {
+  width: 15px;
+  height: 15px;
+  color: var(--cn-lime);
+  flex-shrink: 0;
+}
+.cn-quick-ctrl span {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.cn-quick-ctrl b {
+  font-size: 12px;
+  font-weight: 600;
+}
+.cn-quick-ctrl small {
+  font-size: 10.5px;
+  color: var(--cn-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cn-right-md-pill {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: rgba(125, 211, 252, .08);
+  border: 1px solid rgba(125, 211, 252, .25);
+  font-size: 11px;
+  color: #93c5fd;
+}
+.cn-right-md-pill code {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cn-mini-field textarea {
+  width: 100%;
+  padding: 7px 9px;
+  font-size: 12px;
+  background: #0d1311;
+  border: 1px solid var(--cn-border);
+  border-radius: 7px;
+  color: var(--cn-text);
+  resize: vertical;
   line-height: 1.45;
 }
-.cn-prompt-row textarea:focus { border-color: var(--cn-lime); outline: none; }
-.cn-think-btn {
-  height: 46px;
-  padding: 0 18px;
-  border-radius: 10px;
-  font-size: 12.5px;
-  font-weight: 650;
-  flex-shrink: 0;
+.cn-mini-field textarea:focus {
+  border-color: var(--cn-lime);
+  outline: none;
 }
 
 /* ==================== SAĞ PANEL: DURUM VE BAĞLAM ==================== */

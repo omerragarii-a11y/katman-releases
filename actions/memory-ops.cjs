@@ -96,8 +96,23 @@ function create(K) {
     memoryAction: async (p, s, op) => {
       {
       const m = memory.action(K.root(), p.op, p);
-      for (const r of s.reports) r.memoryPending = m.notes.some(n => n.task === r.task && n.status === 'pending');
-      for (const nc of s.normalChats || []) for (const msg of nc.messages || []) if (msg.memoryPending) msg.memoryPending = m.notes.some(n => n.task === msg.id && n.status === 'pending');
+      const syncMemFlags = (item, taskId) => {
+        const pendingCnt = m.notes.filter(n => n.task === taskId && n.status === 'pending').length;
+        const activeCnt = m.notes.filter(n => n.task === taskId && n.status === 'active').length;
+        item.memoryPending = pendingCnt > 0;
+        if (item.memoryResult || pendingCnt > 0 || activeCnt > 0) {
+          item.memoryResult = {
+            ...(item.memoryResult || {}),
+            status: pendingCnt > 0 ? 'pending' : activeCnt > 0 ? 'saved' : 'none',
+            pending: pendingCnt,
+            added: activeCnt || item.memoryResult?.added || 0
+          };
+        }
+      };
+      for (const r of s.reports) syncMemFlags(r, r.task);
+      for (const nc of s.normalChats || []) for (const msg of nc.messages || []) {
+        if (msg.memoryPending || msg.memoryResult) syncMemFlags(msg, msg.id);
+      }
       K.refreshFootprints(K.root()); K.changed(); return m;
     }
     },
@@ -213,6 +228,101 @@ function create(K) {
       if (p.mode === 'check') return memoryTools.checkUpdate(dir, k);
       throw Error('Geçersiz eklenti işlemi.')
     }
+    },
+    projectInstruction: async (p, s, op) => {
+      if (!Array.isArray(s.projectInstructions)) s.projectInstructions = [];
+      const norm = v => String(v || '').replace(/\s+/g, ' ').trim().toLocaleLowerCase('tr');
+      const collectSessions = () => {
+        const globalSet = new Set(s.projectInstructions.map(x => norm(x.text)));
+        const out = [];
+        for (const nc of (s.normalChats || [])) {
+          const txt = String(nc?.instruction || '').trim();
+          if (!txt) continue;
+          out.push({
+            kind: 'normal',
+            id: nc.id,
+            name: nc.title || 'Normal CLI',
+            text: txt,
+            updatedAt: nc.updatedAt || nc.createdAt || 0,
+            alreadyGlobal: globalSet.has(norm(txt))
+          });
+        }
+        for (const sess of (s.sessions || [])) {
+          const txt = String(sess?.instruction || '').trim();
+          if (!txt) continue;
+          const team = (s.teams || []).find(t => t.id === sess.target);
+          const agent = (s.agents || []).find(a => a.id === sess.target);
+          const targetName = team?.name || agent?.name || 'Sohbet';
+          out.push({
+            kind: team ? 'team' : 'agent',
+            id: sess.id,
+            target: sess.target,
+            name: `${targetName} · ${sess.name || 'Oturum'}`,
+            text: txt,
+            updatedAt: sess.updatedAt || sess.created || 0,
+            alreadyGlobal: globalSet.has(norm(txt))
+          });
+        }
+        return out.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+      };
+      const subOp = String(p?.op || 'list');
+      if (subOp === 'list') {
+        return { items: s.projectInstructions, sessionInstructions: collectSessions() };
+      }
+      const { randomUUID } = require('node:crypto');
+      const now = Date.now();
+      if (subOp === 'add' || subOp === 'promote') {
+        const text = K.str(p?.text, 4000).trim();
+        if (!text) throw Error('Talimat metni boş olamaz.');
+        const title = K.str(p?.title, 120).trim();
+        const fromSession = K.str(p?.fromSession, 120).trim();
+        const existing = s.projectInstructions.find(x => norm(x.text) === norm(text));
+        if (existing) {
+          existing.enabled = true;
+          existing.updatedAt = now;
+          if (title && !existing.title) existing.title = title;
+          K.save(); K.changed();
+          return { items: s.projectInstructions, sessionInstructions: collectSessions(), duplicate: true, item: existing };
+        }
+        const item = {
+          id: randomUUID(),
+          title: title || (fromSession ? fromSession.slice(0, 80) : text.split('\n')[0].slice(0, 60)),
+          text,
+          enabled: true,
+          ...(fromSession ? { fromSession } : {}),
+          createdAt: now,
+          updatedAt: now
+        };
+        s.projectInstructions.unshift(item);
+        K.save(); K.changed();
+        return { items: s.projectInstructions, sessionInstructions: collectSessions(), promoted: subOp === 'promote', item };
+      }
+      if (subOp === 'edit') {
+        const item = s.projectInstructions.find(x => x.id === K.required(p?.id, 60));
+        if (!item) throw Error('Talimat bulunamadı.');
+        const text = K.str(p?.text, 4000).trim();
+        if (!text) throw Error('Talimat metni boş olamaz.');
+        item.title = K.str(p?.title, 120).trim() || text.split('\n')[0].slice(0, 60);
+        item.text = text;
+        item.updatedAt = now;
+        K.save(); K.changed();
+        return { items: s.projectInstructions, sessionInstructions: collectSessions(), item };
+      }
+      if (subOp === 'toggle') {
+        const item = s.projectInstructions.find(x => x.id === K.required(p?.id, 60));
+        if (!item) throw Error('Talimat bulunamadı.');
+        item.enabled = typeof p?.enabled === 'boolean' ? p.enabled : !item.enabled;
+        item.updatedAt = now;
+        K.save(); K.changed();
+        return { items: s.projectInstructions, sessionInstructions: collectSessions(), item };
+      }
+      if (subOp === 'delete') {
+        const idToDel = K.required(p?.id, 60);
+        s.projectInstructions = s.projectInstructions.filter(x => x.id !== idToDel);
+        K.save(); K.changed();
+        return { items: s.projectInstructions, sessionInstructions: collectSessions() };
+      }
+      throw Error('Geçersiz talimat işlemi.');
     },
   };
   ops.gardenAnalyze = ops.gardenSummary;

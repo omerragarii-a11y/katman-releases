@@ -42,7 +42,18 @@ function create(K) {
       {
       K.council.updateParticipant(K.str(K.required(p?.id, 80), 80), K.str(K.required(p?.participantId, 80), 80), {
         ...(p?.model !== undefined ? { model: p.model } : {}),
-        ...(p?.effort !== undefined ? { effort: p.effort } : {})
+        ...(p?.effort !== undefined ? { effort: p.effort } : {}),
+        ...(Array.isArray(p?.disabled) ? { disabled: p.disabled } : {})
+      });
+      K.save(); return K.snapshot()
+    }
+    },
+    councilUpdateTools: async (p, s, op) => {
+      {
+      K.council.updateTools(K.str(K.required(p?.id, 80), 80), {
+        participantId: K.str(p?.participantId, 80),
+        disabled: Array.isArray(p?.disabled) ? p.disabled : [],
+        applyAll: Boolean(p?.applyAll)
       });
       K.save(); return K.snapshot()
     }
@@ -120,6 +131,44 @@ function create(K) {
       K.save(); K.changed();
       return added;
     }
+    },
+    councilToProject: async (p, s, op) => {
+      const c = K.council.find(K.str(K.required(p?.id, 80), 80));
+      if (!c.finalPlan) throw Error('Konseyin henüz ortak bir planı yok.');
+      const targetId = K.str(p?.projectId, 80);
+      const targetFolderReq = K.str(p?.folder, 1000);
+      const projects = Array.isArray(K.preferences?.projects) ? K.preferences.projects : [];
+      const proj = targetId
+        ? projects.find(x => x.id === targetId)
+        : projects.find(x => x.folder && x.folder.toLowerCase() === targetFolderReq.toLowerCase());
+      if (!proj || !proj.folder) throw Error('Hedef proje bulunamadı.');
+      const curRoot = path.resolve(K.root()).toLowerCase();
+      const dstRoot = path.resolve(proj.folder).toLowerCase();
+      if (curRoot === dstRoot) throw Error('Konsey zaten bu projede açık.');
+      if (!fs.existsSync(proj.folder)) throw Error('Hedef proje klasörü diskte bulunamadı: ' + proj.folder);
+      const { transferTaskToProjectStore } = require('./task-ops.cjs');
+      const curProjName = projects.find(x => x.folder && path.resolve(x.folder).toLowerCase() === curRoot)?.name || path.basename(K.root());
+      const status = K.statuses.includes(p?.status) ? p.status : 'Yapılacak';
+      const created = transferTaskToProjectStore({
+        storeDir: K.base,
+        targetFolder: proj.folder,
+        taskData: {
+          title: K.str('Konsey: ' + c.title, 240),
+          description: K.str(c.finalPlan, 40000),
+          files: [],
+          plan: false,
+          status,
+          fromProject: curProjName
+        }
+      });
+      const projLabel = proj.name || path.basename(proj.folder);
+      return {
+        ok: true,
+        taskId: created.id,
+        targetProject: projLabel,
+        status: created.status,
+        message: `Nihai plan "${projLabel}" projesinin "${created.status}" sütununa gönderildi.`
+      };
     },
     prewarmSession: async (p, s, op) => {
       {
@@ -295,7 +344,15 @@ function create(K) {
       { const copy = K.normalChat.fork(K.required(p.id, 80), K.str(p.messageId, 80)); K.save(); return copy.id }
     },
     normalChatDelete: async (p, s, op) => {
-      { const nid = K.required(p.id, 80); K.sessionPool?.invalidate('normal:' + nid); K.normalChat.delete(nid, { force: Boolean(p?.force) }); K.save(); return K.snapshot() }
+      {
+        const nid = K.required(p.id, 80);
+        K.sessionPool?.invalidate('normal:' + nid);
+        K.normalChat.delete(nid, { force: Boolean(p?.force) });
+        if (s.sessionGroupMap && typeof s.sessionGroupMap === 'object') {
+          delete s.sessionGroupMap[JSON.stringify(['__normal__', nid])];
+        }
+        K.save(); K.changed(); return K.snapshot();
+      }
     },
     deleteSessionsBulk: async (p, s, op) => {
       {
@@ -304,6 +361,9 @@ function create(K) {
       for (const it of items) {
         const target = K.str(it?.target, 90), id = typeof it?.id === 'string' ? it.id : '';
         if (!target) continue;
+        if (s.sessionGroupMap && typeof s.sessionGroupMap === 'object') {
+          delete s.sessionGroupMap[JSON.stringify([target, id || ''])];
+        }
         if (target === '__normal__') {
           try { K.normalChat.delete(id, { force }) } catch (err) { if (!force) throw err }
           continue;
@@ -622,6 +682,139 @@ function create(K) {
       }
       K.changed();
       return K.snapshot();
+    },
+    sessionGroupCreate: async (p, s, op) => {
+      const name = K.required(p?.name, 60);
+      if (!Array.isArray(s.sessionGroups)) s.sessionGroups = [];
+      if (!s.sessionGroupMap || typeof s.sessionGroupMap !== 'object') s.sessionGroupMap = {};
+      if (s.sessionGroups.length >= 60) throw Error('En fazla 60 oturum grubu oluşturulabilir.');
+      const group = { id: randomUUID(), name, collapsed: false, createdAt: Date.now() };
+      s.sessionGroups.push(group);
+      const keys = Array.isArray(p?.keys) ? p.keys.filter(k => typeof k === 'string' && k && k.length <= 240).slice(0, 500) : [];
+      for (const key of keys) s.sessionGroupMap[key] = group.id;
+      K.save(); K.changed();
+      return K.snapshot();
+    },
+    sessionGroupRename: async (p, s, op) => {
+      const id = K.required(p?.id, 80);
+      const name = K.required(p?.name, 60);
+      const group = (Array.isArray(s.sessionGroups) ? s.sessionGroups : []).find(g => g.id === id);
+      if (!group) throw Error('Oturum grubu bulunamadı.');
+      group.name = name;
+      K.save(); K.changed();
+      return K.snapshot();
+    },
+    sessionGroupToggle: async (p, s, op) => {
+      const id = K.required(p?.id, 80);
+      const group = (Array.isArray(s.sessionGroups) ? s.sessionGroups : []).find(g => g.id === id);
+      if (!group) throw Error('Oturum grubu bulunamadı.');
+      group.collapsed = !group.collapsed;
+      K.save(); K.changed();
+      return K.snapshot();
+    },
+    sessionGroupDelete: async (p, s, op) => {
+      const id = K.required(p?.id, 80);
+      if (!Array.isArray(s.sessionGroups)) s.sessionGroups = [];
+      const exists = s.sessionGroups.some(g => g.id === id);
+      if (!exists) throw Error('Oturum grubu bulunamadı.');
+      s.sessionGroups = s.sessionGroups.filter(g => g.id !== id);
+      if (s.sessionGroupMap && typeof s.sessionGroupMap === 'object') {
+        for (const [k, v] of Object.entries(s.sessionGroupMap)) {
+          if (v === id) delete s.sessionGroupMap[k];
+        }
+      }
+      K.save(); K.changed();
+      return K.snapshot();
+    },
+    sessionGroupAssign: async (p, s, op) => {
+      const rawKeys = Array.isArray(p?.keys) ? p.keys : (typeof p?.key === 'string' ? [p.key] : []);
+      const keys = [...new Set(rawKeys.filter(k => typeof k === 'string' && k && k.length <= 240))].slice(0, 500);
+      if (!keys.length) throw Error('Taşınacak oturum seçilmedi.');
+      const groupId = K.str(p?.groupId, 80);
+      if (!Array.isArray(s.sessionGroups)) s.sessionGroups = [];
+      if (!s.sessionGroupMap || typeof s.sessionGroupMap !== 'object') s.sessionGroupMap = {};
+      if (groupId) {
+        const group = s.sessionGroups.find(g => g.id === groupId);
+        if (!group) throw Error('Hedef oturum grubu bulunamadı.');
+        group.collapsed = false;
+        for (const key of keys) s.sessionGroupMap[key] = groupId;
+      } else {
+        for (const key of keys) delete s.sessionGroupMap[key];
+      }
+      K.save(); K.changed();
+      return K.snapshot();
+    },
+    browser: async (p, s, op) => {
+      const bm = K.browserManager;
+      if (!bm) throw Error('Tarayıcı yöneticisi hazır değil.');
+      const sub = String(p?.op || 'state');
+      if (sub === 'state') return bm.snapshot();
+      if (sub === 'open') return bm.setPanelOpen(true);
+      if (sub === 'close') return bm.setPanelOpen(false);
+      if (sub === 'toggle') return bm.setPanelOpen(!bm.panelOpen);
+      if (sub === 'bounds') { bm.setBounds(p?.bounds || p); return { ok: true }; }
+      if (sub === 'suspend') { bm.setSuspended(Boolean(p?.value)); return { ok: true }; }
+      if (sub === 'newTab') { bm.createNewTab({ url: K.str(p?.url, 2000), activate: true }); return bm.snapshot(); }
+      if (sub === 'selectTab') return bm.selectTab(K.required(p?.tabId, 80));
+      if (sub === 'closeTab') return bm.closeTab(K.required(p?.tabId, 80));
+      if (sub === 'navigate') {
+        await bm.navigate(K.required(p?.url, 2000), { newTab: Boolean(p?.newTab), waitForLoad: false });
+        return bm.snapshot();
+      }
+      if (sub === 'back') return bm.goBack();
+      if (sub === 'forward') return bm.goForward();
+      if (sub === 'reload') return bm.reload();
+      if (sub === 'home') return bm.goHome();
+      if (sub === 'settings') { bm.updateSettings(p?.settings || p); return bm.snapshot(); }
+      if (sub === 'removeHistory') { bm.removeHistoryItem(K.required(p?.key, 400)); return bm.snapshot(); }
+      if (sub === 'agentShot') {
+        const shot = await bm.captureScreenshot({ saveToAttach: Boolean(p?.saveToAttach), format: 'jpeg', quality: 84 });
+        return { url: shot.url, title: shot.title, width: shot.width, height: shot.height, dataUrl: shot.dataUrl, fileName: shot.fileName, file: shot.file };
+      }
+      if (sub === 'agentShotToKanban') {
+        const shot = await bm.captureScreenshot({ saveToAttach: true, format: 'jpeg', quality: 84 });
+        if (!shot.file) throw Error('Ekran görüntüsü ek dosyası oluşturulamadı.');
+        const targetTaskId = K.str(p?.taskId, 80);
+        if (targetTaskId) {
+          const existing = (s.tasks || []).find(t => t.id === targetTaskId);
+          if (!existing) throw Error('Seçilen Kanban kartı bulunamadı.');
+          existing.files = [...(existing.files || []), shot.file];
+          const note = K.str(p?.note, 2000).trim();
+          const urlLine = shot.url ? `Sayfa: ${shot.url}` : '';
+          if (note || urlLine) {
+            const extra = [note, urlLine].filter(Boolean).join('\n');
+            existing.description = existing.description ? `${existing.description}\n\n${extra}` : extra;
+          }
+          K.save(); K.changed();
+          return { ok: true, mode: 'existing', taskId: existing.id, title: existing.title, file: shot.file, state: K.snapshot() };
+        }
+        const title = K.str(p?.title, 240).trim() || (`Tarayıcı: ${shot.title || shot.url || 'Ekran görüntüsü'}`).slice(0, 120);
+        const note = K.str(p?.note, 4000).trim();
+        const desc = [note, shot.url ? `URL: ${shot.url}` : ''].filter(Boolean).join('\n\n') || title;
+        const status = K.statuses.includes(p?.status) ? p.status : 'Yapılacak';
+        const { randomUUID: mkId } = require('node:crypto');
+        const newTask = {
+          id: mkId(),
+          session: '',
+          title,
+          description: desc,
+          files: [shot.file],
+          folders: [],
+          markdownPath: '',
+          normalChatId: '',
+          plan: false,
+          depth: 'dengeli',
+          goal: '',
+          status,
+          target: '',
+          created: Date.now(),
+          error: ''
+        };
+        s.tasks.push(newTask);
+        K.save(); K.changed();
+        return { ok: true, mode: 'new', taskId: newTask.id, title: newTask.title, file: shot.file, state: K.snapshot() };
+      }
+      throw Error('Geçersiz tarayıcı işlemi.');
     },
   };
   return ops;

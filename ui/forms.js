@@ -1249,13 +1249,13 @@ export function forms(action,s,id,floor,extra={}){
     modal(t.id?'Takımı düzenle':'Mevcut ajanlarla takım kur',`<div class="fields">${label('Takım adı',input('name',t.name,'required autofocus placeholder="Takımın adı"'))}${label('Takım açıklaması',area('description',t.description,'rows="2" maxlength="4000" placeholder="Ekibin çalışma amacı"'))}
       <div class="two-fields">${label('Kapsam',select('scope',option('project','Bu proje',t.scope||'project')+option('global','Global · Tüm projeler',t.scope)))}${label('Ofis katı',select('teamFloor',s.floors.map((name,i)=>option(i+1,name,t.floor||s.agents.find(a=>a.id===t.lead)?.floor||floor||1)).join('')))}</div>
       <div class="two-fields">${label('Takım projesi',select('teamProject',option('','Aktif proje',t.workspace)+(s.projects||[]).map(p=>option(p.id,p.name,t.workspace)).join('')))}${label('Takım lideri',select('lead',s.agents.map(a=>option(a.id,memberDisplay(s,a).independentLabel,t.lead)).join('')))}</div>
-      <details class="caps"><summary>Yönlendirme ve bütçe</summary><div class="fields"><div class="two-fields">${label('En fazla görev adımı',input('steps',t.limits?.steps??12,'type="number" min="1" max="30"'))}${label('En fazla model turu',input('turns',t.limits?.turns??'','type="number" min="1" max="300" placeholder="Sınırsız"'))}</div><div class="two-fields">${label('QA düzeltme denemesi',input('reviews',t.limits?.reviews??2,'type="number" min="0" max="10"'))}${label('Bildirilen maliyet sınırı ($)',input('cost',t.limits?.cost??'','type="number" min="0.01" max="1000" step="0.01" placeholder="Sınırsız"'))}</div><div class="two-fields">${label('En fazla eş zamanlı iş',input('maxParallel',t.limits?.maxParallel??3,'type="number" min="1" max="8"'))}${label('İş başına süre sınırı (dk)',input('jobMinutes',t.limits?.jobMinutes??'','type="number" min="1" max="240" placeholder="Sınırsız"'))}</div><div class="two-fields">${label('Yanıtsız soru lidere (dk, 0 = kapalı)',input('questionMinutes',t.limits?.questionMinutes??10,'type="number" min="0" max="240"'))}</div>${chk('parallel','Bağımsız işleri paralel çalıştır',t.limits?.parallel!==false)}<small>Maliyet sınırı sağlayıcı yanıtındaki tutar geldikten sonra uygulanır.</small></div></details>
+      <details class="caps"><summary>Yönlendirme ve bütçe</summary><div class="fields"><div class="two-fields">${label('En fazla görev adımı',input('steps',t.limits?.steps??12,'type="number" min="1" max="30"'))}${label('En fazla model turu',input('turns',t.limits?.turns??'','type="number" min="1" max="300" placeholder="Sınırsız"'))}</div><div class="two-fields">${label('QA düzeltme denemesi',input('reviews',t.limits?.reviews??2,'type="number" min="0" max="10"'))}${label('Bildirilen maliyet sınırı ($)',input('cost',t.limits?.cost??'','type="number" min="0.01" max="1000" step="0.01" placeholder="Sınırsız"'))}</div><div class="two-fields">${label('En fazla eş zamanlı iş',input('maxParallel',t.limits?.maxParallel??3,'type="number" min="1" max="8"'))}${label('İş başına süre sınırı (dk)',input('jobMinutes',t.limits?.jobMinutes??'','type="number" min="1" max="240" placeholder="Sınırsız"'))}</div><div class="two-fields">${label('Yanıtsız soru lidere (dk, 0 = kapalı)',input('questionMinutes',t.limits?.questionMinutes??10,'type="number" min="0" max="240"'))}</div>${chk('parallel','Bağımsız işleri paralel çalıştır',t.limits?.parallel!==false)}${chk('hybridCollab','Ekip içi canlı danışma ve oda notları (Hibrit mod)',t.limits?.hybridCollab===true)}<small>Maliyet sınırı sağlayıcı yanıtındaki tutar geldikten sonra uygulanır.</small></div></details>
       <div class="field">Takım üyeleri <small>Her mevcut ajan kendi tanımlı rolüyle katılır</small></div>
       <div class="tis-existing-grid">${s.agents.map(a=>{const otherTeams=teamsOf(s,a.id).filter(x=>x.id!==t.id);const md=memberDisplay(s,a);return `<label class="tis-existing-pick"><input type="checkbox" name="member" value="${esc(a.id)}" ${t.members.includes(a.id)?'checked':''}>${avatar(a)}<span class="tis-existing-copy"><strong>${esc(a.name)}</strong><span class="tis-existing-badges"><span class="tis-role-chip">${esc(md.roleTitle)}</span><span class="tis-eng-chip">${esc(registry[a.engine]?.name||a.engine)}</span></span><small>${esc(otherTeams.length?otherTeams.map(x=>x.name).join(', '):'Bağımsız ajan')}</small></span><span class="tis-lead-chip leader-mark" hidden>${icon('crown')}Lider</span></label>`}).join('')}</div></div>`,(t.id?btn('confirmDeleteTeam','Takımı sil','trash-2','danger delete-profile','data-id="'+esc(t.id)+'"'):'')+saveButton(),f=>{
         const lead=f.get('lead'),members=[...new Set([...f.getAll('member'),lead])];
         const leadAgent=s.agents.find(a=>a.id===lead);
         const roleOverrides=leadAgent&&leadAgent.role!=='lead'?{[lead]:'lead'}:{};
-        return api('team',{id:t.id,name:f.get('name'),description:f.get('description'),floor:Number(f.get('teamFloor')),workspace:f.get('teamProject'),scope:f.get('scope'),limits:{...(t.limits||{}),steps:f.get('steps'),turns:f.get('turns'),reviews:f.get('reviews'),cost:f.get('cost'),maxParallel:f.get('maxParallel'),jobMinutes:f.get('jobMinutes'),questionMinutes:f.get('questionMinutes'),parallel:f.has('parallel')},lead,members,roleOverrides});
+        return api('team',{id:t.id,name:f.get('name'),description:f.get('description'),floor:Number(f.get('teamFloor')),workspace:f.get('teamProject'),scope:f.get('scope'),limits:{...(t.limits||{}),steps:f.get('steps'),turns:f.get('turns'),reviews:f.get('reviews'),cost:f.get('cost'),maxParallel:f.get('maxParallel'),jobMinutes:f.get('jobMinutes'),questionMinutes:f.get('questionMinutes'),parallel:f.has('parallel'),hybridCollab:f.has('hybridCollab')},lead,members,roleOverrides});
       },{kind:'team-studio',glyph:'users-round'});
     const form=$('#form'),members=[...form.querySelectorAll('input[name="member"]')];
     const sync=()=>{for(const check of members){const lead=check.value===form.elements.lead.value;if(lead)check.checked=true;check.disabled=lead;const card=check.closest('.tis-existing-pick');card?.classList.toggle('is-checked',check.checked);card?.classList.toggle('is-lead',lead);const markEl=card?.querySelector('.leader-mark');if(markEl)markEl.hidden=!lead}};
@@ -1263,7 +1263,10 @@ export function forms(action,s,id,floor,extra={}){
   }
   if(action==='task'){
     const stageColor={Yapılacak:'#9cb09e',Yapılıyor:'#ecac7e',Kontrol:'#b9a4de',Bitti:'#a8d98b',Beklemede:'#e69482'};
-    const initStatus=extra.status&&statuses.includes(extra.status)?extra.status:'Yapılacak';
+    const customLaneList=Array.isArray(s.customLanes)?s.customLanes:[];
+    for(const cl of customLaneList)if(cl?.name)stageColor[cl.name]=cl.color||'#7dd3fc';
+    const allStageNames=[...statuses,...customLaneList.map(l=>l?.name).filter(Boolean)];
+    const initStatus=extra.status&&allStageNames.includes(extra.status)?extra.status:'Yapılacak';
     const t=s.tasks.find(x=>x.id===id)||{target:extra.target||'',normalChatId:'',session:'',status:initStatus,title:extra.title,description:extra.description,files:extra.files},ctx=contextFor(t),active=s.running.includes(t.id)||Boolean(t.normalChatId&&(s.normalChatRunning||[]).includes(t.normalChatId)&&(s.normalChats||[]).find(c=>c.id===t.normalChatId)?.messages?.some(m=>m.running&&m.kanbanTaskId===t.id));
     const history=s.feed.filter(e=>t.id&&e.task===t.id).slice(-20);
     const lastTime=history.at(-1)?.time||t.created||0;
@@ -1284,7 +1287,7 @@ export function forms(action,s,id,floor,extra={}){
     let pickedNewModel='';
     let pickedNewAgent=liveState.agents.find(a=>a.enabled)?.id||'';
     let pickedNewTeam=liveState.teams[0]?.id||'';
-    const stagePills=statuses.map(st=>`<button type="button" class="stage-pill" data-stage-pick="${esc(st)}" style="--st-c:${stageColor[st]||'#a8d98b'}" aria-pressed="${(t.status||initStatus)===st}"><i class="dot"></i>${esc(st)}</button>`).join('');
+    const stagePills=allStageNames.map(st=>`<button type="button" class="stage-pill" data-stage-pick="${esc(st)}" style="--st-c:${stageColor[st]||'#a8d98b'}" aria-pressed="${(t.status||initStatus)===st}"><i class="dot"></i>${esc(st)}</button>`).join('');
     const content=`<div class="task-canvas-wrap">
       <div class="task-canvas-head">
         <div class="task-canvas-head-left">
@@ -1341,6 +1344,7 @@ export function forms(action,s,id,floor,extra={}){
           <code id="taskMdPathText" title=""></code>
         </div>
         <div class="task-md-path-actions">
+          <button type="button" id="taskMdDeleteBtn" class="task-md-mini is-danger" title="Kaydedilen Markdown dosyasını diskten sil">${icon('trash-2')}<span>Sil</span></button>
           <button type="button" id="taskMdRevealBtn" class="task-md-mini" title="Gezgin'de göster">${icon('folder-open')}<span>Klasörde aç</span></button>
           <button type="button" id="taskMdCopyPathBtn" class="task-md-mini" title="Dosya yolunu kopyala">${icon('copy')}<span>Yolu kopyala</span></button>
         </div>
@@ -1356,6 +1360,7 @@ export function forms(action,s,id,floor,extra={}){
         ${s.teams.length?`<button type="button" id="taskSendTeamBtn" class="task-xfer-btn">${icon('users')}<span>Agent takımına gönder</span></button>`:''}
         ${s.agents.some(a=>a.enabled)?`<button type="button" id="taskSendAgentBtn" class="task-xfer-btn">${icon('bot')}<span>Ajana gönder</span></button>`:''}
         <button type="button" id="taskSendChatBtn" class="task-xfer-btn is-chat-send">${icon('message-square')}<span>Sohbete gönder</span></button>
+        <button type="button" id="taskSendProjectBtn" class="task-xfer-btn is-project-send">${icon('folder-output')}<span>Başka projeye gönder</span></button>
       </div>
       <div id="taskTransferDrawer" class="task-xfer-drawer" hidden></div>
     </div>
@@ -1624,6 +1629,17 @@ export function forms(action,s,id,floor,extra={}){
     if(savedMdRel){
       api('taskMarkdownStatus',{path:savedMdRel}).then(st=>{if(form.isConnected)renderMdStatus(st?.exists,st?.relPath,st?.fullPath)}).catch(()=>{});
     }
+    if($('#taskMdDeleteBtn'))$('#taskMdDeleteBtn').onclick=async()=>{
+      if(!savedMdRel)return;
+      const delBtn=$('#taskMdDeleteBtn');
+      delBtn.disabled=true;
+      try{
+        const res=await api('deleteTaskMarkdown',{id:t.id||'',path:savedMdRel});
+        renderMdStatus(false,'');
+        notify(res?.deleted?`Markdown silindi: ${res.fileName}`:'Markdown kaydı temizlendi.');
+      }catch(err){formError(err)}
+      finally{if(delBtn.isConnected)delBtn.disabled=false}
+    };
     if($('#taskMdRevealBtn'))$('#taskMdRevealBtn').onclick=async()=>{
       if(!savedMdRel)return;
       try{await api('revealProjectFile',{path:savedMdRel})}catch(err){formError(err);renderMdStatus(false,'')}
@@ -1674,13 +1690,52 @@ export function forms(action,s,id,floor,extra={}){
       return `<p class="task-xfer-note" style="color:#d2f47a">${icon('image')}${esc(bits.join(' · '))}</p>`;
     };
 
+    const mcpTargetKeyFor = (drawerKind) => drawerKind === 'antigravity' ? 'antigravity' : drawerKind === 'claude' ? 'claudeDesktop' : drawerKind === 'codex' ? 'codex' : 'claudeCode';
+    let cachedMcpInfo = null;
+    const fetchMcpInfo = async (force = false) => {
+      if (cachedMcpInfo && !force) return cachedMcpInfo;
+      try { cachedMcpInfo = await api('kanbanMcpStatus', {}); } catch { cachedMcpInfo = { bridgeRunning: false, targets: [] }; }
+      return cachedMcpInfo;
+    };
+    const renderMcpRowHtml = (prefix, targetKey, mcpInfo) => {
+      const rec = (mcpInfo?.targets || []).find(x => x.key === targetKey);
+      const installed = Boolean(rec?.installed);
+      const pill = installed
+        ? `<span class="task-mcp-pill is-on" title="Katman Kanban MCP bağlı · yalnızca 1 hafif araç (~45 token)">${icon('check')}MCP bağlı</span>`
+        : `<button type="button" class="mini task-mcp-setup-btn" data-mcp-install="${esc(targetKey)}" title="Tek araçlı (~45 token) ultra hafif Katman Kanban MCP sunucusunu ${esc(rec?.label || 'hedefe')} bağla">${icon('plug')}MCP bağla</button>`;
+      return `<div class="task-xfer-mcp-row">
+        <label class="checkrow"><input type="checkbox" id="${prefix}McpChk" ${installed ? 'checked' : ''}><span>Bitince MCP ile</span></label>
+        <select class="task-mcp-status-sel" id="${prefix}CompleteSel" aria-label="Bitiş sütunu"><option value="Bitti">Bitti</option><option value="Kontrol">Kontrol</option></select>
+        <span class="task-mcp-suffix">olarak işaretle</span>
+        ${pill}
+      </div>`;
+    };
+    const bindMcpInstallBtn = (root, onInstalled) => {
+      const btnEl = root.querySelector('[data-mcp-install]');
+      if (!btnEl) return;
+      btnEl.onclick = async () => {
+        const targetKey = btnEl.dataset.mcpInstall;
+        btnEl.disabled = true;
+        try {
+          const res = await api('installKanbanMcp', { target: targetKey });
+          cachedMcpInfo = { ...(cachedMcpInfo || {}), targets: res.targets || cachedMcpInfo?.targets || [] };
+          notify(res?.message || 'Katman Kanban MCP bağlandı.');
+          onInstalled?.();
+        } catch (err) { formError(err); btnEl.disabled = false; }
+      };
+    };
+
     async function openAntigravityDrawer(){
       if(activeDrawer==='antigravity'){closeDrawer();return}
       activeDrawer='antigravity';drawer.hidden=false;
       drawer.innerHTML='<div class="task-xfer-head"><strong>Antigravity’ye gönder</strong><button type="button" class="icon-btn mini" data-close-drawer>'+icon('x')+'</button></div><p class="task-xfer-note">Açık Antigravity pencereleri taranıyor…</p>';
       drawer.querySelector('[data-close-drawer]').onclick=closeDrawer;
       let info={installed:false,running:false,targets:[],message:''};
-      try{info=await api('antigravityTargets',{})}catch(err){info={installed:false,running:false,targets:[],message:String(err.message||err)}}
+      const [agyRes, mcpInfo] = await Promise.all([
+        api('antigravityTargets',{}).catch(err=>({installed:false,running:false,targets:[],message:String(err.message||err)})),
+        fetchMcpInfo()
+      ]);
+      info = agyRes;
       if(activeDrawer!=='antigravity'||!drawer.isConnected)return;
       const list=info.targets||[];
       const defTarget=list.find(x=>x.matchesProject)||list[0];
@@ -1698,21 +1753,27 @@ export function forms(action,s,id,floor,extra={}){
           : `<p class="task-xfer-note">${info.installed?'Açık Antigravity penceresi bulunamadı. Gönder dediğinde Antigravity otomatik başlatılır ya da pencereyi açıp <b>Yenile</b>ye bas.':'Antigravity kurulu görünmüyor.'}</p>`}
         <div class="task-xfer-controls">
           <label class="checkrow"><input type="checkbox" id="agyNewChatChk"><span>Yeni sohbet başlat (Ctrl+Shift+L)</span></label>
-          <label class="checkrow"><input type="checkbox" id="agySubmitChk"><span>Enter ile otomatik gönder</span></label>
+          <label class="checkrow"><input type="checkbox" id="agySubmitChk"><span>Enter ile otomatik gönder <small class="task-xfer-sub-hint">(Yapılıyor'a alır)</small></span></label>
           <button type="button" class="primary mini" id="agyGoBtn" ${!canSend?'disabled':''}>${icon('send')}Antigravity’ye gönder</button>
-        </div>`;
+        </div>
+        ${renderMcpRowHtml('agy', 'antigravity', mcpInfo)}`;
       drawer.querySelector('[data-close-drawer]').onclick=closeDrawer;
       drawer.querySelector('#agyRefreshBtn').onclick=()=>{activeDrawer='';void openAntigravityDrawer()};
+      bindMcpInstallBtn(drawer, ()=>{activeDrawer='';void openAntigravityDrawer()});
       drawer.querySelector('#agyGoBtn').onclick=async()=>{
         const text=descEl.value.trim();if(!text&&!ctx.files.length){notify('Gönderilecek metin veya ek boş.');return}
         const picked=drawer.querySelector('input[name="agyTarget"]:checked')?.value||'';
         const newChat=Boolean(drawer.querySelector('#agyNewChatChk')?.checked);
         const submit=Boolean(drawer.querySelector('#agySubmitChk')?.checked);
+        const mcpNotify=Boolean(drawer.querySelector('#agyMcpChk')?.checked);
+        const completeStatus=drawer.querySelector('#agyCompleteSel')?.value||'Bitti';
         const goBtn=drawer.querySelector('#agyGoBtn');goBtn.disabled=true;
         try{
-          const res=await api('sendToAntigravity',{targetId:picked,title:text.split('\n')[0].slice(0,120),text,files:ctx.files,folders:ctx.folders,markdownPath:savedMdExists?(mdPathTxt?.title||savedMdRel):'',newChat,submit});
+          const res=await api('sendToAntigravity',{taskId:t.id||'',targetId:picked,title:text.split('\n')[0].slice(0,120),text,files:ctx.files,folders:ctx.folders,markdownPath:savedMdExists?(mdPathTxt?.title||savedMdRel):'',newChat,submit,mcpNotify,completeStatus});
+          if(res?.taskId)t.id=res.taskId;
           notify(res?.message||'Antigravity’ye gönderildi.');
           closeDrawer();
+          if(res?.submitted)$('#modal')?.close();
         }catch(err){formError(err)}finally{if(goBtn.isConnected)goBtn.disabled=false}
       };
     }
@@ -1722,8 +1783,11 @@ export function forms(action,s,id,floor,extra={}){
       activeDrawer='warp';drawer.hidden=false;
       drawer.innerHTML='<div class="task-xfer-head"><strong>Warp’a gönder</strong><button type="button" class="icon-btn mini" data-close-drawer>'+icon('x')+'</button></div><p class="task-xfer-note">Açık Warp pencereleri ve sekmeleri taranıyor…</p>';
       drawer.querySelector('[data-close-drawer]').onclick=closeDrawer;
-      let info={running:false,targets:[],message:''};
-      try{info=await api('warpTargets',{})}catch(err){info={running:false,targets:[],message:String(err.message||err)}}
+      const [warpRes, mcpInfo] = await Promise.all([
+        api('warpTargets',{}).catch(err=>({running:false,targets:[],message:String(err.message||err)})),
+        fetchMcpInfo()
+      ]);
+      const info=warpRes;
       if(activeDrawer!=='warp'||!drawer.isConnected)return;
       const list=info.targets||[];
       const defTarget=list.find(x=>x.matchesProject&&x.active)||list.find(x=>x.matchesProject)||list.find(x=>x.active)||list[0];
@@ -1739,21 +1803,27 @@ export function forms(action,s,id,floor,extra={}){
           ? `<div class="task-xfer-targets">${list.map(w=>`<label class="task-xfer-opt"><input type="radio" name="warpTarget" value="${esc(w.id)}" ${defTarget?.id===w.id?'checked':''}><span><b>${esc(w.windowLabel)} · Sekme ${w.tabIndex}: ${esc(w.title)}</b><small class="mono">${esc(w.cwd||'Açık pencere')}${w.matchesProject?' · Bu proje':''}${w.active?' · Aktif':''}${w.iconic?' · Simge durumunda':''}</small></span></label>`).join('')}</div>`
           : `<p class="task-xfer-note">Yeni Warp penceresi açılmaz — açık bir Warp penceresi açıp yukarıdaki <b>Yenile</b> butonuna bas, ardından göndermek istediğin pencere/sekmeyi seç.</p>`}
         <div class="task-xfer-controls">
-          <label class="checkrow"><input type="checkbox" id="warpSubmitChk"><span>Yapıştırdıktan sonra Enter ile başlat</span></label>
+          <label class="checkrow"><input type="checkbox" id="warpSubmitChk"><span>Yapıştırdıktan sonra Enter ile başlat <small class="task-xfer-sub-hint">(Yapılıyor'a alır)</small></span></label>
           <button type="button" class="primary mini" id="warpGoBtn" ${!list.length?'disabled':''}>${icon('send')}Warp’a gönder</button>
-        </div>`;
+        </div>
+        ${renderMcpRowHtml('warp', 'claudeCode', mcpInfo)}`;
       drawer.querySelector('[data-close-drawer]').onclick=closeDrawer;
       drawer.querySelector('#warpRefreshBtn').onclick=()=>{activeDrawer='';void openWarpDrawer()};
+      bindMcpInstallBtn(drawer, ()=>{activeDrawer='';void openWarpDrawer()});
       drawer.querySelector('#warpGoBtn').onclick=async()=>{
         const text=descEl.value.trim();if(!text&&!ctx.files.length){notify('Gönderilecek metin veya ek boş.');return}
         const picked=drawer.querySelector('input[name="warpTarget"]:checked')?.value||'';
         if(!picked){notify('Önce açık bir Warp penceresi ve sekmesi seç.');return}
         const submit=Boolean(drawer.querySelector('#warpSubmitChk')?.checked);
+        const mcpNotify=Boolean(drawer.querySelector('#warpMcpChk')?.checked);
+        const completeStatus=drawer.querySelector('#warpCompleteSel')?.value||'Bitti';
         const goBtn=drawer.querySelector('#warpGoBtn');goBtn.disabled=true;
         try{
-          const res=await api('sendToWarp',{targetId:picked,text,files:ctx.files,folders:ctx.folders,markdownPath:savedMdExists?(mdPathTxt?.title||savedMdRel):'',submit});
+          const res=await api('sendToWarp',{taskId:t.id||'',targetId:picked,title:text.split('\n')[0].slice(0,120),text,files:ctx.files,folders:ctx.folders,markdownPath:savedMdExists?(mdPathTxt?.title||savedMdRel):'',submit,mcpNotify,completeStatus});
+          if(res?.taskId)t.id=res.taskId;
           notify(res?.message||'Warp’a gönderildi.');
           closeDrawer();
+          if(res?.submitted)$('#modal')?.close();
         }catch(err){formError(err)}finally{if(goBtn.isConnected)goBtn.disabled=false}
       };
     }
@@ -1764,11 +1834,15 @@ export function forms(action,s,id,floor,extra={}){
       const appName=appKey==='claude'?'Claude Desktop':'Codex';
       drawer.innerHTML=`<div class="task-xfer-head"><strong>${esc(appName)}’a gönder</strong><button type="button" class="icon-btn mini" data-close-drawer>${icon('x')}</button></div><p class="task-xfer-note">Uygulama durumu kontrol ediliyor…</p>`;
       drawer.querySelector('[data-close-drawer]').onclick=closeDrawer;
-      let status={};
-      try{status=(await api('desktopAppsStatus',{}))[appKey]||{}}catch{}
+      const [deskAll, mcpInfo] = await Promise.all([
+        api('desktopAppsStatus',{}).catch(()=>({})),
+        fetchMcpInfo()
+      ]);
+      const status = deskAll[appKey] || {};
       if(activeDrawer!==appKey||!drawer.isConnected)return;
       const stateText=status.running?'Açık ve hazır':status.installed||status.protocol?'Kurulu (otomatik açılacak)':'Kurulu değil (pano fallback)';
       const hasImages=imageCountInCtx()>0;
+      const mcpTargetKey=mcpTargetKeyFor(appKey);
       drawer.innerHTML=`<div class="task-xfer-head">
           <div><strong>${icon(appKey==='claude'?'sparkles':'cpu')}${esc(appName)}’a gönder</strong><small>${esc(stateText)} · Görseller doğrudan gerçek resim olarak yapıştırılır</small></div>
           <button type="button" class="icon-btn mini" data-close-drawer>${icon('x')}</button>
@@ -1781,24 +1855,30 @@ export function forms(action,s,id,floor,extra={}){
         </div>
         <div class="task-xfer-controls">
           <label class="checkrow"><input type="checkbox" id="deskNewChatChk"><span>Açık pencerede yeni sohbet (Ctrl+N)</span></label>
-          <label class="checkrow"><input type="checkbox" id="deskSubmitChk"><span>Enter ile otomatik gönder</span></label>
+          <label class="checkrow"><input type="checkbox" id="deskSubmitChk"><span>Enter ile otomatik gönder <small class="task-xfer-sub-hint">(Yapılıyor'a alır)</small></span></label>
           <button type="button" class="primary mini" id="deskGoBtn">${icon('send')}${esc(appName)}’a gönder</button>
-        </div>`;
+        </div>
+        ${renderMcpRowHtml('desk', mcpTargetKey, mcpInfo)}`;
       drawer.querySelector('[data-close-drawer]').onclick=closeDrawer;
+      bindMcpInstallBtn(drawer, ()=>{activeDrawer='';void openDesktopDrawer(appKey)});
       drawer.querySelector('#deskGoBtn').onclick=async()=>{
         const text=descEl.value.trim();if(!text&&!ctx.files.length){notify('Gönderilecek metin veya ek boş.');return}
         const mode=drawer.querySelector('input[name="deskMode"]:checked')?.value||'paste';
         const newChat=Boolean(drawer.querySelector('#deskNewChatChk')?.checked);
         const submit=Boolean(drawer.querySelector('#deskSubmitChk')?.checked);
+        const mcpNotify=Boolean(drawer.querySelector('#deskMcpChk')?.checked);
+        const completeStatus=drawer.querySelector('#deskCompleteSel')?.value||'Bitti';
         const goBtn=drawer.querySelector('#deskGoBtn');goBtn.disabled=true;
         try{
           if(mode==='katman-cli'){
             await sendTaskToDestination({kind:'normal',mode:'normal',target:'__normal__',sessionId:'__new__',engine:'codex',model:'',title:'Codex',isNew:true},goBtn);
             return;
           }
-          const res=await api('sendToDesktopApp',{app:appKey,mode,title:text.split('\n')[0].slice(0,120),text,files:ctx.files,folders:ctx.folders,markdownPath:savedMdExists?(mdPathTxt?.title||savedMdRel):'',newChat,submit});
+          const res=await api('sendToDesktopApp',{taskId:t.id||'',app:appKey,mode,title:text.split('\n')[0].slice(0,120),text,files:ctx.files,folders:ctx.folders,markdownPath:savedMdExists?(mdPathTxt?.title||savedMdRel):'',newChat,submit,mcpNotify,completeStatus});
+          if(res?.taskId)t.id=res.taskId;
           notify(res?.message||`${appName}’a gönderildi.`);
           closeDrawer();
+          if(res?.submitted)$('#modal')?.close();
         }catch(err){formError(err)}finally{if(goBtn.isConnected)goBtn.disabled=false}
       };
     }
@@ -1918,7 +1998,11 @@ export function forms(action,s,id,floor,extra={}){
           ? `<div class="task-xfer-targets">${terms.map(tm=>`<label class="task-xfer-opt"><input type="radio" name="ktTermTarget" value="${esc(tm.id)}" ${defTerm?.id===tm.id?'checked':''}><span><b>${esc(tm.label||tm.engine||'PowerShell')}${tm.model?' · '+esc(tm.model):''}</b><small class="mono">${esc(tm.cwd||s.project)}${tm.engine?' · AI CLI':' · Kabuk'}${tm.working?' · Çalışıyor':' · Hazır'}</small></span></label>`).join('')}</div>`
           : `<p class="task-xfer-note">Şu anda açık Katman terminali yok. Önce <b>Terminal</b> sayfasından bir terminal veya ajan CLI oturumu açıp <b>Yenile</b>ye bas.</p>`}
         <div class="task-xfer-controls">
-          <label class="checkrow"><input type="checkbox" id="ktTermSubmitChk"><span>Yapıştırdıktan sonra Enter ile başlat</span></label>
+          <label class="checkrow"><input type="checkbox" id="ktTermSubmitChk"><span>Yapıştırdıktan sonra Enter ile başlat <small class="task-xfer-sub-hint">(Yapılıyor'a alır, bitince otomatik tamamlar)</small></span></label>
+          <div class="task-xfer-term-done">
+            <span>Bitince:</span>
+            <select class="task-mcp-status-sel" id="ktTermCompleteSel" aria-label="Bitiş sütunu"><option value="Bitti">Bitti</option><option value="Kontrol">Kontrol</option></select>
+          </div>
           <button type="button" class="primary mini" id="ktTermGoBtn" ${!terms.length?'disabled':''}>${icon('send')}Katman Terminal’e gönder</button>
         </div>`;
       drawer.querySelector('[data-close-drawer]').onclick=closeDrawer;
@@ -1928,13 +2012,65 @@ export function forms(action,s,id,floor,extra={}){
         const picked=drawer.querySelector('input[name="ktTermTarget"]:checked')?.value||'';
         if(!picked){notify('Önce açık bir Katman terminali seç.');return}
         const submit=Boolean(drawer.querySelector('#ktTermSubmitChk')?.checked);
+        const completeStatus=drawer.querySelector('#ktTermCompleteSel')?.value||'Bitti';
         const goBtn=drawer.querySelector('#ktTermGoBtn');goBtn.disabled=true;
         try{
-          const res=await api('sendToKatmanTerminal',{terminalId:picked,text,files:ctx.files,folders:ctx.folders,markdownPath:savedMdExists?(mdPathTxt?.title||savedMdRel):'',pasteImages:true,submit});
+          const res=await api('sendToKatmanTerminal',{taskId:t.id||'',terminalId:picked,title:text.split('\n')[0].slice(0,120),text,files:ctx.files,folders:ctx.folders,markdownPath:savedMdExists?(mdPathTxt?.title||savedMdRel):'',pasteImages:true,submit,completeStatus});
+          if(res?.taskId)t.id=res.taskId;
           notify(res?.message||'Katman Terminal’e gönderildi.');
           closeDrawer();
           $('#modal')?.close();
           window.dispatchEvent(new CustomEvent('katman-open-terminal',{detail:{id:picked}}));
+        }catch(err){formError(err)}finally{if(goBtn.isConnected)goBtn.disabled=false}
+      };
+    }
+
+    function openProjectTransferDrawer(){
+      if(activeDrawer==='project-xfer'){closeDrawer();return}
+      activeDrawer='project-xfer';drawer.hidden=false;
+      const curFolder=String(s.project||'').replace(/[\\/]+$/,'').toLowerCase();
+      const others=(s.projects||[]).filter(p=>p?.folder&&String(p.folder).replace(/[\\/]+$/,'').toLowerCase()!==curFolder);
+      const canMove=Boolean(t.id&&!active);
+      const statusOpts=['Yapılacak','Yapılıyor','Kontrol','Bitti','Beklemede'].map(st=>`<option value="${esc(st)}"${st==='Yapılacak'?' selected':''}>${esc(st)}</option>`).join('');
+      drawer.innerHTML=`<div class="task-xfer-head">
+          <div><strong>${icon('folder-output')}Başka projenin görev panosuna gönder</strong><small>${others.length?`${others.length} kayıtlı proje bulundu · Seçilen projenin görev panosuna kart olarak eklenir`:'Kayıtlı başka proje bulunamadı'}</small></div>
+          <button type="button" class="icon-btn mini" data-close-drawer>${icon('x')}</button>
+        </div>
+        ${others.length
+          ? `<div class="task-xfer-targets">${others.map((p,idx)=>`<label class="task-xfer-opt"><input type="radio" name="projXferTarget" value="${esc(p.id||p.folder)}" data-folder="${esc(p.folder)}" ${idx===0?'checked':''}><span><b>${esc(p.name||p.folder.split(/[\\/]/).at(-1))}</b><small class="mono">${esc(p.folder)}</small></span></label>`).join('')}</div>`
+          : `<p class="task-xfer-note">Henüz kayıtlı başka bir proje yok. Sol üstteki <b>Çalışma alanı</b> menüsünden başka proje klasörü eklediğinde doğrudan onun görev panosuna kart gönderebilirsin.</p>`}
+        <div class="task-xfer-controls">
+          <div class="task-xfer-term-done">
+            <span>Hedef sütun:</span>
+            <select class="task-mcp-status-sel" id="projXferStatusSel" aria-label="Hedef sütun">${statusOpts}</select>
+          </div>
+          ${canMove?'<label class="checkrow"><input type="checkbox" id="projXferMoveChk"><span>Bu projeden taşı (buradan sil)</span></label>':''}
+          <button type="button" class="primary mini" id="projXferGoBtn" ${!others.length?'disabled':''}>${icon('send')}Görev panosuna gönder</button>
+        </div>`;
+      drawer.querySelector('[data-close-drawer]').onclick=closeDrawer;
+      const goBtn=drawer.querySelector('#projXferGoBtn');
+      if(goBtn)goBtn.onclick=async()=>{
+        const text=descEl.value.trim();if(!text&&!ctx.files.length){notify('Gönderilecek metin veya ek boş.');return}
+        const picked=drawer.querySelector('input[name="projXferTarget"]:checked');
+        if(!picked){notify('Önce bir hedef proje seç.');return}
+        const targetStatus=drawer.querySelector('#projXferStatusSel')?.value||'Yapılacak';
+        const removeFromCurrent=Boolean(drawer.querySelector('#projXferMoveChk')?.checked);
+        goBtn.disabled=true;
+        try{
+          const res=await api('sendTaskToProject',{
+            id:t.id||'',
+            projectId:picked.value,
+            folder:picked.dataset.folder||'',
+            title:text.split('\n')[0].slice(0,120),
+            description:text,
+            files:ctx.files,
+            plan:Boolean(ctx.plan),
+            status:targetStatus,
+            removeFromCurrent
+          });
+          notify(res?.message||'Kart hedef projenin görev panosuna gönderildi.');
+          closeDrawer();
+          if(res?.moved)$('#modal')?.close();
         }catch(err){formError(err)}finally{if(goBtn.isConnected)goBtn.disabled=false}
       };
     }
@@ -1947,6 +2083,7 @@ export function forms(action,s,id,floor,extra={}){
     if($('#taskSendTeamBtn'))$('#taskSendTeamBtn').onclick=()=>void openSendToChatDrawer('new','team');
     if($('#taskSendAgentBtn'))$('#taskSendAgentBtn').onclick=()=>void openSendToChatDrawer('new','agent');
     if($('#taskSendChatBtn'))$('#taskSendChatBtn').onclick=()=>void openSendToChatDrawer('auto');
+    if($('#taskSendProjectBtn'))$('#taskSendProjectBtn').onclick=()=>openProjectTransferDrawer();
     const runFooterBtn=$('#taskSubmitRunBtn');
     if(runFooterBtn)runFooterBtn.onclick=()=>{
       if(selectedDest){void sendTaskToDestination(selectedDest,runFooterBtn);return}

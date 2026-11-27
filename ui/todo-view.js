@@ -1288,6 +1288,10 @@ export function createTodoController({ getState, setState, api, toast, errorMsg,
   startWaveLoop();
 
   return {
+    reset: () => {
+      ui.selected.clear();
+      ui.selectedSessionId = '';
+    },
     renderPageHtml: s => {
       syncSelectionWithState();
       return todoPageHtml(s, ui);

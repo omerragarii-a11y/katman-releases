@@ -67,8 +67,9 @@ test('Devam eden bireysel oturumda kimlik, profil ve araç rehberi yalnız deği
   assert.equal(calls[1].resume,'sess-1');
   assert.doesNotMatch(calls[1].prompt,IDENTITY);assert.doesNotMatch(calls[1].prompt,TOOLS);
   assert.match(calls[1].prompt,/User task:/);
-  assert.equal(occurrences(calls[1].prompt,CHECKLIST_RULE),1,'davranış kuralları devam turunda da gider');
+  assert.equal(occurrences(calls[1].prompt,CHECKLIST_RULE),0,'devam turunda aynı davranış kuralları prompt geçmişine tekrar yazılmaz');
   assert.match(calls[1].fresh,IDENTITY,'oturumsuz motor kurtarması tam promptu alır');
+  assert.equal(occurrences(calls[1].fresh,CHECKLIST_RULE),1,'oturumsuz kurtarma tam kuralları yeniden alır');
 
   await office.turn({...solo,description:'Yeni profil metni'},t,'üçüncü','Görevi yürütüyor',signal,solo.id);
   assert.equal(calls[2].resume,'sess-2');

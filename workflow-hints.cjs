@@ -21,10 +21,13 @@ const usesSystemHint=engine=>SYSTEM_HINT_ENGINES.has(engine);
  * @param {string[]} [o.extra]  additional guidance (e.g. memory location) placed the same way
  * @returns {{system:string,prompt:string[]}}
  */
-function workflowHints({engine,schema=false,progress=true,extra=[]}={}){
+function workflowHints({engine,schema=false,progress=true,resumed=false,extra=[]}={}){
   if(schema)return {system:'',prompt:[]};
   const notes=extra.filter(Boolean);
   if(usesSystemHint(engine))return {system:[BACKGROUND_RULE,CHECKLIST_RULE,NARRATE_RULE,...notes].join(' '),prompt:[]};
+  // Prompt-kanal motorlarında (Codex, Antigravity/Gemini, OpenCode) devam eden, sıkıştırılmamış aynı oturumda
+  // aynı iş akışı kurallarını her turda geçmişe tekrar yazma; yeni oturum, sıkıştırma veya sağlayıcı değişiminde yeniden ilet.
+  if(resumed)return {system:'',prompt:[]};
   return {system:'',prompt:[BACKGROUND_RULE,...(progress?[CHECKLIST_RULE,NARRATE_RULE]:[]),...notes]};
 }
 

@@ -478,12 +478,13 @@ function createTableTopTexture() {
 
 function createDynamicWallScreen() {
   const canvas = document.createElement('canvas');
-  canvas.width = 1024;
-  canvas.height = 256;
+  canvas.width = 512;
+  canvas.height = 128;
   const ctx = canvas.getContext('2d');
+  ctx.scale(0.5, 0.5);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  return { canvas, ctx, texture };
+  return { canvas, ctx, texture, logicalW: 1024, logicalH: 256 };
 }
 
 function createHoloRingTexture(colorHexStr) {
@@ -2027,9 +2028,11 @@ export function createCouncilScene(container, { onSelectParticipant } = {}) {
 
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
   renderer.setSize(width, height);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.35));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.24;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -2037,6 +2040,15 @@ export function createCouncilScene(container, { onSelectParticipant } = {}) {
 
   const timer = new THREE.Timer();
   timer.connect(document);
+
+  // Paylaşılan efekt geometrileri: çalışma anında GPU buffer/geometri tahsisini ve GC takılmalarını sıfırlar.
+  const sharedGeos = {
+    moteOcta: new THREE.OctahedronGeometry(0.052, 0),
+    crystalOcta: new THREE.OctahedronGeometry(0.082, 0),
+    sparkOcta: new THREE.OctahedronGeometry(0.032, 0),
+    impactRing: new THREE.TorusGeometry(0.20, 0.016, 8, 28)
+  };
+  let shadowFrameTick = 0;
 
   const textures = {
     carbonBump: createCarbonBumpTexture(),
@@ -2054,10 +2066,10 @@ export function createCouncilScene(container, { onSelectParticipant } = {}) {
   // Dengeli sinematik stüdyo aydınlatması (r187 fiziksel birimlere göre kalibre)
   scene.add(new THREE.HemisphereLight(0xf6f8fb, 0x161d1b, 0.96));
 
-  const keyLight = new THREE.DirectionalLight(0xfff9f0, 1.55);
+  const keyLight = new THREE.DirectionalLight(0xfff9f0, 1.72);
   keyLight.position.set(5.2, 13.5, 10.2);
   keyLight.castShadow = true;
-  keyLight.shadow.mapSize.set(2048, 2048);
+  keyLight.shadow.mapSize.set(1024, 1024);
   keyLight.shadow.camera.near = 2;
   keyLight.shadow.camera.far = 34;
   keyLight.shadow.camera.left = -10;
@@ -2533,9 +2545,7 @@ export function createCouncilScene(container, { onSelectParticipant } = {}) {
   const mouse = new THREE.Vector2();
 
   function updateDynamicWallScreen(t) {
-    const { canvas, ctx, texture } = wallScreen;
-    const w = canvas.width;
-    const h = canvas.height;
+    const { ctx, texture, logicalW: w, logicalH: h } = wallScreen;
     const consensus = state.consensusPct || 0;
     const spAgent = state.speakingId ? state.agents[state.speakingId] : null;
     const spVis = spAgent ? visualFor(spAgent.engine) : null;
@@ -2630,131 +2640,119 @@ export function createCouncilScene(container, { onSelectParticipant } = {}) {
   }
 
   function spawnCoreImpactEffect(pos, hexColor, intensity = 1.0, isCenterCore = true) {
-    if (state.disposed) return;
+    if (state.disposed || state.impactEffects.length >= 6) return;
     const group = new THREE.Group();
     group.position.copy(pos);
-    const geometries = [];
     const materials = [];
 
-    const ringCount = isCenterCore ? 2 : 1;
     const rings = [];
-    for (let r = 0; r < ringCount; r++) {
-      const ringGeo = new THREE.TorusGeometry(0.18 + r * 0.08, 0.016, 10, 40);
-      const ringMat = new THREE.MeshBasicMaterial({
-        color: r === 0 ? 0xffffff : hexColor, transparent: true, opacity: 0.85 * intensity,
-        blending: THREE.AdditiveBlending, depthWrite: false
-      });
-      geometries.push(ringGeo);
-      materials.push(ringMat);
-      const ringMesh = new THREE.Mesh(ringGeo, ringMat);
-      ringMesh.rotation.x = r === 0 ? Math.PI / 2 : Math.PI / 2.8;
-      ringMesh.rotation.y = r * 0.85;
-      group.add(ringMesh);
-      rings.push({ mesh: ringMesh, mat: ringMat, maxScale: (isCenterCore ? 4.4 : 2.3) * intensity + r * 1.1 });
-    }
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: isCenterCore ? hexColor : 0xffffff, transparent: true, opacity: 0.82 * intensity,
+      blending: THREE.AdditiveBlending, depthWrite: false
+    });
+    materials.push(ringMat);
+    const ringMesh = new THREE.Mesh(sharedGeos.impactRing, ringMat);
+    ringMesh.rotation.x = Math.PI / 2;
+    group.add(ringMesh);
+    rings.push({ mesh: ringMesh, mat: ringMat, maxScale: (isCenterCore ? 4.0 : 2.1) * intensity });
 
     const flashMat = new THREE.SpriteMaterial({
-      map: textures.limeGlow, color: hexColor, transparent: true, opacity: 0.9 * intensity,
+      map: textures.limeGlow, color: hexColor, transparent: true, opacity: 0.85 * intensity,
       blending: THREE.AdditiveBlending, depthWrite: false
     });
     materials.push(flashMat);
     const flashSprite = new THREE.Sprite(flashMat);
-    flashSprite.scale.set(0.75 * intensity, 0.75 * intensity, 1);
+    flashSprite.scale.set(0.72 * intensity, 0.72 * intensity, 1);
     group.add(flashSprite);
 
-    const sparkCount = isCenterCore ? Math.round(10 * intensity) : 5;
-    const sparkGeo = new THREE.OctahedronGeometry(0.032, 0);
-    geometries.push(sparkGeo);
+    const sparkCount = isCenterCore ? 5 : 3;
+    const sparkMat = new THREE.MeshBasicMaterial({
+      color: hexColor, transparent: true, opacity: 0.9,
+      blending: THREE.AdditiveBlending, depthWrite: false
+    });
+    materials.push(sparkMat);
     const sparks = [];
     for (let i = 0; i < sparkCount; i++) {
-      const sparkMat = new THREE.MeshBasicMaterial({
-        color: i % 3 === 0 ? 0xffffff : hexColor, transparent: true, opacity: 0.95,
-        blending: THREE.AdditiveBlending, depthWrite: false
-      });
-      materials.push(sparkMat);
-      const sMesh = new THREE.Mesh(sparkGeo, sparkMat);
-      const theta = (i / sparkCount) * Math.PI * 2 + Math.random() * 0.5;
-      const elev = (Math.random() - 0.35) * 1.25;
-      const speed = (0.022 + Math.random() * 0.026) * intensity;
+      const sMesh = new THREE.Mesh(sharedGeos.sparkOcta, sparkMat);
+      const theta = (i / sparkCount) * Math.PI * 2 + Math.random() * 0.4;
+      const elev = (Math.random() - 0.35) * 1.1;
+      const speed = (0.024 + Math.random() * 0.02) * intensity;
       group.add(sMesh);
       sparks.push({
         mesh: sMesh, mat: sparkMat,
         vel: new THREE.Vector3(Math.cos(theta) * speed, elev * speed, Math.sin(theta) * speed),
-        swirl: (i % 2 === 0 ? 1 : -1) * 0.08
+        swirl: (i % 2 === 0 ? 1 : -1) * 0.07
       });
     }
 
     if (isCenterCore) {
-      state.corePulseEnergy = Math.min(1.6, state.corePulseEnergy + 0.55 * intensity);
+      state.corePulseEnergy = Math.min(1.5, state.corePulseEnergy + 0.5 * intensity);
     }
 
     scene.add(group);
     state.impactEffects.push({
-      group, rings, flashSprite, flashMat, sparks, geometries, materials,
-      progress: 0, speed: 0.026, baseFlashScale: 0.95 * intensity
+      group, rings, flashSprite, flashMat, sparks, geometries: [], materials,
+      progress: 0, speed: 0.032, baseFlashScale: 0.9 * intensity
     });
   }
 
   function spawnAmbientThoughtMote(fromId, hexColor) {
-    if (state.disposed || !state.agents[fromId] || state.particles.length > 36) return;
+    if (state.disposed || !state.agents[fromId] || state.particles.length >= 12) return;
     const start = getAgentThoughtOrigin(fromId);
     const end = new THREE.Vector3(0, 2.46, 0);
 
-    const sideJitter = new THREE.Vector3((Math.random() - 0.5) * 0.9, 0.55 + Math.random() * 0.55, (Math.random() - 0.5) * 0.9);
+    const sideJitter = new THREE.Vector3((Math.random() - 0.5) * 0.8, 0.55 + Math.random() * 0.5, (Math.random() - 0.5) * 0.8);
     const ctrl1 = start.clone().lerp(end, 0.32).add(new THREE.Vector3(sideJitter.x * 0.6, sideJitter.y, sideJitter.z * 0.6));
     const ctrl2 = start.clone().lerp(end, 0.72).add(new THREE.Vector3(-sideJitter.x * 0.4, sideJitter.y * 0.45, -sideJitter.z * 0.4));
     const curve = new THREE.CubicBezierCurve3(start, ctrl1, ctrl2, end);
 
     const group = new THREE.Group();
-    const geometries = [];
     const materials = [];
 
-    const coreGeo = new THREE.OctahedronGeometry(0.052, 0);
-    const coreMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending });
-    geometries.push(coreGeo);
+    const coreMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending });
     materials.push(coreMat);
-    const coreMesh = new THREE.Mesh(coreGeo, coreMat);
+    const coreMesh = new THREE.Mesh(sharedGeos.moteOcta, coreMat);
     group.add(coreMesh);
 
     const haloMat = new THREE.SpriteMaterial({
-      map: textures.limeGlow, color: hexColor, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false
+      map: textures.limeGlow, color: hexColor, transparent: true, opacity: 0.82, blending: THREE.AdditiveBlending, depthWrite: false
     });
     materials.push(haloMat);
     const halo = new THREE.Sprite(haloMat);
-    halo.scale.set(0.38, 0.38, 1);
+    halo.scale.set(0.36, 0.36, 1);
     group.add(halo);
 
     const tailSprites = [];
-    for (let t = 0; t < 3; t++) {
+    for (let t = 0; t < 2; t++) {
       const tm = new THREE.SpriteMaterial({
-        map: textures.limeGlow, color: hexColor, transparent: true, opacity: 0.55 - t * 0.15, blending: THREE.AdditiveBlending, depthWrite: false
+        map: textures.limeGlow, color: hexColor, transparent: true, opacity: 0.48 - t * 0.18, blending: THREE.AdditiveBlending, depthWrite: false
       });
       materials.push(tm);
       const ts = new THREE.Sprite(tm);
-      const sc = 0.28 - t * 0.06;
+      const sc = 0.25 - t * 0.07;
       ts.scale.set(sc, sc, 1);
       scene.add(ts);
-      tailSprites.push({ sprite: ts, lag: (t + 1) * 0.042 });
+      tailSprites.push({ sprite: ts, lag: (t + 1) * 0.048 });
     }
 
     group.position.copy(start);
     scene.add(group);
 
     state.particles.push({
-      group, coreMesh, tailSprites, geometries, materials, curve, endPos: end, hexColor,
-      progress: 0, speed: 0.015 + Math.random() * 0.006, swirlRadius: 0.14, swirlFreq: 10 + Math.random() * 4,
-      swirlPhase: Math.random() * Math.PI * 2, impactScale: 0.48, isCenterTarget: true
+      group, coreMesh, tailSprites, geometries: [], materials, curve, endPos: end, hexColor,
+      progress: 0, speed: 0.017 + Math.random() * 0.006, swirlRadius: 0.13, swirlFreq: 9 + Math.random() * 3,
+      swirlPhase: Math.random() * Math.PI * 2, impactScale: 0.45, isCenterTarget: true
     });
   }
 
   function spawnEnergyPulse(fromId, toId, hexColor) {
-    if (state.disposed || !state.agents[fromId]) return;
+    if (state.disposed || !state.agents[fromId] || state.activeStreams.length >= 6) return;
     const start = getAgentThoughtOrigin(fromId);
     const isCenterTarget = !(toId && state.agents[toId]);
     const end = isCenterTarget ? new THREE.Vector3(0, 2.46, 0) : getAgentThoughtOrigin(toId);
 
     if (isCenterTarget) coreTargetColor.setHex(hexColor);
-    spawnCoreImpactEffect(start, hexColor, 0.65, false);
+    spawnCoreImpactEffect(start, hexColor, 0.6, false);
 
     const dir = end.clone().sub(start);
     const perp = new THREE.Vector3(-dir.z, 0, dir.x).normalize();
@@ -2767,75 +2765,52 @@ export function createCouncilScene(container, { onSelectParticipant } = {}) {
     const geometries = [];
     const materials = [];
 
-    const innerGeo = new THREE.TubeGeometry(mainCurve, 40, 0.016, 8, false);
+    const innerGeo = new THREE.TubeGeometry(mainCurve, 22, 0.016, 6, false);
     const innerMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.82, blending: THREE.AdditiveBlending, depthWrite: false });
     geometries.push(innerGeo); materials.push(innerMat);
     streamGroup.add(new THREE.Mesh(innerGeo, innerMat));
 
-    const outerGeo = new THREE.TubeGeometry(mainCurve, 40, 0.048, 10, false);
-    const outerMat = new THREE.MeshBasicMaterial({ color: hexColor, transparent: true, opacity: 0.38, blending: THREE.AdditiveBlending, depthWrite: false });
+    const outerGeo = new THREE.TubeGeometry(mainCurve, 22, 0.044, 6, false);
+    const outerMat = new THREE.MeshBasicMaterial({ color: hexColor, transparent: true, opacity: 0.36, blending: THREE.AdditiveBlending, depthWrite: false });
     geometries.push(outerGeo); materials.push(outerMat);
     streamGroup.add(new THREE.Mesh(outerGeo, outerMat));
 
-    const helixPoints = [];
-    const upVec = new THREE.Vector3(0, 1, 0);
-    for (let i = 0; i <= 36; i++) {
-      const u = i / 36;
-      const pt = mainCurve.getPoint(u);
-      const tangent = mainCurve.getTangent(u).normalize();
-      const binormal = new THREE.Vector3().crossVectors(tangent, upVec).normalize();
-      const normal = new THREE.Vector3().crossVectors(binormal, tangent).normalize();
-      const env = Math.sin(u * Math.PI);
-      const angle = u * Math.PI * 6;
-      const rad = 0.13 * env;
-      pt.addScaledVector(binormal, Math.cos(angle) * rad);
-      pt.addScaledVector(normal, Math.sin(angle) * rad);
-      helixPoints.push(pt);
-    }
-    const helixCurve = new THREE.CatmullRomCurve3(helixPoints);
-    const helixGeo = new THREE.TubeGeometry(helixCurve, 48, 0.011, 6, false);
-    const helixMat = new THREE.MeshBasicMaterial({ color: hexColor, transparent: true, opacity: 0.65, blending: THREE.AdditiveBlending, depthWrite: false });
-    geometries.push(helixGeo); materials.push(helixMat);
-    streamGroup.add(new THREE.Mesh(helixGeo, helixMat));
-
     scene.add(streamGroup);
     state.activeStreams.push({
-      group: streamGroup, innerMat, outerMat, helixMat, geometries, materials,
-      born: performance.now(), duration: 1950
+      group: streamGroup, innerMat, outerMat, helixMat: null, geometries, materials,
+      born: performance.now(), duration: 1700
     });
 
-    for (let k = 0; k < 4; k++) {
+    for (let k = 0; k < 2; k++) {
       const pGroup = new THREE.Group();
-      const pGeos = [];
       const pMats = [];
 
-      const crystalGeo = new THREE.OctahedronGeometry(0.088 - k * 0.012, 0);
-      const crystalMat = new THREE.MeshBasicMaterial({ color: k === 0 ? 0xffffff : hexColor, transparent: true, opacity: 0.96, blending: THREE.AdditiveBlending });
-      pGeos.push(crystalGeo); pMats.push(crystalMat);
-      const coreMesh = new THREE.Mesh(crystalGeo, crystalMat);
+      const crystalMat = new THREE.MeshBasicMaterial({ color: k === 0 ? 0xffffff : hexColor, transparent: true, opacity: 0.94, blending: THREE.AdditiveBlending });
+      pMats.push(crystalMat);
+      const coreMesh = new THREE.Mesh(sharedGeos.crystalOcta, crystalMat);
       pGroup.add(coreMesh);
 
       const gMat = new THREE.SpriteMaterial({
-        map: textures.limeGlow, color: hexColor, transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending, depthWrite: false
+        map: textures.limeGlow, color: hexColor, transparent: true, opacity: 0.88, blending: THREE.AdditiveBlending, depthWrite: false
       });
       pMats.push(gMat);
       const gSprite = new THREE.Sprite(gMat);
-      const gScale = 0.56 - k * 0.08;
+      const gScale = 0.52 - k * 0.08;
       gSprite.scale.set(gScale, gScale, 1);
       pGroup.add(gSprite);
 
       const tailSprites = [];
-      for (let tr = 0; tr < 4; tr++) {
+      for (let tr = 0; tr < 2; tr++) {
         const tm = new THREE.SpriteMaterial({
-          map: textures.limeGlow, color: hexColor, transparent: true, opacity: 0.62 - tr * 0.14, blending: THREE.AdditiveBlending, depthWrite: false
+          map: textures.limeGlow, color: hexColor, transparent: true, opacity: 0.55 - tr * 0.2, blending: THREE.AdditiveBlending, depthWrite: false
         });
         pMats.push(tm);
         const ts = new THREE.Sprite(tm);
-        const sc = (0.38 - k * 0.04) * (1 - tr * 0.2);
+        const sc = (0.34 - k * 0.04) * (1 - tr * 0.24);
         ts.scale.set(sc, sc, 1);
         ts.visible = false;
         scene.add(ts);
-        tailSprites.push({ sprite: ts, lag: (tr + 1) * 0.036 });
+        tailSprites.push({ sprite: ts, lag: (tr + 1) * 0.045 });
       }
 
       pGroup.position.copy(start);
@@ -2843,10 +2818,10 @@ export function createCouncilScene(container, { onSelectParticipant } = {}) {
       scene.add(pGroup);
 
       state.particles.push({
-        group: pGroup, coreMesh, tailSprites, geometries: pGeos, materials: pMats,
-        curve: mainCurve, endPos: end, hexColor, progress: -k * 0.13, speed: 0.023,
-        swirlRadius: k % 2 === 0 ? 0.09 : 0.15, swirlFreq: 12, swirlPhase: k * 1.6,
-        impactScale: k === 0 ? 1.15 : 0.62, isCenterTarget
+        group: pGroup, coreMesh, tailSprites, geometries: [], materials: pMats,
+        curve: mainCurve, endPos: end, hexColor, progress: -k * 0.16, speed: 0.025,
+        swirlRadius: k % 2 === 0 ? 0.08 : 0.14, swirlFreq: 11, swirlPhase: k * 1.6,
+        impactScale: k === 0 ? 1.1 : 0.6, isCenterTarget
       });
     }
   }
@@ -2981,15 +2956,6 @@ export function createCouncilScene(container, { onSelectParticipant } = {}) {
 
       scene.add(rootGroup);
 
-      const spotTarget = new THREE.Object3D();
-      spotTarget.position.set(x, 2.02, z);
-      scene.add(spotTarget);
-
-      const spotLight = new THREE.SpotLight(0xfffaf0, 22, 15, Math.PI / 5.2, 0.62, 1.5);
-      spotLight.position.set(x * 0.78, 6.45, z * 0.78);
-      spotLight.target = spotTarget;
-      scene.add(spotLight);
-
       const agentObj = {
         id: p.id,
         engine: p.engine,
@@ -3010,17 +2976,19 @@ export function createCouncilScene(container, { onSelectParticipant } = {}) {
         holoKbMat: props.kbMat,
         trackMat,
         hitBox,
-        spotLight,
-        spotTarget,
+        spotLight: null,
+        spotTarget: null,
         seatPos: new THREE.Vector3(x, 0.15, z),
         seatAngle: angle,
         baseColor: vis.glowHex,
-        state: 'idle'
+        state: 'idle',
+        lastFaceAt: 0
       };
       updateAgentFaceCanvas(agentObj, 0, 0, null);
       state.agents[p.id] = agentObj;
     });
 
+    renderer.shadowMap.needsUpdate = true;
     applyCameraGoal(true);
   }
 
@@ -3199,6 +3167,10 @@ export function createCouncilScene(container, { onSelectParticipant } = {}) {
   const onMouseMove = e => {
     if (state.disposed) return;
     if (!state.isDragging) {
+      if (e.target !== domEl) {
+        if (state.hoveredId) { state.hoveredId = null; domEl.style.cursor = 'grab'; }
+        return;
+      }
       const hov = hitTest(e.clientX, e.clientY);
       state.hoveredId = hov;
       domEl.style.cursor = hov ? 'pointer' : 'grab';
@@ -3253,53 +3225,59 @@ export function createCouncilScene(container, { onSelectParticipant } = {}) {
   ro.observe(container);
   window.addEventListener('resize', resize);
 
-  // ==================== ANİMASYON DÖNGÜSÜ ====================
+  // ==================== ANİMASYON DÖNGÜSÜ (60fps optimize, sıfır GC tahsisi) ====================
   const upRef = new THREE.Vector3(0, 1, 0);
+  const _tmpPt = new THREE.Vector3();
+  const _tmpTan = new THREE.Vector3();
+  const _tmpBi = new THREE.Vector3();
+  const _tmpNorm = new THREE.Vector3();
+  const _tmpTail = new THREE.Vector3();
 
   renderer.setAnimationLoop(() => {
-    if (state.disposed) return;
+    if (state.disposed || document.hidden) return;
     timer.update();
+    const dt = Math.min(0.05, Math.max(0.001, timer.getDelta()));
+    const step60 = dt * 60;
     const t = timer.getElapsed();
     const nowMs = performance.now();
 
-    const shouldUpdateFaces = nowMs - state.lastFaceUpdate > 50;
-    if (shouldUpdateFaces) state.lastFaceUpdate = nowMs;
-
-    if (nowMs - state.lastWallUpdate > 120) {
+    if (nowMs - state.lastWallUpdate > 260) {
       state.lastWallUpdate = nowMs;
       updateDynamicWallScreen(t);
     }
 
-    // 1. Kamera sinematik geçişi
-    const lerpAmt = nowMs < state.revealUntil ? 0.042 : 0.055;
+    // 1. Kamera sinematik geçişi (kare hızından bağımsız yumuşak sönümleme)
+    const camRate = nowMs < state.revealUntil ? 2.6 : 3.5;
+    const lerpAmt = 1 - Math.exp(-camRate * dt);
     camera.position.lerp(state.camGoalPos, lerpAmt);
-    state.camTarget.lerp(state.camGoalTarget, lerpAmt + 0.01);
+    state.camTarget.lerp(state.camGoalTarget, Math.min(1, lerpAmt * 1.15));
     camera.lookAt(state.camTarget);
 
     // 2. Merkezi sentez çekirdeği & yükselen tarama halkaları
-    state.corePulseEnergy = Math.max(0, state.corePulseEnergy * 0.94);
-    const energyBoost = (state.speakingId ? 2.5 : 1.0) + state.corePulseEnergy * 2.4;
-    coreIco.rotation.y += 0.008 * energyBoost;
-    coreIco.rotation.x += 0.004 * energyBoost;
-    innerCore.rotation.y -= 0.022 * energyBoost;
-    innerCore.rotation.z += 0.01 * energyBoost;
-    coreIco.scale.setScalar(1.0 + state.corePulseEnergy * 0.24);
-    innerCore.scale.setScalar(1.0 + state.corePulseEnergy * 0.38);
-    hudDisc1.rotation.z -= 0.009 * energyBoost;
-    hudDisc2.rotation.z += 0.012 * energyBoost;
-    orbitRing1.rotation.z += 0.012 * energyBoost;
+    state.corePulseEnergy = Math.max(0, state.corePulseEnergy * Math.pow(0.94, step60));
+    const energyBoost = (state.speakingId ? 2.2 : 1.0) + state.corePulseEnergy * 2.0;
+    coreIco.rotation.y += 0.008 * energyBoost * step60;
+    coreIco.rotation.x += 0.004 * energyBoost * step60;
+    innerCore.rotation.y -= 0.022 * energyBoost * step60;
+    innerCore.rotation.z += 0.01 * energyBoost * step60;
+    coreIco.scale.setScalar(1.0 + state.corePulseEnergy * 0.22);
+    innerCore.scale.setScalar(1.0 + state.corePulseEnergy * 0.34);
+    hudDisc1.rotation.z -= 0.009 * energyBoost * step60;
+    hudDisc2.rotation.z += 0.012 * energyBoost * step60;
+    orbitRing1.rotation.z += 0.012 * energyBoost * step60;
     orbitRing1.rotation.x = Math.sin(t * 0.7) * 0.45;
-    orbitRing2.rotation.y -= 0.014 * energyBoost;
-    nodeOrbit.rotation.y += 0.018 * energyBoost;
+    orbitRing2.rotation.y -= 0.014 * energyBoost * step60;
+    nodeOrbit.rotation.y += 0.018 * energyBoost * step60;
     coreGroup.position.y = 2.46 + Math.sin(t * 1.9) * 0.075;
 
     if (!state.speakingId && state.corePulseEnergy < 0.05) {
       coreTargetColor.setHex(0xc4f135);
     }
-    coreLight.color.lerp(coreTargetColor, 0.07);
-    coreLight.intensity = 22 + state.corePulseEnergy * 32;
-    coreFlare.material.color.lerp(coreTargetColor, 0.07);
-    const fScale = (state.speakingId ? 1.95 : 1.55) + Math.sin(t * 4.5) * 0.14 + state.corePulseEnergy * 0.95;
+    const colorLerp = 1 - Math.exp(-4.2 * dt);
+    coreLight.color.lerp(coreTargetColor, colorLerp);
+    coreLight.intensity = 22 + state.corePulseEnergy * 30;
+    coreFlare.material.color.lerp(coreTargetColor, colorLerp);
+    const fScale = (state.speakingId ? 1.95 : 1.55) + Math.sin(t * 4.5) * 0.14 + state.corePulseEnergy * 0.9;
     coreFlare.scale.set(fScale, fScale, 1);
     coreFlare.material.opacity = Math.min(0.95, 0.52 + state.corePulseEnergy * 0.35);
 
@@ -3329,18 +3307,18 @@ export function createCouncilScene(container, { onSelectParticipant } = {}) {
         const env = age < 0.14 ? (age / 0.14) : Math.pow(1 - (age - 0.14) / 0.86, 1.35);
         const shimmer = 0.86 + 0.14 * Math.sin(t * 18 + i * 2);
         st.innerMat.opacity = 0.82 * env * shimmer;
-        st.outerMat.opacity = 0.42 * env * shimmer;
-        st.helixMat.opacity = 0.68 * env;
+        st.outerMat.opacity = 0.40 * env * shimmer;
+        if (st.helixMat) st.helixMat.opacity = 0.65 * env;
       }
     }
 
-    // Düşünen veya konuşan motorlardan merkeze akan sürekli mikro fikir kıvılcımları
-    if (nowMs - state.lastAmbientThoughtEmit > 340) {
+    // Düşünen veya konuşan motorlardan merkeze akan akıcı fikir kıvılcımları
+    if (nowMs - state.lastAmbientThoughtEmit > 680) {
       state.lastAmbientThoughtEmit = nowMs;
       Object.values(state.agents).forEach(ag => {
         const isSpk = state.speakingId === ag.id;
         const isThk = ag.state === 'thinking';
-        if (isSpk || (isThk && Math.random() < 0.65)) {
+        if (isSpk || (isThk && Math.random() < 0.5)) {
           const moteColor = ag.state === 'objecting' ? 0xf43f5e : ag.baseColor;
           spawnAmbientThoughtMote(ag.id, moteColor);
         }
@@ -3351,19 +3329,23 @@ export function createCouncilScene(container, { onSelectParticipant } = {}) {
     state.trackPulses.forEach(tp => {
       const ag = state.agents[tp.agentId];
       const isActive = state.speakingId === tp.agentId || ag?.state === 'thinking';
-      tp.progress = (tp.progress + (isActive ? 0.022 : 0.005)) % 1;
+      tp.progress = (tp.progress + (isActive ? 0.022 : 0.005) * step60) % 1;
       const r = 3.08 - tp.progress * 1.90;
       tp.mesh.position.set(Math.cos(tp.angle) * r, 1.592, Math.sin(tp.angle) * r);
       tp.mesh.material.opacity = isActive ? (0.45 + Math.sin(tp.progress * Math.PI) * 0.55) : 0.14;
     });
 
     // 3. Karakterlerin nefes, gövde, baş, kol-bilek ve OLED yüz animasyonları
+    let anyActiveAgent = false;
+    const armK = 1 - Math.exp(-6.0 * dt);
+    const slowK = 1 - Math.exp(-4.2 * dt);
     Object.values(state.agents).forEach((a, idx) => {
       const isSpeaking = state.speakingId === a.id;
       const isThinking = a.state === 'thinking';
       const isObjecting = a.state === 'objecting';
       const isApproved = a.state === 'approved';
       const isHovered = state.hoveredId === a.id || state.focusedId === a.id;
+      if (isSpeaking || isThinking) anyActiveAgent = true;
 
       a.logoGroup.rotation.y = t * (isSpeaking ? 2.4 : isThinking ? 1.7 : 0.75) + idx;
       a.logoGroup.position.y = 0.80 + Math.sin(t * (isSpeaking ? 4.5 : 2.1) + idx) * 0.048;
@@ -3379,12 +3361,12 @@ export function createCouncilScene(container, { onSelectParticipant } = {}) {
       a.figureGroup.position.y = 0.88 + Math.sin(t * 2.1 + idx * 1.4) * floatAmp + speakLift;
 
       const targetLean = isSpeaking ? 0.11 : isThinking ? 0.075 : 0;
-      a.torsoGroup.rotation.x += (targetLean - a.torsoGroup.rotation.x) * 0.07;
+      a.torsoGroup.rotation.x += (targetLean - a.torsoGroup.rotation.x) * slowK;
 
       const breath = 1.0 + Math.sin(t * 2.3 + idx * 1.3) * 0.012;
       a.torsoGroup.scale.set(1.0 + (breath - 1.0) * 0.6, breath, 1.0);
       const targetTorsoYaw = isSpeaking ? Math.sin(t * 1.9 + idx) * 0.065 : isObjecting ? -0.06 : 0;
-      a.torsoGroup.rotation.y += (targetTorsoYaw - a.torsoGroup.rotation.y) * 0.06;
+      a.torsoGroup.rotation.y += (targetTorsoYaw - a.torsoGroup.rotation.y) * slowK;
 
       let targetYaw = Math.sin(t * 0.7 + idx) * 0.07;
       if (state.speakingId && !isSpeaking && state.agents[state.speakingId]) {
@@ -3392,7 +3374,7 @@ export function createCouncilScene(container, { onSelectParticipant } = {}) {
         const diffAngle = sp.seatAngle - a.seatAngle;
         targetYaw = Math.max(-0.48, Math.min(0.48, -diffAngle * 0.52));
       }
-      a.headGroup.rotation.y += (targetYaw - a.headGroup.rotation.y) * 0.07;
+      a.headGroup.rotation.y += (targetYaw - a.headGroup.rotation.y) * slowK;
 
       const targetPitch = isSpeaking
         ? Math.sin(t * 6.5) * 0.065
@@ -3401,127 +3383,126 @@ export function createCouncilScene(container, { onSelectParticipant } = {}) {
           : isApproved
             ? Math.sin(t * 4) * 0.06
             : 0;
-      a.headGroup.rotation.x += (targetPitch - a.headGroup.rotation.x) * 0.09;
+      a.headGroup.rotation.x += (targetPitch - a.headGroup.rotation.x) * armK;
       a.headGroup.rotation.z = isObjecting ? Math.sin(t * 5) * 0.06 : isThinking ? -0.06 : Math.sin(t * 1.1 + idx) * 0.025;
 
       const rW = a.rightArm.wristPivot;
       const lW = a.leftArm.wristPivot;
       if (isObjecting) {
-        a.rightArm.shoulderPivot.rotation.x += (-0.64 + Math.sin(t * 7.5) * 0.11 - a.rightArm.shoulderPivot.rotation.x) * 0.12;
-        a.rightArm.shoulderPivot.rotation.z += (-0.12 - a.rightArm.shoulderPivot.rotation.z) * 0.1;
-        a.rightArm.elbowPivot.rotation.x += (-0.48 - a.rightArm.elbowPivot.rotation.x) * 0.12;
-        a.rightArm.elbowPivot.rotation.y += (0.08 - a.rightArm.elbowPivot.rotation.y) * 0.1;
-        a.leftArm.shoulderPivot.rotation.x += (-0.22 + Math.cos(t * 5) * 0.05 - a.leftArm.shoulderPivot.rotation.x) * 0.09;
-        a.leftArm.shoulderPivot.rotation.z += (0.06 - a.leftArm.shoulderPivot.rotation.z) * 0.09;
-        a.leftArm.elbowPivot.rotation.x += (-0.16 - a.leftArm.elbowPivot.rotation.x) * 0.09;
-        if (rW) { rW.rotation.z += (-0.42 - rW.rotation.z) * 0.12; rW.rotation.x += (-0.25 + Math.sin(t * 7.5) * 0.08 - rW.rotation.x) * 0.12; }
-        if (lW) lW.rotation.z += (0.12 - lW.rotation.z) * 0.1;
+        a.rightArm.shoulderPivot.rotation.x += (-0.64 + Math.sin(t * 7.5) * 0.11 - a.rightArm.shoulderPivot.rotation.x) * armK;
+        a.rightArm.shoulderPivot.rotation.z += (-0.12 - a.rightArm.shoulderPivot.rotation.z) * armK;
+        a.rightArm.elbowPivot.rotation.x += (-0.48 - a.rightArm.elbowPivot.rotation.x) * armK;
+        a.rightArm.elbowPivot.rotation.y += (0.08 - a.rightArm.elbowPivot.rotation.y) * armK;
+        a.leftArm.shoulderPivot.rotation.x += (-0.22 + Math.cos(t * 5) * 0.05 - a.leftArm.shoulderPivot.rotation.x) * armK;
+        a.leftArm.shoulderPivot.rotation.z += (0.06 - a.leftArm.shoulderPivot.rotation.z) * armK;
+        a.leftArm.elbowPivot.rotation.x += (-0.16 - a.leftArm.elbowPivot.rotation.x) * armK;
+        if (rW) { rW.rotation.z += (-0.42 - rW.rotation.z) * armK; rW.rotation.x += (-0.25 + Math.sin(t * 7.5) * 0.08 - rW.rotation.x) * armK; }
+        if (lW) lW.rotation.z += (0.12 - lW.rotation.z) * armK;
       } else if (isSpeaking) {
-        a.rightArm.shoulderPivot.rotation.x += (-0.40 + Math.sin(t * 3.6) * 0.13 - a.rightArm.shoulderPivot.rotation.x) * 0.1;
-        a.rightArm.shoulderPivot.rotation.z += (-0.20 + Math.cos(t * 2.4) * 0.05 - a.rightArm.shoulderPivot.rotation.z) * 0.09;
-        a.rightArm.elbowPivot.rotation.x += (-0.34 + Math.sin(t * 4.4) * 0.11 - a.rightArm.elbowPivot.rotation.x) * 0.1;
-        a.rightArm.elbowPivot.rotation.y += (0.20 - a.rightArm.elbowPivot.rotation.y) * 0.1;
-        a.leftArm.shoulderPivot.rotation.x += (-0.26 + Math.cos(t * 3.2) * 0.11 - a.leftArm.shoulderPivot.rotation.x) * 0.09;
-        a.leftArm.shoulderPivot.rotation.z += (0.14 - a.leftArm.shoulderPivot.rotation.z) * 0.09;
-        a.leftArm.elbowPivot.rotation.x += (-0.22 + Math.cos(t * 3.9) * 0.09 - a.leftArm.elbowPivot.rotation.x) * 0.09;
-        if (rW) { rW.rotation.z += (0.62 + Math.sin(t * 3.6) * 0.12 - rW.rotation.z) * 0.1; rW.rotation.x += (0.10 - rW.rotation.x) * 0.1; }
-        if (lW) { lW.rotation.z += (-0.38 - lW.rotation.z) * 0.1; lW.rotation.x += (0.06 - lW.rotation.x) * 0.1; }
+        a.rightArm.shoulderPivot.rotation.x += (-0.40 + Math.sin(t * 3.6) * 0.13 - a.rightArm.shoulderPivot.rotation.x) * armK;
+        a.rightArm.shoulderPivot.rotation.z += (-0.20 + Math.cos(t * 2.4) * 0.05 - a.rightArm.shoulderPivot.rotation.z) * armK;
+        a.rightArm.elbowPivot.rotation.x += (-0.34 + Math.sin(t * 4.4) * 0.11 - a.rightArm.elbowPivot.rotation.x) * armK;
+        a.rightArm.elbowPivot.rotation.y += (0.20 - a.rightArm.elbowPivot.rotation.y) * armK;
+        a.leftArm.shoulderPivot.rotation.x += (-0.26 + Math.cos(t * 3.2) * 0.11 - a.leftArm.shoulderPivot.rotation.x) * armK;
+        a.leftArm.shoulderPivot.rotation.z += (0.14 - a.leftArm.shoulderPivot.rotation.z) * armK;
+        a.leftArm.elbowPivot.rotation.x += (-0.22 + Math.cos(t * 3.9) * 0.09 - a.leftArm.elbowPivot.rotation.x) * armK;
+        if (rW) { rW.rotation.z += (0.62 + Math.sin(t * 3.6) * 0.12 - rW.rotation.z) * armK; rW.rotation.x += (0.10 - rW.rotation.x) * armK; }
+        if (lW) { lW.rotation.z += (-0.38 - lW.rotation.z) * armK; lW.rotation.x += (0.06 - lW.rotation.x) * armK; }
       } else if (isThinking) {
-        a.rightArm.shoulderPivot.rotation.x += (-0.66 - a.rightArm.shoulderPivot.rotation.x) * 0.09;
-        a.rightArm.shoulderPivot.rotation.z += (0.24 - a.rightArm.shoulderPivot.rotation.z) * 0.09;
-        a.rightArm.elbowPivot.rotation.x += (-0.54 - a.rightArm.elbowPivot.rotation.x) * 0.09;
-        a.rightArm.elbowPivot.rotation.y += (-0.54 - a.rightArm.elbowPivot.rotation.y) * 0.09;
-        a.leftArm.shoulderPivot.rotation.x += (-0.18 + Math.sin(t * 6.5 + idx) * 0.035 - a.leftArm.shoulderPivot.rotation.x) * 0.1;
-        a.leftArm.shoulderPivot.rotation.z += (0.04 - a.leftArm.shoulderPivot.rotation.z) * 0.09;
-        a.leftArm.elbowPivot.rotation.x += (-0.14 - a.leftArm.elbowPivot.rotation.x) * 0.1;
-        if (rW) { rW.rotation.z += (0.28 - rW.rotation.z) * 0.1; rW.rotation.x += (-0.18 - rW.rotation.x) * 0.1; }
-        if (lW) { lW.rotation.z += (0 - lW.rotation.z) * 0.1; lW.rotation.x += (Math.sin(t * 9 + idx) * 0.08 - lW.rotation.x) * 0.15; }
+        a.rightArm.shoulderPivot.rotation.x += (-0.66 - a.rightArm.shoulderPivot.rotation.x) * armK;
+        a.rightArm.shoulderPivot.rotation.z += (0.24 - a.rightArm.shoulderPivot.rotation.z) * armK;
+        a.rightArm.elbowPivot.rotation.x += (-0.54 - a.rightArm.elbowPivot.rotation.x) * armK;
+        a.rightArm.elbowPivot.rotation.y += (-0.54 - a.rightArm.elbowPivot.rotation.y) * armK;
+        a.leftArm.shoulderPivot.rotation.x += (-0.18 + Math.sin(t * 6.5 + idx) * 0.035 - a.leftArm.shoulderPivot.rotation.x) * armK;
+        a.leftArm.shoulderPivot.rotation.z += (0.04 - a.leftArm.shoulderPivot.rotation.z) * armK;
+        a.leftArm.elbowPivot.rotation.x += (-0.14 - a.leftArm.elbowPivot.rotation.x) * armK;
+        if (rW) { rW.rotation.z += (0.28 - rW.rotation.z) * armK; rW.rotation.x += (-0.18 - rW.rotation.x) * armK; }
+        if (lW) { lW.rotation.z += (0 - lW.rotation.z) * armK; lW.rotation.x += (Math.sin(t * 9 + idx) * 0.08 - lW.rotation.x) * armK; }
       } else if (isApproved) {
-        a.rightArm.shoulderPivot.rotation.x += (-0.28 + Math.sin(t * 2.6 + idx) * 0.05 - a.rightArm.shoulderPivot.rotation.x) * 0.08;
-        a.rightArm.shoulderPivot.rotation.z += (-0.14 - a.rightArm.shoulderPivot.rotation.z) * 0.08;
-        a.rightArm.elbowPivot.rotation.x += (-0.24 - a.rightArm.elbowPivot.rotation.x) * 0.08;
-        a.rightArm.elbowPivot.rotation.y += (0.12 - a.rightArm.elbowPivot.rotation.y) * 0.08;
-        a.leftArm.shoulderPivot.rotation.x += (-0.28 + Math.sin(t * 2.6 + idx) * 0.05 - a.leftArm.shoulderPivot.rotation.x) * 0.08;
-        a.leftArm.shoulderPivot.rotation.z += (0.14 - a.leftArm.shoulderPivot.rotation.z) * 0.08;
-        a.leftArm.elbowPivot.rotation.x += (-0.24 - a.leftArm.elbowPivot.rotation.x) * 0.08;
-        if (rW) { rW.rotation.z += (0.48 - rW.rotation.z) * 0.08; rW.rotation.x += (0 - rW.rotation.x) * 0.08; }
-        if (lW) { lW.rotation.z += (-0.48 - lW.rotation.z) * 0.08; lW.rotation.x += (0 - lW.rotation.x) * 0.08; }
+        a.rightArm.shoulderPivot.rotation.x += (-0.28 + Math.sin(t * 2.6 + idx) * 0.05 - a.rightArm.shoulderPivot.rotation.x) * slowK;
+        a.rightArm.shoulderPivot.rotation.z += (-0.14 - a.rightArm.shoulderPivot.rotation.z) * slowK;
+        a.rightArm.elbowPivot.rotation.x += (-0.24 - a.rightArm.elbowPivot.rotation.x) * slowK;
+        a.rightArm.elbowPivot.rotation.y += (0.12 - a.rightArm.elbowPivot.rotation.y) * slowK;
+        a.leftArm.shoulderPivot.rotation.x += (-0.28 + Math.sin(t * 2.6 + idx) * 0.05 - a.leftArm.shoulderPivot.rotation.x) * slowK;
+        a.leftArm.shoulderPivot.rotation.z += (0.14 - a.leftArm.shoulderPivot.rotation.z) * slowK;
+        a.leftArm.elbowPivot.rotation.x += (-0.24 - a.leftArm.elbowPivot.rotation.x) * slowK;
+        if (rW) { rW.rotation.z += (0.48 - rW.rotation.z) * slowK; rW.rotation.x += (0 - rW.rotation.x) * slowK; }
+        if (lW) { lW.rotation.z += (-0.48 - lW.rotation.z) * slowK; lW.rotation.x += (0 - lW.rotation.x) * slowK; }
       } else {
         const sway = Math.sin(t * 1.8 + idx) * 0.025;
-        a.rightArm.shoulderPivot.rotation.x += (-0.09 + sway - a.rightArm.shoulderPivot.rotation.x) * 0.06;
-        a.rightArm.shoulderPivot.rotation.z += (-0.03 - a.rightArm.shoulderPivot.rotation.z) * 0.06;
-        a.rightArm.elbowPivot.rotation.x += (-0.13 - a.rightArm.elbowPivot.rotation.x) * 0.06;
-        a.rightArm.elbowPivot.rotation.y += (0 - a.rightArm.elbowPivot.rotation.y) * 0.06;
-        a.leftArm.shoulderPivot.rotation.x += (-0.09 - sway - a.leftArm.shoulderPivot.rotation.x) * 0.06;
-        a.leftArm.shoulderPivot.rotation.z += (0.03 - a.leftArm.shoulderPivot.rotation.z) * 0.06;
-        a.leftArm.elbowPivot.rotation.x += (-0.13 - a.leftArm.elbowPivot.rotation.x) * 0.06;
-        if (rW) { rW.rotation.z += (0 - rW.rotation.z) * 0.08; rW.rotation.x += (0 - rW.rotation.x) * 0.08; }
-        if (lW) { lW.rotation.z += (0 - lW.rotation.z) * 0.08; lW.rotation.x += (0 - lW.rotation.x) * 0.08; }
+        a.rightArm.shoulderPivot.rotation.x += (-0.09 + sway - a.rightArm.shoulderPivot.rotation.x) * slowK;
+        a.rightArm.shoulderPivot.rotation.z += (-0.03 - a.rightArm.shoulderPivot.rotation.z) * slowK;
+        a.rightArm.elbowPivot.rotation.x += (-0.13 - a.rightArm.elbowPivot.rotation.x) * slowK;
+        a.rightArm.elbowPivot.rotation.y += (0 - a.rightArm.elbowPivot.rotation.y) * slowK;
+        a.leftArm.shoulderPivot.rotation.x += (-0.09 - sway - a.leftArm.shoulderPivot.rotation.x) * slowK;
+        a.leftArm.shoulderPivot.rotation.z += (0.03 - a.leftArm.shoulderPivot.rotation.z) * slowK;
+        a.leftArm.elbowPivot.rotation.x += (-0.13 - a.leftArm.elbowPivot.rotation.x) * slowK;
+        if (rW) { rW.rotation.z += (0 - rW.rotation.z) * slowK; rW.rotation.x += (0 - rW.rotation.x) * slowK; }
+        if (lW) { lW.rotation.z += (0 - lW.rotation.z) * slowK; lW.rotation.x += (0 - lW.rotation.x) * slowK; }
       }
 
-      if (shouldUpdateFaces) {
+      const faceInterval = (isSpeaking || isThinking) ? 140 : 420;
+      if (nowMs - (a.lastFaceAt || 0) > faceInterval) {
+        a.lastFaceAt = nowMs;
         updateAgentFaceCanvas(a, t, targetYaw, state.speakingId);
       }
 
-      const targetSpot = isSpeaking ? 64 : isHovered ? 48 : isThinking ? 36 : isApproved ? 34 : 20;
-      a.spotLight.intensity += (targetSpot - a.spotLight.intensity) * 0.09;
-
-      a.statusRing.material.opacity = isSpeaking ? (0.78 + Math.sin(t * 8) * 0.22) : isHovered ? 0.76 : isThinking ? 0.58 : 0.28;
-      const ringScale = isSpeaking ? 1.12 + Math.sin(t * 6) * 0.05 : isHovered ? 1.08 : 1.0;
+      a.statusRing.material.opacity = isSpeaking ? (0.82 + Math.sin(t * 8) * 0.18) : isHovered ? 0.78 : isThinking ? 0.62 : 0.28;
+      const ringScale = isSpeaking ? 1.14 + Math.sin(t * 6) * 0.05 : isHovered ? 1.08 : 1.0;
       a.statusRing.scale.set(ringScale, ringScale, 1);
 
-      if (a.seatGlowMat) a.seatGlowMat.opacity = isSpeaking ? 0.34 : isHovered ? 0.28 : 0.13;
+      if (a.seatGlowMat) a.seatGlowMat.opacity = isSpeaking ? 0.42 : isHovered ? 0.30 : isThinking ? 0.24 : 0.13;
       a.holoScreenMat.opacity = (isSpeaking || isThinking) ? 1.0 : 0.78;
       if (a.holoSideWingMat) a.holoSideWingMat.opacity = isSpeaking ? 1.0 : 0.88;
       a.holoKbMat.opacity = isThinking ? (0.38 + Math.sin(t * 8) * 0.15) : isSpeaking ? 0.28 : 0.14;
       a.trackMat.opacity = isSpeaking ? (0.88 + Math.sin(t * 10) * 0.12) : isThinking ? (0.50 + Math.sin(t * 5) * 0.15) : 0.24;
     });
 
-    // 4. Kuyruklu sarmal düşünce paketleri
+    // 4. Kuyruklu sarmal düşünce paketleri (sıfır geçici Vector3 tahsisi)
     for (let i = state.particles.length - 1; i >= 0; i--) {
       const p = state.particles[i];
-      p.progress += p.speed;
+      p.progress += p.speed * step60;
       if (p.progress >= 1) {
         spawnCoreImpactEffect(p.endPos, p.hexColor, p.impactScale || 0.75, p.isCenterTarget !== false);
         if (p.isCenterTarget) coreTargetColor.setHex(p.hexColor);
         scene.remove(p.group);
         if (p.tailSprites) p.tailSprites.forEach(ts => scene.remove(ts.sprite));
-        if (p.geometries) p.geometries.forEach(g => g.dispose());
         if (p.materials) p.materials.forEach(m => m.dispose());
         state.particles.splice(i, 1);
       } else if (p.progress > 0) {
         p.group.visible = true;
-        const pt = p.curve.getPoint(p.progress);
-        const tan = p.curve.getTangent(p.progress).normalize();
-        const bi = new THREE.Vector3().crossVectors(tan, upRef).normalize();
-        const norm = new THREE.Vector3().crossVectors(bi, tan).normalize();
+        p.curve.getPoint(p.progress, _tmpPt);
+        p.curve.getTangent(p.progress, _tmpTan).normalize();
+        _tmpBi.crossVectors(_tmpTan, upRef).normalize();
+        _tmpNorm.crossVectors(_tmpBi, _tmpTan).normalize();
         const swirlEnv = Math.sin(p.progress * Math.PI);
         const ang = p.progress * p.swirlFreq + p.swirlPhase;
-        pt.addScaledVector(bi, Math.cos(ang) * p.swirlRadius * swirlEnv);
-        pt.addScaledVector(norm, Math.sin(ang) * p.swirlRadius * swirlEnv);
+        _tmpPt.addScaledVector(_tmpBi, Math.cos(ang) * p.swirlRadius * swirlEnv);
+        _tmpPt.addScaledVector(_tmpNorm, Math.sin(ang) * p.swirlRadius * swirlEnv);
 
-        p.group.position.copy(pt);
+        p.group.position.copy(_tmpPt);
         if (p.coreMesh) {
-          p.coreMesh.rotation.y += 0.18;
-          p.coreMesh.rotation.x += 0.12;
+          p.coreMesh.rotation.y += 0.18 * step60;
+          p.coreMesh.rotation.x += 0.12 * step60;
         }
-        p.group.scale.setScalar(0.72 + swirlEnv * 0.55);
+        p.group.scale.setScalar(0.72 + swirlEnv * 0.52);
 
         if (p.tailSprites) {
-          p.tailSprites.forEach(ts => {
+          for (let j = 0; j < p.tailSprites.length; j++) {
+            const ts = p.tailSprites[j];
             const tp = p.progress - ts.lag;
             if (tp > 0 && tp < 1) {
               ts.sprite.visible = true;
-              const tpt = p.curve.getPoint(tp);
+              p.curve.getPoint(tp, _tmpTail);
               const tEnv = Math.sin(tp * Math.PI);
               const tang = tp * p.swirlFreq + p.swirlPhase;
-              tpt.addScaledVector(bi, Math.cos(tang) * p.swirlRadius * tEnv);
-              tpt.addScaledVector(norm, Math.sin(tang) * p.swirlRadius * tEnv);
-              ts.sprite.position.copy(tpt);
+              _tmpTail.addScaledVector(_tmpBi, Math.cos(tang) * p.swirlRadius * tEnv);
+              _tmpTail.addScaledVector(_tmpNorm, Math.sin(tang) * p.swirlRadius * tEnv);
+              ts.sprite.position.copy(_tmpTail);
             } else {
               ts.sprite.visible = false;
             }
-          });
+          }
         }
       } else {
         p.group.visible = false;
@@ -3531,10 +3512,9 @@ export function createCouncilScene(container, { onSelectParticipant } = {}) {
     // 5. Çekirdek birleşme şok halkaları ve kıvılcım patlamaları
     for (let i = state.impactEffects.length - 1; i >= 0; i--) {
       const ef = state.impactEffects[i];
-      ef.progress += ef.speed;
+      ef.progress += ef.speed * step60;
       if (ef.progress >= 1) {
         scene.remove(ef.group);
-        ef.geometries.forEach(g => g.dispose());
         ef.materials.forEach(m => m.dispose());
         state.impactEffects.splice(i, 1);
       } else {
@@ -3544,23 +3524,20 @@ export function createCouncilScene(container, { onSelectParticipant } = {}) {
         ef.rings.forEach(r => {
           const sc = 0.4 + easeOut * r.maxScale;
           r.mesh.scale.set(sc, sc, sc);
-          r.mesh.rotation.z += 0.04;
-          r.mat.opacity = 0.82 * fade;
+          r.mesh.rotation.z += 0.04 * step60;
+          r.mat.opacity = 0.80 * fade;
         });
 
-        const fSc = ef.baseFlashScale * (0.65 + easeOut * 1.45);
+        const fSc = ef.baseFlashScale * (0.65 + easeOut * 1.4);
         ef.flashSprite.scale.set(fSc, fSc, 1);
-        ef.flashMat.opacity = 0.88 * fade;
+        ef.flashMat.opacity = 0.85 * fade;
 
+        if (ef.sparks.length) ef.sparks[0].mat.opacity = fade;
+        const drag = Math.pow(0.96, step60);
         ef.sparks.forEach(sp => {
-          sp.mesh.position.add(sp.vel);
-          const x = sp.mesh.position.x;
-          const z = sp.mesh.position.z;
-          sp.mesh.position.x = x * Math.cos(sp.swirl) - z * Math.sin(sp.swirl);
-          sp.mesh.position.z = x * Math.sin(sp.swirl) + z * Math.cos(sp.swirl);
-          sp.vel.multiplyScalar(0.96);
+          sp.mesh.position.addScaledVector(sp.vel, step60);
+          sp.vel.multiplyScalar(drag);
           sp.mesh.scale.setScalar(Math.max(0.01, fade));
-          sp.mat.opacity = fade;
         });
       }
     }
@@ -3568,6 +3545,10 @@ export function createCouncilScene(container, { onSelectParticipant } = {}) {
     ambientParticles.rotation.y = t * 0.025;
     risingEmbers.rotation.y = -t * 0.035;
     risingEmbers.position.y = Math.sin(t * 0.6) * 0.22;
+
+    if (anyActiveAgent && (++shadowFrameTick % 8 === 0)) {
+      renderer.shadowMap.needsUpdate = true;
+    }
 
     renderer.render(scene, camera);
   });
@@ -3585,6 +3566,7 @@ export function createCouncilScene(container, { onSelectParticipant } = {}) {
     domEl.removeEventListener('wheel', onWheel);
     clearAgents();
     disposeObject3D(scene);
+    for (const geo of Object.values(sharedGeos)) geo.dispose();
     for (const tex of Object.values(textures)) tex.dispose();
     envObj.renderTarget.dispose();
     renderer.dispose();
