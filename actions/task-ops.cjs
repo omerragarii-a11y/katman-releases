@@ -1032,6 +1032,73 @@ function create(K) {
       K.changed(); return task.id
     }
     },
+    kanbanSendToCouncil: async (p, s) => {
+      const task = s.tasks.find(item => item.id === p.id);
+      if (!task) throw Error('Önce kartı kaydet.');
+      if (K.office.runs.has(task.id) || task.status === 'Yapılıyor' || task.queued) throw Error('Çalışan veya sıradaki kart Konsey’e gönderilemez.');
+      const active = (s.councils || []).find(c => c.sourceTaskId === task.id && K.council.isMainRunning(c.id));
+      if (active) throw Error('Bu kart zaten Konsey’de çalışıyor.');
+      const files = (p.files || task.files || []).filter(f => typeof f?.path === 'string' && path.dirname(path.resolve(f.path)) === K.attachDir() && fs.existsSync(f.path));
+      const folders = (Array.isArray(p.folders) ? p.folders : task.folders || []).map(folder => path.relative(K.root(), K.inside(folder)) || '.');
+      const description = K.str(p.description ?? task.councilSourceDescription ?? task.description, 40000);
+      const topic = [description || task.title, folders.length ? 'İlgili proje klasörleri: ' + folders.join(', ') : ''].filter(Boolean).join('\n\n');
+      const engines = Array.isArray(p.engines) ? [...new Set(p.engines)] : [];
+      const c = K.council.create({ title: task.title, topic, participants: engines.map(engine => ({ engine })) });
+      K.council.setTopic(c.id, topic, task.title, files);
+      c.sourceTaskId = task.id;
+      c.sourceTaskDescription = description;
+      c.sourceTaskFolders = folders;
+      if (p.destination) c.planDestination = p.destination;
+      const run = p.start ? K.council.start(c.id) : null;
+      K.save(); K.changed();
+      if (!p.destination || !run) return { councilId: c.id };
+      await run.promise;
+      if (K.office.s !== s) throw Error('Proje değişti. Plan Konsey oturumunda kaldı.');
+      if (c.phase !== 'done' || !c.finalPlan) throw Error(c.error || 'Konsey nihai plan oluşturamadı.');
+      if (!s.tasks.includes(task)) throw Error('Kaynak kart değişti. Plan Konsey oturumunda kaldı.');
+      if (p.destination.deliver === 'paste' || !c.consensus || !s.boardAutopilot?.active || s.boardAutopilot?.paused) {
+        task.status = 'Beklemede';
+        K.save(); K.changed();
+        return { councilId: c.id };
+      }
+      return ops.kanbanApplyCouncilPlan({ id: c.id, destination: p.destination }, s);
+    },
+    kanbanApplyCouncilPlan: async (p, s) => {
+      const c = K.council.find(K.required(p.id, 80));
+      if (c.phase !== 'done' || !String(c.finalPlan || '').trim()) throw Error('Konseyin nihai planı hazır değil.');
+      const task = c.sourceTaskId ? s.tasks.find(item => item.id === c.sourceTaskId) : null;
+      if (c.sourceTaskId && !task) throw Error('Kaynak kart bulunamadı.');
+      const dest = p.destination || c.planDestination;
+      if (!dest || !['normal', 'agent', 'team'].includes(dest.kind)) throw Error('Bir sohbet hedefi seç.');
+      const { kind, targetId, sessionId, engine, model, effort, deliver } = dest;
+      if (sessionId && sessionId !== '__new__') {
+        const exists = kind === 'normal' ? K.normalChat.list().some(chat => chat.id === sessionId)
+          : (s.sessions || []).some(session => session.id === sessionId && session.target === targetId);
+        if (!exists) throw Error('Seçilen oturum artık bulunamadı.');
+      }
+      const paste = deliver === 'paste';
+      if (!paste && task && (task.status === 'Yapılıyor' || task.queued || (s.normalChats || []).some(chat => (chat.queue || []).some(item => item.kanbanTaskId === task.id)))) {
+        throw Error('Kart zaten çalışıyor veya sırada.');
+      }
+      const version = Number(c.finalVersion) || 1;
+      if (!paste && task && c.appliedPlanVersion === version) throw Error('Bu plan sürümü karta zaten gönderildi.');
+      const original = c.sourceTaskDescription ?? task?.description ?? '';
+      const plan = String(c.finalPlan).trim();
+      const description = K.str(p.editedDraft?.text, 40000) || ('Konseyin nihai planını uygula.\n\n' + (original ? 'Görev:\n' + original.slice(0, 12000) + '\n\n' : '') + 'Nihai plan:\n' + plan).slice(0, 40000);
+      const files = p.editedDraft?.files || c.files || task?.files || [];
+      const folders = p.editedDraft?.folders || c.sourceTaskFolders || task?.folders || [];
+      const result = await ops.kanbanSendToChat({
+        id: task?.id, title: task?.title || c.title, kind, targetId, sessionId, engine, model, effort,
+        deliver, description, files, folders, plan: false, autoApprove: dest.autoApprove, depth: dest.depth,
+        councilSourceDescription: original,
+        markdownPath: task?.markdownPath || c.markdownPath || ''
+      }, s);
+      if (paste) return { ...result, draft: { text: description, files, folders, councilId: c.id } };
+      c.appliedTaskId = result.taskId;
+      c.appliedPlanVersion = version;
+      K.save(); K.changed();
+      return result;
+    },
     kanbanSendToChat: async (p, s, op) => {
       {
       const old = p.id ? s.tasks.find(v => v.id === p.id) : null;
@@ -1074,6 +1141,7 @@ function create(K) {
         folders,
         markdownPath: K.str(p.markdownPath ?? old?.markdownPath, 500),
         normalChatId: '',
+        ...(typeof p.councilSourceDescription === 'string' ? { councilSourceDescription: K.str(p.councilSourceDescription, 40000) } : {}),
         approval: ['read', 'write', 'full'].includes(p.approval) ? p.approval : old?.approval,
         autoHandoff: typeof p.autoHandoff === 'boolean' ? p.autoHandoff : old?.autoHandoff,
         autoApprove: typeof p.autoApprove === 'boolean' ? p.autoApprove : old?.autoApprove,
@@ -1239,7 +1307,7 @@ function create(K) {
       return K.office.steerTask(K.required(p.task, 80), K.required(p.text, 1000));
     },
     leaderNote: async (p, s, op) => {
-      K.office.leaderNote(K.required(p.task, 80), K.required(p.text, 1000)); return commit();
+      await K.office.leaderNote(K.required(p.task, 80), K.required(p.text, 1000)); return commit();
     },
     jobControl: async (p, s, op) => {
       K.office.jobControl(K.required(p.task, 80), K.required(p.job, 80), K.required(p.action, 10)); return commit();

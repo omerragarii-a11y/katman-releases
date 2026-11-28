@@ -92,7 +92,7 @@ test('Step 7 (N4): tur ortası yönlendirme (steer) çalışan sıcak Claude otu
   await new Promise(r => setTimeout(r, 20));
   const turn = nc.send({ id: chat.id, text: 'uzun görev başlat' });
   await new Promise(r => setTimeout(r, 20));
-  const steerRes = nc.steer({ id: chat.id, text: 'sadece X dosyasını değiştir' });
+  const steerRes = await nc.steer({ id: chat.id, text: 'sadece X dosyasını değiştir' });
   assert.equal(steerRes.steered, true);
   assert.equal(steerRes.live, true);
   assert.ok(received.some(m => m.type === 'user' && String(m.message?.content || '').includes('sadece X dosyasını değiştir')));

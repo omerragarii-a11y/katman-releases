@@ -6,8 +6,8 @@ const { CouncilManager, normalizeCouncils, parseVerdict, stripVerdict, computeCo
 function setup({ reply, installed = null, memory = null } = {}) {
   const state = { project: 'C:/proje', councils: [] };
   const calls = [];
-  const runner = async (spec, prompt, root, signal, onActivity) => {
-    calls.push({ spec, prompt, root });
+  const runner = async (spec, prompt, root, signal, onActivity, files) => {
+    calls.push({ spec, prompt, root, files });
     onActivity({ kind: 'say', text: 'inceliyorum' });
     const out = await reply(spec, prompt, calls.length, signal);
     return { sessionId: spec.engine + '-sid', text: out, context: { contextTokens: 1000 } };
@@ -19,6 +19,21 @@ const two = [{ engine: 'claude' }, { engine: 'codex' }];
 const agree = async () => 'Plan: önce testler.\nKARAR: KATILIYORUM';
 const object = async () => 'Eksik var.\nKARAR: İTİRAZ';
 const systemTexts = c => c.messages.filter(m => m.kind === 'system').map(m => m.text);
+
+test('Council passes image and document attachments to every participating engine', async () => {
+  const { mgr, calls } = setup({ reply: agree });
+  const c = mgr.create({ topic: 'Review attachments', participants: two });
+  const files = [{ name: 'design.png', path: 'C:/attachments/design.png' }, { name: 'notes.txt', path: 'C:/attachments/notes.txt' }];
+  mgr.setTopic(c.id, c.topic, undefined, files);
+  await mgr.start(c.id).promise;
+  assert.ok(calls.some(call => call.spec.engine === 'claude'));
+  assert.ok(calls.some(call => call.spec.engine === 'codex'));
+  for (const call of calls) {
+    assert.deepEqual(call.files, files);
+    assert.ok(call.prompt.includes(files[0].path));
+    assert.ok(call.prompt.includes(files[1].path));
+  }
+});
 
 test('parseVerdict son KARAR satırını okur, stripVerdict onu temizler', () => {
   assert.equal(parseVerdict('a\nKARAR: KATILIYORUM'), 'agree');

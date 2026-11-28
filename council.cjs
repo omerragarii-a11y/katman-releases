@@ -510,12 +510,13 @@ class CouncilManager {
     return council;
   }
 
-  setTopic(id, topic, title) {
+  setTopic(id, topic, title, files) {
     const c = this.find(id);
     if (this.isMainRunning(id)) throw Error('Çalışan konseyin konusu değiştirilemez.');
     const clean = str(topic, MAX_TOPIC);
     if (!clean) throw Error('Konseyin tartışacağı konuyu yaz.');
     c.topic = clean;
+    if (files) c.files = files;
     const customTitle = str(title, 120);
     if (customTitle) c.title = customTitle;
     else if (!c.title || c.title === 'Yeni Zihin Konseyi') c.title = clean.split('\n')[0].slice(0, 80);
@@ -649,7 +650,7 @@ class CouncilManager {
   }
 
   // Tamamlanmış bir konseyi ek bir yönlendirmeyle yeni bir tartışma döngüsüne (bağımsız tur bütçesiyle) açar.
-  reopen(id, note) {
+  reopen(id, note, files = []) {
     const c = this.find(id);
     if (this.isMainRunning(id)) throw Error('Bu konsey zaten çalışıyor.');
     const text = str(note, 4000);
@@ -661,6 +662,7 @@ class CouncilManager {
     c.cycle = (Number(c.cycle) || 1) + 1;
     c.cycleRound = 0;
     c.reopenNote = text;
+    if (files.length) c.files = [...(c.files || []), ...files].slice(-100);
     c.phase = c.messages.some(m => m.kind === 'plan') ? 'debate' : 'draft';
     c.debateApproved = true;
     c.consensus = false;
@@ -1232,6 +1234,7 @@ class CouncilManager {
       access: 'read',
       write: false,
       normalChat: true,
+      councilAttachments: Boolean(c.files?.length),
       noMcp: !deepInspect,
       disableHooks: !useHooks,
       disabled,
@@ -1268,15 +1271,18 @@ class CouncilManager {
     this.changed();
     const root = this.getState().project || c.project;
     const onActivity = detail => this.activity(c, p, detail);
+    const files = c.files || [];
+    const input = files.length ? prompt + '\n\nUser attachments (local paths). Read relevant files and inspect images visually when supported before drawing conclusions:\n'
+      + files.map(file => JSON.stringify({ name: file.name, path: file.path })).join('\n') : prompt;
     let result;
     try {
-      result = await this.runner(this.spec(c, p, true), prompt, root, signal, onActivity, []);
+      result = await this.runner(this.spec(c, p, true), input, root, signal, onActivity, files);
     } catch (e) {
       if (signal.aborted || !p.sessionId) throw e;
       // Yerel oturum devam ettirilemediyse (bağlam doldu / oturum silindi) tam bağlamla yeni oturum aç.
       this.pushStep(p, { type: 'turn-recover', title: 'Oturum yenilendi', detail: String(e?.message || e).slice(0, 300) });
       p.sessionId = '';
-      result = await this.runner(this.spec(c, p, false), prompt, root, signal, onActivity, []);
+      result = await this.runner(this.spec(c, p, false), input, root, signal, onActivity, files);
     }
     signal.throwIfAborted();
     if (result?.sessionId) p.sessionId = String(result.sessionId).slice(0, 160);

@@ -1491,6 +1491,11 @@
 .task-stage-override summary{font-size:11px;color:#9db49f;cursor:pointer;user-select:none;padding:2px 0}
 .task-stage-override summary:hover{color:#e6f4e4}
 .task-stage-override .stage-pills{margin-top:7px}
+.task-council-route{padding:10px 12px;border:1px solid var(--line);border-radius:10px}
+.task-council-route summary{font-size:13px}
+.task-council-route fieldset,.bap-group fieldset{display:flex;flex-wrap:wrap;gap:6px 14px;min-width:0;margin:6px 0 10px;padding:8px 10px;border:1px solid var(--line);border-radius:8px}
+.task-council-route legend,.bap-group legend{font-size:11px;padding:0 4px}
+.task-council-route .row{flex-wrap:wrap;gap:6px}
 .taskcard-assignee.is-normal .mark{width:16px;height:16px}
 
 .task-xfer-drawer{margin-top:10px;padding:12px 14px;border-radius:13px;background:linear-gradient(180deg,rgba(24,33,26,.96),rgba(17,23,18,.98));border:1px solid rgba(210,248,124,.24);display:grid;gap:10px;box-shadow:0 12px 32px rgba(0,0,0,.38)}

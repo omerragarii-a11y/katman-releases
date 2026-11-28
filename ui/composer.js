@@ -98,7 +98,7 @@ function drawStroke(ctx2d,stroke,scaleX=1,scaleY=1){
   ctx2d.restore();
 }
 
-function openImageAnnotator(item,dataUri,onSaved,fail){
+export function openImageAnnotator(item,dataUri,onSaved,fail){
   const panel=document.createElement('dialog');
   panel.className='ctx-preview is-annotator';
   panel.innerHTML=`
@@ -238,7 +238,7 @@ function openImageAnnotator(item,dataUri,onSaved,fail){
       const saved=await api('saveAnnotatedImage',{path:item.path,png});
       thumbs.delete(item.path);
       item.path=saved.path;item.name=saved.name;item.size=saved.size;
-      onSaved?.(saved);
+      await onSaved?.(saved);
       panel.close();
     }catch(err){fail?.(err);saveBtn.disabled=false}
   };
@@ -494,7 +494,7 @@ const compactDuration=ms=>{const sec=Math.max(0,Math.floor((ms||0)/1000));if(sec
 if(typeof document!=='undefined'&&typeof document.querySelectorAll==='function'){const t=setInterval(()=>document.querySelectorAll('time[data-since]').forEach(el=>{const ms=Date.now()-Number(el.dataset.since)+Number(el.dataset.total||0);el.textContent=el.dataset.compactTime?compactDuration(ms):duration(ms)}),1000);t.unref?.()}
 const IMAGE_FILE_RE=/\.(png|jpe?g|webp|gif|bmp|ico|tiff?|avif)$/i;
 const thumbs=new Map();
-function thumbnail(path){
+export function thumbnail(path){
   if(!thumbs.has(path)){if(thumbs.size>=64)thumbs.delete(thumbs.keys().next().value);thumbs.set(path,api('attachmentThumb',{path}).catch(()=>''))}
   return thumbs.get(path);
 }

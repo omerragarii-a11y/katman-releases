@@ -171,10 +171,32 @@ function buildClickScript(refOrSelector) {
     const q = ${target};
     const refKey = q.replace(/^@/, '');
     let el = (window.__katmanRefs && window.__katmanRefs[refKey]) || null;
-    if (!el && q) { try { el = document.querySelector(q); } catch {} }
-    if (!el) return { ok: false, error: 'Öğe bulunamadı: ' + q };
+    if (el && !el.isConnected) el = null;
+    if (!el && q.startsWith('text=') && q.slice(5).trim()) {
+      const normalize = value => String(value || '').replace(/\\s+/g, ' ').trim();
+      const label = normalize(q.slice(5));
+      const matches = Array.from(document.querySelectorAll('a,button,[role="link"],[role="button"],[role="tab"],[role="menuitem"]'))
+        .filter(node => node.getClientRects().length && [node.getAttribute('aria-label'), node.innerText].some(text => normalize(text) === label));
+      if (matches.length > 1) return { ok: false, error: 'Birden fazla eşleşme var. Güncel browser_snapshot içinden öğe referansını seçin: ' + q };
+      el = matches[0];
+    } else if (!el && q) { try { el = document.querySelector(q); } catch {} }
+    if (!el) return { ok: false, error: 'Öğe bulunamadı. Güncel browser_snapshot ile öğe referansını doğrulayın: ' + q };
     el.scrollIntoView({ block: 'center', inline: 'nearest' });
-    el.focus?.();
+    el.focus?.({ preventScroll: true });
+    const rect = el.getBoundingClientRect();
+    if (rect.width && rect.height) {
+      const marker = document.createElement('span');
+      const style = marker.style;
+      style.cssText = 'position:fixed;z-index:2147483647;pointer-events:none;width:22px;height:22px;border-radius:50%;border:2px solid #cde990;background:#1c342766;box-shadow:0 0 0 2px #25341a;';
+      style.left = (Math.max(0, Math.min(innerWidth - 1, rect.left + rect.width / 2)) - 11) + 'px';
+      style.top = (Math.max(0, Math.min(innerHeight - 1, rect.top + rect.height / 2)) - 11) + 'px';
+      const pointer = document.createElement('span');
+      pointer.style.cssText = 'position:absolute;left:10px;top:10px;width:14px;height:19px;background:#e0f5a4;clip-path:polygon(0 0,100% 66%,60% 70%,76% 100%,54% 100%,38% 73%,0 100%);';
+      marker.appendChild(pointer);
+      document.documentElement.appendChild(marker);
+      marker.animate([{ transform: 'scale(.7)' }, { transform: 'scale(1.65)', opacity: 0 }], { duration: 420, fill: 'forwards' });
+      setTimeout(() => marker.remove(), 450);
+    }
     el.click();
     return { ok: true, tag: el.tagName.toLowerCase(), label: String(el.innerText || el.getAttribute('aria-label') || '').trim().slice(0, 80) };
   })()`;
@@ -344,6 +366,14 @@ class BrowserManager {
       }
       this._emitState();
     });
+    wc.on?.('did-fail-load', (_event, code, description, _url, isMainFrame) => {
+      if (isMainFrame && code !== -3) console.warn('[Katman browser] Navigation failed:', code, description);
+    });
+    wc.on?.('render-process-gone', (_event, details) => {
+      console.warn('[Katman browser] Renderer exited:', details?.reason, details?.exitCode);
+      tab.loading = false;
+      this._emitState();
+    });
     wc.on?.('did-navigate', syncNav);
     wc.on?.('did-navigate-in-page', syncNav);
     wc.on?.('page-favicon-updated', (_e, icons) => {
@@ -412,10 +442,20 @@ class BrowserManager {
     if (typeof wc.isLoading === 'function' && !wc.isLoading()) return Promise.resolve();
     return new Promise(resolve => {
       let done = false;
-      const finish = () => { if (done) return; done = true; clearTimeout(t); resolve(); };
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(t);
+        wc.removeListener?.('did-stop-loading', finish);
+        wc.removeListener?.('did-fail-load', fail);
+        resolve();
+      };
+      const fail = (_event, code, _description, _url, isMainFrame) => {
+        if (isMainFrame !== false && code !== -3) finish();
+      };
       const t = setTimeout(finish, timeoutMs);
       wc.once('did-stop-loading', finish);
-      wc.once('did-fail-load', finish);
+      wc.on('did-fail-load', fail);
     });
   }
 
@@ -594,6 +634,7 @@ class BrowserManager {
       Number(maxTokens) > 0 ? Number(maxTokens) : settings.maxSnapshotTokens
     );
     const maxChars = Math.max(800, budgetTokens * 4);
+    if (wc.isLoadingMainFrame?.()) await this._waitForLoad({ webContents: wc });
     const res = await wc.executeJavaScript(buildSnapshotScript(maxChars), true);
     return { ...res, tokenBudget: budgetTokens };
   }

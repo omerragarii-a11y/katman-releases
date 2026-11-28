@@ -653,13 +653,21 @@ class SessionPool {
         }
         proc.stdin.write(JSON.stringify(obj) + '\n');
       },
-      rpc: (method, params = {}) => new Promise((res, rej) => {
+      rpc: (method, params = {}, timeoutMs = 0) => new Promise((res, rej) => {
         const rpcId = ++entry.rpcSeq;
-        entry.rpcPending.set(rpcId, { resolve: res, reject: rej });
+        const timer = timeoutMs ? setTimeout(() => {
+          entry.rpcPending.delete(rpcId);
+          rej(Error(method + " timed out"));
+        }, timeoutMs) : null;
+        entry.rpcPending.set(rpcId, {
+          resolve: value => { clearTimeout(timer); res(value); },
+          reject: error => { clearTimeout(timer); rej(error); }
+        });
         try {
           entry.send({ jsonrpc: '2.0', id: rpcId, method, params });
         } catch (err) {
           entry.rpcPending.delete(rpcId);
+          clearTimeout(timer);
           rej(err);
         }
       })
@@ -826,11 +834,14 @@ class SessionPool {
         }
       };
 
-      const onAbort = () => {
-        if (turn.settled) return;
+      const interrupt = () => {
         if (entry.threadId && turn.turnId) {
           try { entry.send({ jsonrpc: '2.0', id: ++entry.rpcSeq, method: 'turn/interrupt', params: { threadId: entry.threadId, turnId: turn.turnId } }); } catch {}
         }
+      };
+      const onAbort = () => {
+        if (turn.settled) return;
+        interrupt();
         interruptTimer = setTimeout(() => {
           if (!turn.settled) this.closeEntry(entry.key, 'Çalışma durduruldu.');
         }, INTERRUPT_GRACE_MS);
@@ -869,6 +880,7 @@ class SessionPool {
               onActivity({ session: entry.threadId });
             }
           }
+          signal?.throwIfAborted();
           const tRes = await entry.rpc('turn/start', {
             threadId: entry.threadId,
             input: [{ type: 'text', text: prompt }],
@@ -876,6 +888,7 @@ class SessionPool {
             ...(agent.effort ? { effort: agent.effort } : {})
           });
           turn.turnId = String(tRes?.turn?.id || tRes?.turnId || '');
+          if (signal?.aborted && !turn.settled) interrupt();
         } catch (err) {
           turn.finish(false, err);
         }
@@ -884,7 +897,7 @@ class SessionPool {
   }
 
   // Tur ortası yönlendirme (N4): çalışan sıcak Claude veya Codex oturumuna turu kesmeden not iletir.
-  steer(key, text) {
+  async steer(key, text) {
     const note = String(text || '').trim().slice(0, 4000);
     if (!key || !note) return { ok: false, live: false, reason: 'Boş yönlendirme.' };
     const entry = this.warm.get(key);
@@ -897,9 +910,10 @@ class SessionPool {
         entry.turn.onActivity?.({ info: { title: 'Tur ortası yönlendirme', text: note.slice(0, 260) } });
         return { ok: true, live: true, engine: 'claude' };
       }
-      if (entry.engine === 'codex' && entry.threadId) {
-        entry.send({ jsonrpc: '2.0', id: ++entry.rpcSeq, method: 'turn/steer', params: { threadId: entry.threadId, ...(entry.turn.turnId ? { turnId: entry.turn.turnId } : {}), input: [{ type: 'text', text: note }] } });
-        entry.turn.onActivity?.({ info: { title: 'Tur ortası yönlendirme', text: note.slice(0, 260) } });
+      if (entry.engine === 'codex' && entry.threadId && entry.turn.turnId) {
+        const turn = entry.turn;
+        await entry.rpc('turn/steer', { threadId: entry.threadId, expectedTurnId: turn.turnId, input: [{ type: 'text', text: note }] }, 5000);
+        turn.onActivity?.({ info: { title: 'Tur ortası yönlendirme', text: note.slice(0, 260) } });
         return { ok: true, live: true, engine: 'codex' };
       }
     } catch (err) {

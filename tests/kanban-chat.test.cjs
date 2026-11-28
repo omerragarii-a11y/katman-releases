@@ -129,3 +129,49 @@ test('kanban-dest: lists open Normal CLI, Team, and Individual sessions and buil
   assert.equal(newTeamPayload.targetId, 'team-1');
   assert.equal(newTeamPayload.sessionId, '__new__');
 });
+
+test('Konsey planı onaylı sürümden seçili oturuma aynı kartla gönderilir', async () => {
+  const { create } = require('../actions/task-ops.cjs');
+  const task = { id: 'task-1', title: 'Bir görev', description: 'Özgün görev', status: 'Yapılacak' };
+  const session = { id: 'chat-1', title: 'Hedef sohbet' };
+  const s = { tasks: [task], normalChats: [session], councils: [], boardAutopilot: { active: true } };
+  const sent = [];
+  const ops = create({
+    office: { s, runs: new Map(), event() {} },
+    council: {
+      create(input) {
+        const c = { ...input, id: 'council-' + s.councils.length, phase: 'draft' };
+        s.councils.push(c);
+        return c;
+      },
+      find: id => s.councils.find(c => c.id === id),
+      setTopic() {},
+      isMainRunning: () => false,
+      start(id) {
+        const c = this.find(id);
+        Object.assign(c, { phase: 'done', finalVersion: 1, finalPlan: 'Testleri ekle.', consensus: true });
+        return { promise: Promise.resolve() };
+      }
+    },
+    normalChat: { list: () => s.normalChats, isRunning: () => false, send: p => sent.push(p) },
+    preferences: {}, attachDir: () => '', root: () => '', str: (v, n) => String(v ?? '').slice(0, n),
+    required: v => v, save() {}, changed() {},
+    upsert: (items, item) => { items[items.findIndex(t => t.id === item.id)] = item; }
+  });
+  const destination = { kind: 'normal', sessionId: session.id };
+  const config = { id: task.id, engines: ['claude', 'codex'], destination };
+  const draft = await ops.kanbanSendToCouncil(config, s);
+  await assert.rejects(ops.kanbanApplyCouncilPlan({ id: draft.councilId, destination }, s), /hazır değil/);
+  const held = await ops.kanbanSendToCouncil({ ...config, start: true, destination: { ...destination, deliver: 'paste' } }, s);
+  assert.equal(task.status, 'Beklemede');
+  assert.equal(sent.length, 0);
+  const prepared = await ops.kanbanApplyCouncilPlan({ id: held.councilId, destination: { ...destination, deliver: 'paste' } }, s);
+  assert.equal(prepared.draft.councilId, held.councilId);
+  assert.equal(sent.length, 0);
+  const out = await ops.kanbanApplyCouncilPlan({ id: held.councilId, destination }, s);
+  assert.equal(out.taskId, task.id);
+  assert.equal(sent[0].kanbanTaskId, task.id);
+  assert.equal(sent[0].id, session.id);
+  assert.match(sent[0].text, /Testleri ekle/);
+  assert.equal(s.tasks.length, 1);
+});

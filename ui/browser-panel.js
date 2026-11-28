@@ -205,6 +205,7 @@ export function openAgentShotModal({ shot, s, api, apply, toast, errorMsg, onAtt
 export function createBrowserController({ getState, api, apply, toast, errorMsg, onAttachToChat }) {
   let bState = null;
   let wide = false;
+  let preferredWidth = null;
   let settingsOpen = false;
   let resizeObs = null;
   let boundsRaf = 0;
@@ -254,6 +255,7 @@ export function createBrowserController({ getState, api, apply, toast, errorMsg,
     if (!bState?.open) {
       existing?.remove();
       grid.classList.remove('has-browser-pane', 'has-browser-wide');
+      grid.style.removeProperty('--kb-width');
       resizeObs?.disconnect();
       resizeObs = null;
       lastRenderKey = '';
@@ -261,6 +263,8 @@ export function createBrowserController({ getState, api, apply, toast, errorMsg,
     }
     grid.classList.add('has-browser-pane');
     grid.classList.toggle('has-browser-wide', wide);
+    if (preferredWidth !== null) grid.style.setProperty('--kb-width', preferredWidth + '%');
+    else grid.style.removeProperty('--kb-width');
 
     const renderKey = JSON.stringify([bState, wide, settingsOpen]);
     if (existing && existing.isConnected && lastRenderKey === renderKey) {
@@ -284,6 +288,45 @@ export function createBrowserController({ getState, api, apply, toast, errorMsg,
       if (inp) { inp.value = urlVal; inp.focus(); }
     }
 
+    const divider = document.createElement('div');
+    divider.className = 'kb-divider';
+    divider.tabIndex = 0;
+    divider.setAttribute('role', 'separator');
+    divider.setAttribute('aria-orientation', 'vertical');
+    divider.setAttribute('aria-label', 'Tarayıcı panelinin genişliği');
+    divider.setAttribute('aria-valuemin', '22');
+    divider.setAttribute('aria-valuemax', '65');
+    const resize = percent => {
+      const width = grid.getBoundingClientRect().width;
+      const reserved = Array.from(grid.children).reduce((total, child) => {
+        if (child === nextPane || child.getClientRects().length === 0) return total;
+        return total + (child.matches('.chat-main') ? 300 : child.getBoundingClientRect().width);
+      }, 0);
+      const max = Math.max(22, Math.min(65, 100 * (width - reserved) / width));
+      preferredWidth = Math.min(max, Math.max(22, percent));
+      divider.setAttribute('aria-valuenow', String(Math.round(preferredWidth)));
+      grid.style.setProperty('--kb-width', preferredWidth + '%');
+      syncBounds();
+    };
+    const current = () => 100 * nextPane.getBoundingClientRect().width / grid.getBoundingClientRect().width;
+    divider.setAttribute('aria-valuenow', String(Math.round(current())));
+    divider.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      divider.focus();
+      divider.setPointerCapture(e.pointerId);
+    });
+    divider.addEventListener('pointermove', e => {
+      if (!divider.hasPointerCapture(e.pointerId)) return;
+      const rect = grid.getBoundingClientRect();
+      resize(100 * (rect.right - e.clientX) / rect.width);
+    });
+    divider.addEventListener('keydown', e => {
+      if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+      e.preventDefault();
+      resize(current() + (e.key === 'ArrowLeft' ? 3 : -3));
+    });
+    nextPane.prepend(divider);
     bindPane(nextPane);
     resizeObs?.disconnect();
     const slot = nextPane.querySelector('#kbNativeSlot');
@@ -349,6 +392,7 @@ export function createBrowserController({ getState, api, apply, toast, errorMsg,
           return;
         }
         if (act === 'toggleWide') {
+          preferredWidth = null;
           wide = !wide;
           mountIntoChat();
           return;

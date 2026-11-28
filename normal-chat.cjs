@@ -670,15 +670,17 @@ class NormalChatManager{
     return this.runTurn(chat,{text:text||'Eklere bak.',files,folders,plan,kanbanTaskId});
   }
 
-  steer(input={}){
+  async steer(input={}){
     const chat=this.find(input.id);
     const text=String(input.text||'').trim().slice(0,4000);
     if(!text)throw Error('Yönlendirme metni boş olamaz.');
-    if(!this.runs.has(chat.id)){
-      return {steered:false,live:false,result:this.send({id:chat.id,text})};
-    }
-    const res=this.sessionPool?.steer?.('normal:'+chat.id,text);
+    const sendAsMessage=()=>{
+      const {queued}=this.send({id:chat.id,text});
+      return {steered:false,live:false,queued};
+    };
     const runRec=this.runs.get(chat.id);
+    if(!runRec)return sendAsMessage();
+    const res=await this.sessionPool?.steer?.('normal:'+chat.id,text);
     const liveReply=runRec?chat.messages.find(m=>m.id===runRec.replyId):null;
     if(res?.ok&&res?.live){
       if(liveReply){
@@ -687,6 +689,7 @@ class NormalChatManager{
       this.liveChanged();
       return {steered:true,live:true,chat};
     }
+    if(!this.runs.has(chat.id))return sendAsMessage();
     chat.queue||=[];
     if(chat.queue.length>=MAX_QUEUED)throw Error('Sırada en fazla '+MAX_QUEUED+' mesaj bekleyebilir.');
     chat.queue.unshift({id:id(),text:'[Öncelikli yönlendirme] '+text,files:[],folders:[],plan:false,steer:true,time:Date.now()});

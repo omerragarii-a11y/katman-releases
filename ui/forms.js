@@ -1370,10 +1370,25 @@ export function forms(action,s,id,floor,extra={}){
         <button type="button" id="taskSendCodexBtn" class="task-xfer-btn">${icon('cpu')}<span>Codex’e gönder</span></button>
         ${s.teams.length?`<button type="button" id="taskSendTeamBtn" class="task-xfer-btn">${icon('users')}<span>Agent takımına gönder</span></button>`:''}
         ${s.agents.some(a=>a.enabled)?`<button type="button" id="taskSendAgentBtn" class="task-xfer-btn">${icon('bot')}<span>Ajana gönder</span></button>`:''}
+        <button type="button" id="taskSendCouncilBtn" class="task-xfer-btn is-chat-send" aria-controls="taskTransferDrawer">${icon('brain')}<span>Zihin Konseyi’ne gönder</span></button>
         <button type="button" id="taskSendChatBtn" class="task-xfer-btn is-chat-send">${icon('message-square')}<span>Sohbete gönder</span></button>
         <button type="button" id="taskSendProjectBtn" class="task-xfer-btn is-project-send">${icon('folder-output')}<span>Başka projeye gönder</span></button>
       </div>
       <div id="taskTransferDrawer" class="task-xfer-drawer" hidden></div>
+      <template id="taskCouncilTransfer">
+        <div class="task-xfer-head"><strong>${icon('brain')} Zihin Konseyi’ne gönder</strong><button type="button" class="mini" data-close-drawer aria-label="Kapat">${icon('x')}</button></div>
+        ${t.id ? '' : '<p class="task-xfer-note">Konsey’e göndermek için önce kartı kaydet.</p>'}
+        <div class="task-council-route" ${t.id ? '' : 'hidden'}>
+<fieldset><legend>Yeni Konsey oturumunun motorları</legend>
+${['claude','codex','gemini','opencode'].filter(engine => s.engines?.[engine]?.installed).map((engine, i) => `<label class="check-row"><input type="checkbox" name="councilEngine" value="${engine}" ${i < 2 ? 'checked' : ''}><span>${esc(registry[engine]?.name || engine)}</span></label>`).join('') || '<p>Konsey için desteklenen iki motor kur.</p>'}
+</fieldset>
+<div class="row">
+<button type="button" class="mini" data-task-council="draft">Taslağa ekle</button>
+<button type="button" class="mini primary" data-task-council="start">Konseyi başlat</button>
+<button type="button" class="mini" data-task-council="open" ${(s.councils || []).some(c => c.sourceTaskId === t.id) ? '' : 'hidden'}>Son Konseyi aç</button>
+</div>
+        </div>
+      </template>
     </div>
       <div class="task-history">
       ${(t.error?'<div class="taskcard-error" style="margin-bottom:10px">'+icon('triangle-alert')+'<span>'+esc(t.error)+'</span></div>':'')+(history.length?'<details class="task-history-card"><summary>'+icon('clock')+'<span>Görev geçmişi</span><span class="task-history-count">'+history.length+'</span><i class="ico hist-chevron" aria-hidden="true" style="--icon:url(\'../node_modules/lucide/icons/chevron-down.svg\')"></i></summary><div class="task-history-list">'+history.slice().reverse().map(e=>'<div class="task-history-item"><div class="task-history-top"><b>'+esc(e.title)+'</b><small>'+stamp(e.time)+'</small></div>'+(e.detail?'<div class="bodytext">'+esc(e.detail)+'</div>':'')+'</div>').join('')+'</div></details>':'')}</div>`;
@@ -1584,6 +1599,31 @@ export function forms(action,s,id,floor,extra={}){
     descEl?.addEventListener('input',growDesc);
     requestAnimationFrame(growDesc);
 
+    const handleCouncilTransfer = async button => {
+      const openCouncil = id => {
+        closeDrawer();
+        $('#modal')?.close();
+        window.dispatchEvent(new CustomEvent('katman-open-council', { detail: { id } }));
+      };
+      if (button.dataset.taskCouncil === 'open') {
+        const c = (liveState.councils || []).findLast(item => item.sourceTaskId === t.id);
+        if (c) openCouncil(c.id);
+        return;
+      }
+      const engines = Array.from(drawer.querySelectorAll('[name=councilEngine]:checked'), input => input.value);
+      if (engines.length < 2) return notify('Konsey için en az iki motor seç.');
+      const buttons = drawer.querySelectorAll('[data-task-council]');
+      buttons.forEach(item => { item.disabled = true; });
+      try {
+        const result = await api('kanbanSendToCouncil', {
+          id: t.id, description: descEl.value.trim(), files: ctx.files, folders: ctx.folders,
+          engines, start: button.dataset.taskCouncil === 'start'
+        });
+        openCouncil(result.councilId);
+      } catch (err) { formError(err); }
+      finally { buttons.forEach(item => { item.disabled = false; }); }
+    };
+
     async function sendTaskToDestination(dest,triggerBtn=null){
       if(!dest)return false;
       const description=descEl.value.trim();
@@ -1709,6 +1749,15 @@ export function forms(action,s,id,floor,extra={}){
     const drawer=$('#taskTransferDrawer');
     let activeDrawer='';
     const closeDrawer=()=>{activeDrawer='';if(drawer){drawer.hidden=true;drawer.innerHTML=''}};
+    $('#taskSendCouncilBtn').onclick = () => {
+      if (activeDrawer === 'council') return closeDrawer();
+      activeDrawer = 'council';
+      drawer.replaceChildren($('#taskCouncilTransfer').content.cloneNode(true));
+      drawer.hidden = false;
+      drawer.querySelector('[data-close-drawer]').onclick = closeDrawer;
+      for (const button of drawer.querySelectorAll('[data-task-council]')) button.onclick = () => void handleCouncilTransfer(button);
+      drawer.querySelector(t.id ? '[name=councilEngine]' : '[data-close-drawer]')?.focus();
+    };
     const imageCountInCtx=()=>ctx.files.filter(f=>/\.(png|jpe?g|webp|gif|bmp|ico|tiff?|avif)$/i.test(f.path||f.name||'')).length;
     const attachHintHtml=()=>{
       const imgs=imageCountInCtx();

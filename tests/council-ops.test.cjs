@@ -90,3 +90,24 @@ test('planCouncilMemoryExport: partial veya itirazlı sonuçta hafızaya kayıt 
   assert.equal(direct.action, 'save');
   assert.equal(direct.version, 2);
 });
+
+test('Council attachment edits replace or remove the selected saved file', async () => {
+  const path = require('node:path');
+  const { create } = require('../actions/chat-ops.cjs');
+  const folder = path.resolve('attachments');
+  const original = { path: path.join(folder, 'first.png'), name: 'first.png' };
+  const replacement = { path: path.join(folder, 'annotated.png'), name: 'annotated.png', size: 4 };
+  const council = { id: 'council-1', files: [original] };
+  let running = true;
+  const ops = create({
+    council: { find: () => council, isMainRunning: () => running },
+    required: value => value, str: (value, length) => String(value).slice(0, length),
+    attachDir: () => folder, save() {}, changed() {}, snapshot: () => council
+  });
+  await assert.rejects(ops.councilEditAttachment({ id: council.id, path: original.path }));
+  running = false;
+  await ops.councilEditAttachment({ id: council.id, path: original.path, replacement });
+  assert.deepEqual(council.files, [replacement]);
+  await ops.councilEditAttachment({ id: council.id, path: replacement.path });
+  assert.deepEqual(council.files, []);
+});

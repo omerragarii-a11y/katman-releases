@@ -45,6 +45,9 @@ function normalizeTaskAutopilot(raw = {}, fallback = {}) {
     targetId: String(src.targetId ?? fb.targetId ?? '').trim().slice(0, 80),
     sessionPolicy,
     sessionId: sessionPolicy === 'existing' ? String(src.sessionId ?? fb.sessionId ?? '').trim().slice(0, 80) : '',
+    councilEnabled: Boolean(src.councilEnabled ?? fb.councilEnabled),
+    councilEngines: Array.isArray(src.councilEngines ?? fb.councilEngines) ? [...new Set(src.councilEngines ?? fb.councilEngines)].filter(e => ['claude', 'codex', 'gemini', 'opencode'].includes(e)) : [],
+    councilDeliver: (src.councilDeliver ?? fb.councilDeliver) === 'paste' ? 'paste' : 'send',
     plan: Boolean(src.plan ?? fb.plan ?? false),
     autoApprove: Boolean(src.autoApprove ?? fb.autoApprove ?? false),
     depth: VALID_DEPTHS.has(src.depth) ? src.depth : (VALID_DEPTHS.has(fb.depth) ? fb.depth : 'dengeli')
@@ -358,6 +361,7 @@ class BoardAutopilot {
         effort: cfg.effort,
         targetId: resolvedTargetId,
         sessionId,
+        ...(cfg.councilEnabled ? { councilEngines: cfg.councilEngines, councilDeliver: cfg.councilDeliver } : {}),
         plan: cfg.plan,
         autoApprove: cfg.autoApprove,
         depth: cfg.depth

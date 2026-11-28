@@ -35,6 +35,31 @@ function makeFakeProc(onLine) {
   return proc;
 }
 
+test('Codex steering targets the active turn and waits for acknowledgment', async () => {
+  let confirm;
+  const pending = new Promise(resolve => { confirm = resolve; });
+  const activity = [];
+  const entry = {
+    engine: 'codex',
+    threadId: 'thread-1',
+    turn: { turnId: 'turn-1', onActivity: event => activity.push(event) },
+    rpc(method, params) {
+      assert.equal(method, 'turn/steer');
+      assert.equal(params.threadId, 'thread-1');
+      assert.equal(params.expectedTurnId, 'turn-1');
+      assert.deepEqual(params.input, [{ type: 'text', text: 'Focus on the tests' }]);
+      return pending;
+    }
+  };
+  const request = SessionPool.prototype.steer.call({ warm: new Map([['normal:1', entry]]) }, 'normal:1', 'Focus on the tests');
+  assert.equal(activity.length, 0);
+  confirm();
+  assert.equal((await request).live, true);
+  assert.equal(activity.length, 1);
+  entry.rpc = async () => { throw Error('No active turn'); };
+  assert.equal((await SessionPool.prototype.steer.call({ warm: new Map([['normal:1', entry]]) }, 'normal:1', 'Retry')).live, false);
+});
+
 test('buildWarmClaudeFlags --input-format stream-json ve --include-partial-messages ekler', () => {
   const { flags } = buildWarmClaudeFlags({ engine: 'claude', model: 'opus', access: 'write', disabled: [] }, process.cwd());
   assert.ok(flags.includes('--input-format'));

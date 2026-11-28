@@ -603,7 +603,10 @@ export function chatView(s, target, draft, messages, session = '', settings = {}
             ${isFinalTaskMsg ? reportCapRailHtml((s.feed || []).filter(e => e.task === m.task)) : ''}
           </div>
           ${isFinalTaskMsg ? richResultStripHtml(raw, taskObj?.edited || []) : ''}
-          ${isFinalTaskMsg && Array.isArray(taskObj?.screenshots) && taskObj.screenshots.length ? `<div class="chat-shot-strip" aria-label="Tarayıcı ekran görüntüleri">${messageImages(taskObj.screenshots)}</div>` : ''}
+          ${isFinalTaskMsg ? (() => {
+            const shots = messageImages({ files: taskObj?.screenshots });
+            return shots ? `<div class="chat-shot-strip" aria-label="Tarayıcı ekran görüntüleri">${shots}</div>` : '';
+          })() : ''}
           ${taskChangesHtml}
           ${soloFollowBar}
           ${(() => {

@@ -64,6 +64,11 @@ function planCouncilMemoryExport(c, { confirmPartial = false } = {}) {
 }
 
 function create(K) {
+  const councilFiles = files => Array.isArray(files) ? files.slice(0, 100).map(file => {
+    const fullPath = path.resolve(String(file?.path || ''));
+    if (path.dirname(fullPath) !== K.attachDir()) throw Error('Geçersiz ek dosyası.');
+    return { path: fullPath, name: K.str(file.name, 260), size: Number(file.size) || 0 };
+  }) : undefined;
   const ops = {
     councilCreate: async (p, s, op) => {
       {
@@ -75,10 +80,20 @@ function create(K) {
     councilBegin: async (p, s, op) => {
       {
       const id = K.str(K.required(p?.id, 80), 80);
-      if (p?.topic !== undefined) K.council.setTopic(id, p.topic, p.title);
+      if (p?.topic !== undefined) K.council.setTopic(id, p.topic, p.title, councilFiles(p.files));
       K.council.start(id);
       K.save(); return K.snapshot()
     }
+    },
+    councilEditAttachment: async p => {
+      const c = K.council.find(K.required(p.id, 80));
+      if (K.council.isMainRunning(c.id)) throw Error('Konsey çalışırken ekler değiştirilemez.');
+      const index = (c.files || []).findIndex(file => file.path === p.path);
+      if (index < 0) throw Error('Ek artık bulunamadı.');
+      const replacement = p.replacement ? councilFiles([p.replacement]) : [];
+      c.files.splice(index, 1, ...replacement);
+      K.save(); K.changed();
+      return K.snapshot();
     },
     councilStart: async (p, s, op) => {
       { K.council.start(K.str(K.required(p?.id, 80), 80)); K.save(); return K.snapshot() }
@@ -93,7 +108,7 @@ function create(K) {
       { K.council.remove(K.str(K.required(p?.id, 80), 80)); K.save(); return K.snapshot() }
     },
     councilReopen: async (p, s, op) => {
-      { K.council.reopen(K.str(K.required(p?.id, 80), 80), K.str(p?.note, 4000)); K.save(); return K.snapshot() }
+      { K.council.reopen(K.str(K.required(p?.id, 80), 80), K.str(p?.note, 4000), councilFiles(p.files)); K.save(); return K.snapshot() }
     },
     councilUpdateParticipant: async (p, s, op) => {
       {
@@ -310,7 +325,7 @@ function create(K) {
     },
     normalChatSteer: async (p, s, op) => {
       {
-      const res = K.normalChat.steer({ id: K.required(p.id, 80), text: K.required(p.text, 4000) });
+      const res = await K.normalChat.steer({ id: K.required(p.id, 80), text: K.required(p.text, 4000) });
       K.save(); return { ...res, state: K.snapshot() };
       }
     },

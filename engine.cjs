@@ -1582,6 +1582,27 @@ function runSingleProcess(agent,prompt,project,signal,onActivity,files=[]){
     }
     // Codex şemayı dosyadan okur; son argüman '-' (stdin) olduğundan şema bayrağı ondan önce girer.
     if(schema){const file=path.join(policyDir,'schema.json');fs.writeFileSync(file,JSON.stringify(schema),{mode:0o600});flags.splice(flags.length-1,0,'--output-schema',file)}
+    let stdin = input;
+    if (agent.councilAttachments && agent.engine === 'claude') {
+      const mediaTypes = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
+      const content = [{ type: 'text', text: input }];
+      let bytes = 0;
+      for (const file of files) {
+        const mediaType = mediaTypes[path.extname(file.path).toLowerCase()];
+        if (!mediaType) continue;
+        try {
+          const size = fs.statSync(file.path).size;
+          if (size > 5 * 1024 * 1024 || bytes + size > 15 * 1024 * 1024) continue;
+          const data = fs.readFileSync(file.path).toString('base64');
+          content.push({ type: 'image', source: { type: 'base64', media_type: mediaType, data } });
+          bytes += size;
+        } catch {}
+      }
+      if (content.length > 1) {
+        flags.push('--input-format', 'stream-json');
+        stdin = JSON.stringify({ type: 'user', message: { role: 'user', content } }) + '\n';
+      }
+    }
     const tracker=createTurnTracker(agent.engine,{warmHit:false});
     const p=spawn(t.file,[...t.args,...flags],{cwd:project,stdio:'pipe',windowsHide:true,env:buildChildCliEnv(extraEnv)});
     const lifecycle={};
@@ -1881,7 +1902,7 @@ function runSingleProcess(agent,prompt,project,signal,onActivity,files=[]){
       // Hata çıktısı gürültüsü askıdaki bir aracın zaman aşımı sayacını sıfırlamasın.
       if(!inTool)armIdleWatchdog();
     });
-    p.stdin.on('error',()=>{});p.stdin.end(input);
+    p.stdin.on('error',()=>{});p.stdin.end(stdin);
     p.on('error',e=>finish(false,e));
     p.on('exit',code=>{
       exitCodeSeen=code;

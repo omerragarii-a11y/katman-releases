@@ -2,7 +2,7 @@
   "name": "katman-ofis",
   "productName": "Katman",
   "updateRepository": "omerragarii-a11y/katman-releases",
-  "version": "1.8.2",
+  "version": "1.8.6",
   "private": true,
   "description": "Yerel yapay zekâ ekipleri için masaüstü ofisi",
   "main": "main.cjs",

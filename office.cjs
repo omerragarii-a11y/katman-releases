@@ -724,7 +724,7 @@ class Office {
     }
   }
   // Koşan ekibe kullanıcı notu: sonraki işlerin talimatına ve lider incelemesine eklenir.
-  leaderNote(taskId,text){
+  async leaderNote(taskId,text){
     const run=this.teamRuns.get(taskId);
     if(!run||run.signal.aborted)throw Error('Bu görevde çalışan bir ekip yok.');
     const note=String(text||'').trim().slice(0,MAX_USER_NOTE_CHARS);
@@ -734,17 +734,15 @@ class Office {
     let liveCount=0;
     if(this.sessionPool&&run.task){
       const sess=run.task.session||'';
-      for(const agentId of run.members.map(m=>m.id)){
-        if(!this.busy.has(agentId))continue;
-        const r=this.sessionPool.steer('agent:'+run.target+':'+sess+':'+agentId,note);
-        if(r?.ok&&r?.live)liveCount++;
-      }
+      const results=await Promise.all(run.members.filter(m=>this.busy.has(m.id))
+        .map(m=>this.sessionPool.steer('agent:'+run.target+':'+sess+':'+m.id,note)));
+      liveCount=results.filter(r=>r?.ok&&r?.live).length;
     }
     this.event('note',liveCount?'Kullanıcı notu çalışan üyelere canlı iletildi':'Kullanıcı lidere not iletti',run.lead.id,taskId,note.slice(0,300));
     this.changed();
     return {ok:true,liveCount};
   }
-  steerTask(taskId,text){
+  async steerTask(taskId,text){
     const runRec=this.runs.get(taskId);
     if(!runRec||runRec.ctl?.signal?.aborted)throw Error('Bu görev şu an çalışmıyor.');
     const note=String(text||'').trim().slice(0,MAX_USER_NOTE_CHARS);
@@ -752,11 +750,9 @@ class Office {
     if(this.teamRuns.has(taskId))return this.leaderNote(taskId,note);
     const task=this.s.tasks.find(t=>t.id===taskId);
     if(!task)throw Error('Görev bulunamadı.');
-    let liveCount=0;
-    for(const agentId of runRec.ids||[]){
-      const r=this.sessionPool?.steer?.('agent:'+task.target+':'+(task.session||'')+':'+agentId,note);
-      if(r?.ok&&r?.live)liveCount++;
-    }
+    const results=await Promise.all((runRec.ids||[]).map(agentId=>
+      this.sessionPool?.steer?.('agent:'+task.target+':'+(task.session||'')+':'+agentId,note)));
+    const liveCount=results.filter(r=>r?.ok&&r?.live).length;
     this.event('note',liveCount?'Tur ortası yönlendirme canlı iletildi':'Yönlendirme notu kaydedildi',runRec.ids?.[0]||null,taskId,note.slice(0,300));
     this.changed();
     return {ok:true,live:liveCount>0,liveCount};

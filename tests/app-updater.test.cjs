@@ -49,3 +49,20 @@ test('installer.iss akıllı güncelleme (IsUpdateMode, ShouldCopyRuntime) ve ka
   assert.match(iss, /function AskAndCloseKatman\(\): Boolean/);
   assert.match(iss, /Check: ShouldCopyRuntime/);
 });
+
+test('update callbacks distinguish Windows installer launch from a spawn error', () => {
+  const { EventEmitter } = require('node:events');
+  for (const event of ['spawn', 'error']) {
+    const child = new EventEmitter();
+    const calls = [];
+    launchAppUpdate('Katman-Kurulum-v9.0.0.exe', {
+      spawnFn: () => child,
+      fsMod: { existsSync: () => true },
+      onStarted: () => calls.push('started'),
+      onError: err => calls.push(err.message)
+    });
+    assert.deepEqual(calls, []);
+    child.emit(event, new Error('Launch failed'));
+    assert.deepEqual(calls, [event === 'spawn' ? 'started' : 'Launch failed']);
+  }
+});

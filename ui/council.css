@@ -1241,6 +1241,39 @@ main.is-council {
 .cn-composer-box textarea::placeholder {
   color: #6b7f71;
 }
+.cn-attachments:not(:empty) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 12px;
+}
+.cn-attachment {
+  max-width: 240px;
+  gap: 6px;
+}
+.cn-attachment-preview {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+}
+.cn-attachment-preview:hover:not(:disabled) { color: var(--cn-lime); }
+.cn-attachment-preview span,
+.cn-attachment > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cn-attachment img {
+  width: 34px;
+  height: 28px;
+  object-fit: cover;
+  border-radius: 4px;
+}
+
 .cn-composer-foot {
   display: flex;
   align-items: center;

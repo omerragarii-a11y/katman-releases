@@ -8,6 +8,7 @@ import { openChatDestinations, describeDestination, buildSendPayload } from './k
 import { openChatToolsModal, countDisabledTools } from './chat-tools-modal.js';
 import { modal } from './forms.js';
 import { createCouncilScene } from './council-scene.js';
+import { openImageAnnotator, pasteIntoContext, thumbnail } from './composer.js';
 
 const ENGINES = ['claude', 'codex', 'gemini', 'opencode'];
 const MIN_PARTICIPANTS = 2;
@@ -335,6 +336,7 @@ function computePlanDiffSummary(prevText, nextText) {
 }
 
 export function createCouncilController({ getState, api, apply, toast, errorMsg, isPage, onOpenChat }) {
+  const draftFiles = new Map();
   const ui = {
     selected: '',
     creating: false,
@@ -588,7 +590,9 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
                 <div class="cn-composer-box" id="cnComposerBox">
                   <div class="cn-composer-scope" id="cnComposerScope"></div>
                   <textarea id="cnPromptInput" rows="2" maxlength="12000" placeholder="Ne yapmak istediğini, hedeflerini, kısıtlarını ve vizyonunu anlat... (Enter: başlat, Shift+Enter: yeni satır)"></textarea>
+                  <div id="cnAttachments" class="cn-attachments"></div>
                   <div class="cn-composer-foot">
+                    <button type="button" class="mini" id="cnAttachBtn" data-cn="attach">${icon('paperclip')} Ekle</button>
                     <span class="cn-composer-hint"><kbd>Enter</kbd> ile başlat · <kbd>Shift</kbd> + <kbd>Enter</kbd> yeni satır</span>
                     <button type="button" class="primary cn-think-btn" id="cnThinkBtn" data-cn="submitPrompt">
                       ${icon('brain-circuit')}<span id="cnThinkLabel">Düşünmeye Başla</span>
@@ -1303,7 +1307,7 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
         <button type="button" class="cn-xfer-btn${ui.transferDrawer === 'codex' ? ' is-open' : ''}" data-cn="toggleTransfer" data-target="codex">${icon('cpu')}<span>Codex’e gönder</span></button>
         <button type="button" class="cn-xfer-btn${ui.transferDrawer === 'team' ? ' is-open' : ''}" data-cn="toggleTransfer" data-target="team">${icon('users')}<span>Agent takımına gönder</span></button>
         <button type="button" class="cn-xfer-btn${ui.transferDrawer === 'agent' ? ' is-open' : ''}" data-cn="toggleTransfer" data-target="agent">${icon('bot')}<span>Ajana gönder</span></button>
-        <button type="button" class="cn-xfer-btn is-chat-hi${ui.transferDrawer === 'normal' ? ' is-open' : ''}" data-cn="toggleTransfer" data-target="normal">${icon('message-square')}<span>Sohbete gönder</span></button>
+        <button type="button" class="cn-xfer-btn is-chat-hi${ui.transferDrawer === 'normal' ? ' is-open' : ''}" data-cn="toggleTransfer" data-target="normal">${icon('message-square')}<span>Planı sohbette uygula</span></button>
         <button type="button" class="cn-xfer-btn${ui.transferDrawer === 'project' ? ' is-open' : ''}" data-cn="toggleTransfer" data-target="project">${icon('folder-output')}<span>Başka projeye gönder</span></button>
         <button type="button" class="cn-xfer-btn is-lime" data-cn="toBoard" ${c.boardTaskId && !isBoardStale ? 'disabled' : ''}>${icon('columns-3')}<span>${esc(boardBtnLabel)}</span></button>
         <button type="button" class="cn-xfer-btn${c.notebookId ? ' is-saved' : ''}" data-cn="toNotebook">${icon('notebook-pen')}<span>${c.notebookId ? 'Not defterinde' : 'Not defteri'}</span></button>
@@ -1337,6 +1341,8 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
           : installed.map(e => `<button type="button" class="mini" data-cn="sendPlanToNew" data-kind="normal" data-engine="${esc(e)}">${icon('terminal')}<span>Yeni · ${esc(engineName(e))}</span></button>`).join('');
       return `<div class="cn-xfer-drawer">
         <div class="cn-xfer-head"><strong>${headingMap[kind]}</strong><button type="button" class="icon-btn mini" data-cn="toggleTransfer" data-target="">${icon('x')}</button></div>
+        <label class="check-row"><input type="checkbox" data-cn-plan-draft><span>Sohbet kutusuna taslak olarak ekle</span></label>
+        ${c.planDestination?.kind === kind ? '<button type="button" class="mini" data-cn="sendPlanToConfigured">Otonom ayardaki hedefte aç</button>' : ''}
         ${rows ? `<div class="cn-xfer-list">${rows}</div>` : '<small class="muted">Açık oturum yok; aşağıdan tek tıkla yeni oturum açıp gönderebilirsin.</small>'}
         ${quickNew ? `<div class="cn-xfer-quick">${quickNew}</div>` : '<small class="muted">Bu türde kayıtlı hedef bulunamadı.</small>'}
       </div>`;
@@ -1674,6 +1680,10 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
     const lbl = hostEl.querySelector('#cnThinkLabel');
     const inp = hostEl.querySelector('#cnPromptInput');
     if (!btn || !lbl || !inp) return;
+    const attach = hostEl.querySelector('#cnAttachBtn');
+    if (attach) attach.disabled = running || !c || (Boolean(c.topic) && ['stopped', 'failed'].includes(c.phase));
+    hostEl.querySelector('#cnPromptBar').dataset.councilId = c?.id || '';
+    renderAttachments(c, running);
 
     if (running) {
       btn.classList.remove('primary');
@@ -1704,6 +1714,7 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
       btn.dataset.cn = 'submitPrompt';
       lbl.textContent = 'Düşünmeye Başla';
       inp.disabled = false;
+      if (c?.sourceTaskId && c.phase === 'draft' && !inp.value) inp.value = c.topic || '';
       inp.placeholder = 'Ne yapmak istediğini, hedeflerini, kısıtlarını ve vizyonunu detaylıca anlat... (Enter: başlat, Shift+Enter: yeni satır)';
     }
   }
@@ -2070,6 +2081,48 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
     syncModal(s, c);
   }
 
+  function renderAttachments(c, running = false) {
+    const list = hostEl?.querySelector('#cnAttachments');
+    if (!list) return;
+    const stored = c?.files || [];
+    const files = [...stored, ...(draftFiles.get(c?.id) || [])];
+    const key = JSON.stringify([c?.id, running, stored.length, files.map(f => [f.path, f.name])]);
+    if (list.dataset.key === key) return;
+    list.dataset.key = key;
+    list.innerHTML = files.map((file, index) => {
+      const image = /\.(png|jpe?g|webp|gif|bmp|ico|tiff?|avif)$/i.test(file.name || file.path);
+      const saved = index < stored.length;
+      const attrs = 'data-path="' + esc(file.path) + '" data-saved="' + (saved ? '1' : '0') + '"';
+      const label = image
+        ? `<button type="button" class="cn-attachment-preview" data-cn="annotateAttachment" ${attrs} ${running ? 'disabled' : ''} title="Görüntüle ve çiz"><img alt="" hidden>${icon('image')}<span>${esc(file.name)}</span></button>`
+        : `<span>${icon('paperclip')} ${esc(file.name)}</span>`;
+      return `<span class="badge cn-attachment">${label}<button type="button" class="mini" data-cn="removeAttachment" ${attrs} ${running ? 'disabled' : ''} aria-label="${esc(file.name)} ekini kaldır">${icon('x')}</button></span>`;
+    }).join('');
+    for (const button of list.querySelectorAll('[data-cn="annotateAttachment"]')) {
+      void thumbnail(button.dataset.path).then(src => {
+        if (!src || !button.isConnected) return;
+        const image = button.querySelector('img');
+        image.src = src;
+        image.hidden = false;
+        button.querySelector('.ico')?.remove();
+      }).catch(() => {});
+    }
+  }
+
+  async function addAttachments(c, pending) {
+    try {
+      const files = await pending;
+      if (!files?.length) return;
+      const previous = draftFiles.get(c.id) || [];
+      draftFiles.set(c.id, [...previous, ...files].slice(0, 100));
+      const state = getState();
+      const current = list(state).find(item => item.id === c.id);
+      if (current && hostEl?.querySelector('#cnPromptBar')?.dataset.councilId === c.id) {
+        renderAttachments(current, isMainRunning(state, c.id));
+      }
+    } catch (err) { toast(errorMsg(err)); }
+  }
+
   async function call(op, payload, okText) {
     try {
       const res = await api(op, payload);
@@ -2244,15 +2297,54 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
         if (sp && inp) { ui.composerExpanded = true; inp.value = sp.text; inp.focus(); updatePromptBar(s, c); }
         return;
       }
+      case 'attach':
+        if (c) await addAttachments(c, api('attachments', {}));
+        return;
+      case 'removeAttachment':
+      case 'annotateAttachment': {
+        if (!c || isMainRunning(s, c.id)) return;
+        const saved = el.dataset.saved === '1';
+        const files = saved ? c.files || [] : draftFiles.get(c.id) || [];
+        const file = files.find(item => item.path === el.dataset.path);
+        if (!file) return;
+        const replace = async replacement => {
+          if (saved) {
+            const state = await api('councilEditAttachment', { id: c.id, path: file.path, replacement });
+            apply(state);
+          } else {
+            const pending = draftFiles.get(c.id) || [];
+            const index = pending.findIndex(item => item.path === file.path);
+            if (index < 0) throw Error('Ek artık bulunamadı.');
+            pending.splice(index, 1, ...(replacement ? [replacement] : []));
+            const state = getState();
+            const current = list(state).find(item => item.id === c.id);
+            if (current && hostEl?.querySelector('#cnPromptBar')?.dataset.councilId === c.id) {
+              renderAttachments(current, isMainRunning(state, c.id));
+            }
+          }
+        };
+        try {
+          if (action === 'removeAttachment') await replace();
+          else {
+            const preview = await api('previewAttachment', { path: file.path });
+            if (!preview?.image) throw Error('Bu görsel çizim düzenleyicisinde açılamadı.');
+            openImageAnnotator({ ...file }, preview.image, replace, err => toast(errorMsg(err)));
+          }
+        } catch (err) { toast(errorMsg(err)); }
+        return;
+      }
       case 'submitPrompt': {
         if (!c) return;
         const inp = hostEl?.querySelector('#cnPromptInput');
-        const text = String(inp?.value || '').trim();
+        const files = [...(c.files || []), ...(draftFiles.get(c.id) || [])];
+        const text = String(inp?.value || '').trim() || c.topic || (files.length ? 'Ekleri inceleyin.' : '');
         if (!text) return toast('Önce konseyin düşüneceği konuyu yazın.');
-        if (inp) inp.value = '';
-        ui.composerExpanded = false;
-        const res = await call('councilBegin', { id: c.id, topic: text }, 'Zihin Konseyi düşünmeye başladı.');
+        const res = await call('councilBegin', { id: c.id, topic: text, files: files.map(({ path, name, size }) => ({ path, name, size })) }, 'Zihin Konseyi düşünmeye başladı.');
         if (res) {
+          if (inp) inp.value = '';
+          draftFiles.delete(c.id);
+          renderAttachments(c);
+          ui.composerExpanded = false;
           scene3D?.playReveal();
           sync(getState());
         }
@@ -2261,14 +2353,19 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
       case 'proceed': {
         if (!c) return;
         const inp = hostEl?.querySelector('#cnPromptInput');
-        const note = String(inp?.value || '').trim();
-        if (inp) inp.value = '';
-        ui.composerExpanded = false;
+        const files = (draftFiles.get(c.id) || []).map(({ path, name, size }) => ({ path, name, size }));
+        const note = String(inp?.value || '').trim() || (files.length ? 'Yeni ekleri inceleyin.' : '');
         if (note) {
-          await call('councilReopen', { id: c.id, note }, 'Yönlendirme eklendi, ortak tartışma başlıyor.');
+          const res = await call('councilReopen', { id: c.id, note, files }, 'Yönlendirme eklendi, ortak tartışma başlıyor.');
+          if (!res) return;
         } else {
-          await call('councilProceed', { id: c.id }, 'Ortak tartışma aşaması başladı.');
+          const res = await call('councilProceed', { id: c.id }, 'Ortak tartışma aşaması başladı.');
+          if (!res) return;
         }
+        if (inp) inp.value = '';
+        draftFiles.delete(c.id);
+        renderAttachments(c);
+        ui.composerExpanded = false;
         scene3D?.playReveal();
         return;
       }
@@ -2278,10 +2375,14 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
       case 'reopen': {
         if (!c) return;
         const inp = hostEl?.querySelector('#cnPromptInput');
-        const note = String(inp?.value || '').trim();
+        const files = (draftFiles.get(c.id) || []).map(({ path, name, size }) => ({ path, name, size }));
+        const note = String(inp?.value || '').trim() || (files.length ? 'Yeni ekleri inceleyin.' : '');
+        const res = await call('councilReopen', { id: c.id, note, files }, 'Konsey yeni tartışma döngüsü için açıldı.');
+        if (!res) return;
         if (inp) inp.value = '';
+        draftFiles.delete(c.id);
+        renderAttachments(c);
         ui.composerExpanded = false;
-        await call('councilReopen', { id: c.id, note }, 'Konsey yeni tartışma döngüsü için açıldı.');
         return;
       }
       case 'stop':
@@ -2430,32 +2531,29 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
       case 'refreshExternal':
         if (el.dataset.target) void loadExternalTargets(el.dataset.target);
         return;
-      case 'sendPlanToOpen': {
-        if (!c?.finalPlan) return;
-        const dest = openChatDestinations(s).find(d => d.key === el.dataset.key);
-        if (!dest) return toast('Hedef oturum artık bulunamadı.');
-        const payload = buildSendPayload(dest, { title: 'Konsey: ' + c.title, description: c.finalPlan, markdownPath: c.markdownPath || '' });
-        const res = await call('kanbanSendToChat', payload, 'Nihai plan seçilen oturuma gönderildi.');
-        if (res) {
+      case 'sendPlanToOpen':
+      case 'sendPlanToNew':
+      case 'sendPlanToConfigured': {
+        if (!c?.finalPlan || el.disabled) return;
+        let destination = c.planDestination;
+        if (action !== 'sendPlanToConfigured') {
+          const kind = el.dataset.kind;
+          const dest = action === 'sendPlanToOpen'
+            ? openChatDestinations(s).find(d => d.key === el.dataset.key)
+            : { isNew: true, kind, engine: el.dataset.engine || '', target: el.dataset.target || '' };
+          if (!dest) return toast('Hedef oturum artık bulunamadı.');
+          destination = buildSendPayload(dest, { deliver: el.closest('.cn-xfer-drawer')?.querySelector('[data-cn-plan-draft]')?.checked ? 'paste' : 'send' });
+        }
+        el.disabled = true;
+        try {
+          const res = await call('kanbanApplyCouncilPlan', { id: c.id, destination }, destination?.deliver === 'paste' ? 'Plan sohbet taslağına eklendi.' : 'Plan uygulama için gönderildi.');
+          if (!res) return;
           ui.transferDrawer = '';
           ui.modalOpen = false;
-          onOpenChat?.(res.target, res.sessionId);
-        }
-        return;
-      }
-      case 'sendPlanToNew': {
-        if (!c?.finalPlan) return;
-        const kind = el.dataset.kind;
-        const dest = kind === 'normal'
-          ? { isNew: true, kind: 'normal', engine: el.dataset.engine || 'claude', model: '' }
-          : { isNew: true, kind, target: el.dataset.target || '' };
-        const payload = buildSendPayload(dest, { title: 'Konsey: ' + c.title, description: c.finalPlan, markdownPath: c.markdownPath || '' });
-        const res = await call('kanbanSendToChat', payload, 'Yeni oturum açıldı ve nihai plan gönderildi.');
-        if (res) {
-          ui.transferDrawer = '';
-          ui.modalOpen = false;
-          onOpenChat?.(res.target, res.sessionId);
-        }
+          if (res.draft) {
+            window.dispatchEvent(new CustomEvent('katman-open-chat', { detail: { target: res.target, sessionId: res.sessionId, paste: res.draft } }));
+          } else onOpenChat?.(res.target, res.sessionId);
+        } finally { el.disabled = false; }
         return;
       }
       case 'sendPlanKatmanTerm': {
@@ -2495,6 +2593,28 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
       void handleAction(el.dataset.cn, el);
     });
 
+    hostEl.addEventListener('dragover', e => {
+      if (!e.target.closest('#cnComposerBox') || !e.dataTransfer.types.includes('Files')) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = hostEl.querySelector('#cnAttachBtn')?.disabled ? 'none' : 'copy';
+    });
+    hostEl.addEventListener('drop', e => {
+      if (!e.target.closest('#cnComposerBox') || !e.dataTransfer.files.length) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const id = hostEl.querySelector('#cnPromptBar')?.dataset.councilId;
+      if (id && !hostEl.querySelector('#cnAttachBtn')?.disabled) {
+        void addAttachments({ id }, window.katman.dropFiles(Array.from(e.dataTransfer.files)));
+      }
+    });
+    hostEl.addEventListener('paste', e => {
+      if (e.target.id !== 'cnPromptInput' || hostEl.querySelector('#cnAttachBtn')?.disabled) return;
+      const id = hostEl.querySelector('#cnPromptBar')?.dataset.councilId;
+      if (!id) return;
+      void pasteIntoContext(e, { files: [] }, files => {
+        void addAttachments({ id }, Promise.resolve(files));
+      }, err => toast(errorMsg(err)));
+    });
     hostEl.addEventListener('focusin', e => {
       if (!isPage()) return;
       if (e.target.id === 'cnPromptInput') {

@@ -13501,27 +13501,27 @@ html[data-flow-team-layout="leader-focus"] [data-flow-scope="team"] .summary-liv
    KATMAN GÖMÜLÜ YAPAY ZEKÂ TARAYICI PANELİ + AGENTSHOT + INLINE SHOT STRIP
    ========================================================================== */
 main.is-chat .conversation-grid.has-browser-pane {
-  grid-template-columns: clamp(205px, 16cqi, 248px) minmax(300px, 1fr) clamp(210px, 17cqi, 248px) minmax(380px, 44%);
+  grid-template-columns: clamp(205px, 16cqi, 248px) minmax(300px, 1fr) clamp(210px, 17cqi, 248px) minmax(min(250px, 28%), var(--kb-width, 44%));
 }
 
 body.insp-closed main.is-chat .conversation-grid.has-browser-pane {
-  grid-template-columns: clamp(218px, 18cqi, 260px) minmax(320px, 1fr) minmax(420px, 48%);
+  grid-template-columns: clamp(218px, 18cqi, 260px) minmax(320px, 1fr) minmax(min(250px, 28%), var(--kb-width, 48%));
 }
 
 body.dir-closed main.is-chat .conversation-grid.has-browser-pane {
-  grid-template-columns: minmax(320px, 1fr) clamp(210px, 18cqi, 250px) minmax(400px, 46%);
+  grid-template-columns: minmax(320px, 1fr) clamp(210px, 18cqi, 250px) minmax(min(250px, 28%), var(--kb-width, 46%));
 }
 
 body.dir-closed.insp-closed main.is-chat .conversation-grid.has-browser-pane {
-  grid-template-columns: minmax(340px, 1fr) minmax(440px, 50%);
+  grid-template-columns: minmax(340px, 1fr) minmax(min(250px, 28%), var(--kb-width, 50%));
 }
 
 body.insp-closed main.is-chat .conversation-grid.has-browser-pane.has-browser-wide {
-  grid-template-columns: clamp(200px, 16cqi, 240px) minmax(280px, 1fr) minmax(480px, 58%);
+  grid-template-columns: clamp(175px, 14cqi, 224px) minmax(280px, 1fr) minmax(min(250px, 28%), var(--kb-width, 55%));
 }
 
 body.dir-closed.insp-closed main.is-chat .conversation-grid.has-browser-pane.has-browser-wide {
-  grid-template-columns: minmax(300px, 1fr) minmax(520px, 60%);
+  grid-template-columns: minmax(300px, 1fr) minmax(min(250px, 28%), var(--kb-width, 60%));
 }
 
 .chat-dock-btn.is-active-browser {
@@ -13541,6 +13541,22 @@ main.is-chat .katman-browser-pane {
   position: relative;
 }
 
+.kb-divider {
+  position: absolute;
+  z-index: 8;
+  inset: 0 auto 0 -8px;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.kb-divider:hover,
+.kb-divider:focus-visible {
+  background: var(--acid);
+  opacity: .45;
+}
+main.is-chat .conversation-grid.has-browser-pane > :not(.katman-browser-pane) {
+  min-width: 0;
+}
 .kb-tabbar {
   position: relative;
   display: flex;

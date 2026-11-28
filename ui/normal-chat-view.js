@@ -437,7 +437,10 @@ export function normalChatView(s, chat, draft, ctx, directory) {
             ${m.text ? reportCapRailHtml(m.steps || []) : ''}
           </div>
           ${richResultStripHtml(m.text, m.edited)}
-          ${Array.isArray(m.screenshots) && m.screenshots.length ? `<div class="chat-shot-strip" aria-label="Tarayıcı ekran görüntüleri">${messageImages(m.screenshots)}</div>` : ''}
+          ${(() => {
+            const shots = messageImages({ files: m.screenshots });
+            return shots ? `<div class="chat-shot-strip" aria-label="Tarayıcı ekran görüntüleri">${shots}</div>` : '';
+          })()}
           ${turnChangesHtml}
           ${(() => {
             const memory = m.text ? replyMemoryBadge(m.memoryResult, m.memoryPending) : { html: '', urgent: false };

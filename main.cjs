@@ -660,7 +660,9 @@ function setProject(folder) {
   boardAutopilot?.dispose();
   boardAutopilot = new BoardAutopilot({
     getState: () => office?.s || null,
-    dispatchTask: async (_task, payload) => domainOps.kanbanSendToChat(payload, office.s, 'kanbanSendToChat'),
+    dispatchTask: async (_task, payload) => Array.isArray(payload.councilEngines)
+      ? domainOps.kanbanSendToCouncil({ ...payload, engines: payload.councilEngines, start: true, destination: { ...payload, deliver: payload.councilDeliver } }, office.s)
+      : domainOps.kanbanSendToChat(payload, office.s, 'kanbanSendToChat'),
     isTaskRunning: t => Boolean(
       office?.runs?.has(t.id) ||
       (t.normalChatId && normalChat?.runs?.has(t.normalChatId) && (office?.s?.normalChats || []).find(c => c.id === t.normalChatId)?.messages?.some(m => m.running && m.kanbanTaskId === t.id))
@@ -1281,7 +1283,11 @@ async function action(op, p = {}) {
     case 'checkAppUpdate': { await checkRemoteAppUpdate(); return getAppUpdate(true) }
     case 'installAppUpdate': {
       const u = getAppUpdate(true);
-      const options = { installDir: app.isPackaged ? path.dirname(app.getPath('exe')) : undefined };
+      const options = {
+        installDir: app.isPackaged ? path.dirname(app.getPath('exe')) : undefined,
+        onStarted: app.isPackaged ? () => { quitting = true; app.quit(); } : undefined,
+        onError: err => dialog.showErrorBox('Katman güncellemesi', String(err.message || err))
+      };
       if (u.source === 'github') {
         if (downloadingAppUpdate) throw Error('Güncelleme zaten indiriliyor.');
         downloadingAppUpdate = true;

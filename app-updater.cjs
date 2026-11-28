@@ -71,13 +71,15 @@ function detectAppUpdate({
   };
 }
 
-function launchAppUpdate(installerPath, { spawnFn = spawn, fsMod = fs, installDir } = {}) {
+function launchAppUpdate(installerPath, { spawnFn = spawn, fsMod = fs, installDir, onStarted, onError } = {}) {
   const full = path.resolve(String(installerPath || ''));
   const base = path.basename(full);
   if (!INSTALLER_RE.test(base)) throw Error('Geçersiz kurulum dosyası.');
   if (!fsMod.existsSync(full)) throw Error('Güncelleme kurulum dosyası bulunamadı.');
   const args = installDir ? ['/KATMANRELAUNCH=1', `/DIR=${installDir}`] : [];
   const child = spawnFn(full, args, { detached: true, stdio: 'ignore', windowsHide: false });
+  child.once?.('spawn', () => onStarted?.());
+  child.once?.('error', err => onError?.(err));
   child.unref?.();
   return { launched: true, installerPath: full };
 }

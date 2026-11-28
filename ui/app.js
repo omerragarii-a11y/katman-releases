@@ -2036,12 +2036,17 @@ function renderNormalChat(force) {
     }
     const submitNormal = async (now = false) => {
       const text = $('#chatInput').value.trim(); if (!text && !ctx.files.length) return;
+      const fromCouncil = Boolean(ctx.councilId);
       try {
-        await api(now ? 'normalChatSendNow' : 'normalChatSend', { id: nc.id, text, files: ctx.files, folders: ctx.folders, plan: !!ctx.plan });
+        if (fromCouncil) {
+          await sendCouncilChatDraft(ctx, text, { kind: 'normal', sessionId: nc.id });
+        } else {
+          await api(now ? 'normalChatSendNow' : 'normalChatSend', { id: nc.id, text, files: ctx.files, folders: ctx.folders, plan: !!ctx.plan });
+        }
         Object.assign(ctx, contextFor()); draft.delete(key);
         if ($('#chatInput')) $('#chatInput').value = '';
         s = await api('state'); chat(true);
-        if (now) toast('Mevcut işlem durduruldu, mesajın şimdi gönderiliyor.');
+        if (now && !fromCouncil) toast('Mevcut işlem durduruldu, mesajın şimdi gönderiliyor.');
       } catch (err) { toast(errorMsg(err)) }
     };
     form.onsubmit = async e => { e.preventDefault(); await submitNormal(false) };
@@ -2049,11 +2054,12 @@ function renderNormalChat(force) {
     if (steerBtn) steerBtn.onclick = () => {
       const txt = $('#chatInput')?.value?.trim() || '';
       if (!txt) return toast('Yönlendirme için mesaj yaz.');
+      steerBtn.disabled = true;
       void api('normalChatSteer', { id: nc.id, text: txt }).then(r => {
         if (r?.state) apply(r.state);
-        draft.delete(key); if ($('#chatInput')) $('#chatInput').value = '';
-        toast(r?.live ? 'Yönlendirme çalışan tura canlı iletildi.' : 'Yönlendirme öncelikli sıraya alındı.');
-      }).catch(err => toast(errorMsg(err)));
+        if (chatKey() === key && $('#chatInput')?.value.trim() === txt) { draft.delete(key); $('#chatInput').value = ''; }
+        toast(r?.live ? 'Yönlendirme çalışan tura canlı iletildi.' : r?.queued ? 'Yönlendirme öncelikli sıraya alındı.' : 'Mesaj gönderildi.');
+      }).catch(err => toast(errorMsg(err))).finally(() => { steerBtn.disabled = false; });
     };
     const sendNowBtn = $('#normalSendNowBtn');
     if (sendNowBtn) sendNowBtn.onclick = () => void submitNormal(true);
@@ -2140,13 +2146,32 @@ function chat(force) {
       const locked = team ? soloMembers.get(key) || '' : '';
       const mention = typedMention || (activeTeamMembers.some(a => a.id === locked) ? locked : '');
       const soloConsult = Boolean(mention && soloConsultMap.get(key));
-      await api('task', { description: text, target, session, ...ctx, ...(planOnce ? { plan: true } : {}), ...(responder && responder !== target ? { responder } : {}), ...(mention ? { mention, soloConsult } : {}), run: true, ...(now ? { sendNow: true } : {}) });
+      const fromCouncil = Boolean(ctx.councilId);
+      if (fromCouncil) {
+        await sendCouncilChatDraft(ctx, text, { kind: team ? 'team' : 'agent', targetId: target, sessionId: session });
+      } else await api('task', { description: text, target, session, ...ctx, ...(planOnce ? { plan: true } : {}), ...(responder && responder !== target ? { responder } : {}), ...(mention ? { mention, soloConsult } : {}), run: true, ...(now ? { sendNow: true } : {}) });
       Object.assign(ctx, contextFor()); draft.delete(key);
       if (chatKey() === key && $('#chatInput')) { $('#chatInput').value = ''; chat(true) }
-      if (now) toast('Mevcut işlem durduruldu, mesajın şimdi gönderiliyor.');
+      if (now && !fromCouncil) toast('Mevcut işlem durduruldu, mesajın şimdi gönderiliyor.');
     } catch (err) { toast(errorMsg(err)) }
   };
   $('#composer').onsubmit = async e => { e.preventDefault(); await submitAgentTask(false) };
+  const steerTask = $('#chatSteerBtn');
+  if (steerTask) steerTask.onclick = async () => {
+    const input = $('#chatInput');
+    const text = input?.value.trim();
+    if (!text) return toast('Yönlendirme için mesaj yaz.');
+    steerTask.disabled = true;
+    try {
+      const result = await api('taskSteer', { task: steerTask.dataset.task, text });
+      if (result?.live || result?.liveCount) {
+        if (chatKey() === key && $('#chatInput')?.value.trim() === text) { draft.delete(key); $('#chatInput').value = ''; }
+        toast('Yönlendirme çalışan tura iletildi.');
+      } else {
+        toast('Canlı yönlendirme bu turda kullanılamıyor.');
+      }
+    } catch (err) { toast(errorMsg(err)); } finally { steerTask.disabled = false; }
+  };
   $('#composer').addEventListener('click', e => {
     const b = e.target.closest('#chatSendNowBtn');
     if (b && !b.disabled) { e.preventDefault(); void submitAgentTask(true) }
@@ -4816,14 +4841,26 @@ window.addEventListener('katman-open-terminal', e => {
   go('terminal');
 });
 // "Sohbete yapıştır": metni hedef oturumun taslağına ekler, ekleri bağlama koyar; göndermez.
+async function sendCouncilChatDraft(ctx, text, destination) {
+  await api('kanbanApplyCouncilPlan', {
+    id: ctx.councilId, destination,
+    editedDraft: { text, files: ctx.files, folders: ctx.folders }
+  });
+  delete ctx.councilId;
+}
 function pasteIntoChatDraft(target, session, paste) {
   const key = JSON.stringify([s.project, target, session]);
   const live = $('#chatInput');
   const isLive = live && live.dataset.key === key;
+  const ctx = chatContext(s.project, key);
+  if (paste.councilId && ctx.councilId && ctx.councilId !== paste.councilId) {
+    toast('Bu sohbette başka bir Konsey planı taslakta bekliyor.');
+    return;
+  }
   const next = pasteIntoDraft(isLive ? live.value : (draft.get(key) || ''), paste.text);
   draft.set(key, next);
   if (isLive) live.value = next;
-  const ctx = chatContext(s.project, key);
+  if (paste.councilId) ctx.councilId = paste.councilId;
   const merged = mergeContextItems(ctx, paste.files, paste.folders);
   ctx.files = merged.files; ctx.folders = merged.folders;
 }
@@ -4834,6 +4871,16 @@ function focusChatInputEnd() {
     ta.dispatchEvent(new Event('input', { bubbles: true }));
   });
 }
+window.addEventListener('katman-open-council', async e => {
+  try {
+    const state = await api('state');
+    const id = e.detail?.id;
+    if (!state.councils?.some(c => c.id === id)) return toast('Konsey oturumu bulunamadı.');
+    s = state;
+    Object.assign(councilCtrl.ui, { selected: id, creating: false, focusedId: '', transferDrawer: '', feedTab: 'chat' });
+    go('council');
+  } catch (err) { toast(errorMsg(err)); }
+});
 window.addEventListener('katman-open-chat', async e => {
   const detail = e?.detail || {};
   try { s = await api('state') } catch { }

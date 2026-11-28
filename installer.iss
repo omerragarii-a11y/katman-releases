@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "1.8.2"
+  #define MyAppVersion "1.8.6"
 #endif
 #ifndef MyElectronVersion
   #define MyElectronVersion "0"
@@ -74,7 +74,22 @@ var
 begin
   { The installer is launched by Katman and must survive closing its parent. }
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM Katman.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Sleep(500);
+end;
+
+function WaitForKatmanToClose(MaxChecks: Integer): Boolean;
+var
+  Check: Integer;
+begin
+  for Check := 1 to MaxChecks do
+  begin
+    if not IsKatmanRunning() then
+    begin
+      Result := True;
+      Exit;
+    end;
+    Sleep(250);
+  end;
+  Result := not IsKatmanRunning();
 end;
 
 function AskAndCloseKatman(): Boolean;
@@ -84,7 +99,9 @@ begin
   Result := True;
   if not IsKatmanRunning() then
     Exit;
-  if WizardSilent() then
+  if RelaunchAfterUpdate() and WaitForKatmanToClose(12) then
+    Exit;
+  if WizardSilent() or RelaunchAfterUpdate() then
   begin
     CloseKatmanProcesses();
     Exit;
@@ -164,7 +181,7 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   if not AskAndCloseKatman() then
     Result := 'Katman açık olduğu için kurulum iptal edildi.'
-  else if IsKatmanRunning() then
+  else if not WaitForKatmanToClose(32) then
     Result := 'Katman kapatılamadı. Uygulamayı kapatıp yeniden dene.'
   else
     Result := '';

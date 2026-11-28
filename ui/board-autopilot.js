@@ -66,6 +66,9 @@ export function normalizeUiAutopilot(raw = {}, s = null) {
     sessionId: sessionPolicy === 'existing' ? String(src.sessionId || '') : '',
     plan: Boolean(src.plan),
     autoApprove: Boolean(src.autoApprove),
+    councilEnabled: Boolean(src.councilEnabled),
+    councilEngines: Array.isArray(src.councilEngines) ? src.councilEngines : [],
+    councilDeliver: src.councilDeliver === 'paste' ? 'paste' : 'send',
     depth: ['hızlı', 'dengeli', 'derin'].includes(src.depth) ? src.depth : 'dengeli'
   };
 }
@@ -312,6 +315,17 @@ export function openBoardAutopilotModal({ getState, api, apply, toast, errorMsg,
           </select>
           ${existingSessionHtml}
         </div>
+        <div class="bap-group">
+          <label class="check-row bap-check-inline"><input type="checkbox" data-bap-field="councilEnabled" ${cfg.councilEnabled ? 'checked' : ''}><span>Zihin Konseyi ile çalış</span></label>
+          ${cfg.councilEnabled ? `<fieldset><legend>Konsey motorları</legend>
+            ${['claude', 'codex', 'gemini', 'opencode'].filter(engine => s.engines?.[engine]?.installed).map(engine => `<label class="check-row bap-check-inline"><input type="checkbox" data-bap-field="councilEngines" value="${engine}" ${cfg.councilEngines.includes(engine) ? 'checked' : ''}><span>${esc(registry[engine]?.name || engine)}</span></label>`).join('') || '<small>Kurulu Konsey motoru bulunamadı.</small>'}
+          </fieldset>
+          <label class="field"><span>Nihai plan hazır olduğunda</span><select data-bap-field="councilDeliver">
+            ${option('send', 'Seçilen sohbette uygula', cfg.councilDeliver)}
+            ${option('paste', 'Sohbet taslağı için Konsey’de beklet', cfg.councilDeliver)}
+          </select></label>
+          <small>Nihai plan, yukarıdaki sohbet ve oturum seçimine göre aktarılır.</small>` : ''}
+        </div>
         <div class="bap-detail-acts">
           <button type="button" class="mini" data-bap-act="applyAll" title="Bu çalışma modu, motor ve oturum ayarını Yapılacak sütunundaki tüm kartlara uygula">${icon('copy-check')}<span>Tüm Yapılacaklara uygula</span></button>
           <button type="button" class="mini primary" data-bap-act="saveCard">${icon('check')}<span>Kartı kaydet</span></button>
@@ -425,7 +439,18 @@ export function openBoardAutopilotModal({ getState, api, apply, toast, errorMsg,
       if (!fieldEl || !draftCfg) return;
       const k = fieldEl.dataset.bapField;
       const s = getS();
-      if (k === 'plan' || k === 'autoApprove') {
+      if (k === 'councilEnabled') {
+        draftCfg.councilEnabled = fieldEl.checked;
+        if (fieldEl.checked && !draftCfg.councilEngines.length) {
+          draftCfg.councilEngines = ['claude', 'codex', 'gemini', 'opencode'].filter(engine => s.engines?.[engine]?.installed).slice(0, 2);
+        }
+        renderIntoRoot();
+      } else if (k === 'councilEngines') {
+        const selected = new Set(draftCfg.councilEngines);
+        if (fieldEl.checked) selected.add(fieldEl.value);
+        else selected.delete(fieldEl.value);
+        draftCfg.councilEngines = [...selected];
+      } else if (k === 'plan' || k === 'autoApprove') {
         draftCfg[k] = fieldEl.checked;
       } else if (k === 'scheduledAt') {
         const parsed = Date.parse(fieldEl.value);
