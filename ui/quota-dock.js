@@ -7,28 +7,29 @@ const ALL_ENGINES=['claude','codex','gemini','opencode'];
 const SHORT_NAME={claude:'Claude',codex:'Codex',gemini:'Antigravity',opencode:'OpenCode'};
 const DEFAULT_ENGINES=['claude','codex'];
 
-export function quotaDockEngines(){
+export function quotaDockEngines(scope='chat'){
+  const key=scope==='office'?'katman.officeQuotaEngines':QUOTA_DOCK_ENGINES_KEY;
   try{
-    const raw=globalThis.localStorage?.getItem(QUOTA_DOCK_ENGINES_KEY);
+    const raw=globalThis.localStorage?.getItem(key);
     if(raw){
       const arr=JSON.parse(raw);
       if(Array.isArray(arr))return arr.filter(k=>ALL_ENGINES.includes(k));
     }
   }catch{}
-  return [...DEFAULT_ENGINES];
+  return [...(scope==='office'?ALL_ENGINES:DEFAULT_ENGINES)];
 }
 
-export function setQuotaDockEngines(list){
+export function setQuotaDockEngines(list,scope='chat'){
   const clean=[...new Set((list||[]).filter(k=>ALL_ENGINES.includes(k)))];
-  try{globalThis.localStorage?.setItem(QUOTA_DOCK_ENGINES_KEY,JSON.stringify(clean))}catch{}
+  try{globalThis.localStorage?.setItem(scope==='office'?'katman.officeQuotaEngines':QUOTA_DOCK_ENGINES_KEY,JSON.stringify(clean))}catch{}
   return clean;
 }
 
-export function toggleQuotaDockEngine(engineId){
-  if(!ALL_ENGINES.includes(engineId))return quotaDockEngines();
-  const cur=quotaDockEngines();
+export function toggleQuotaDockEngine(engineId,scope='chat'){
+  if(!ALL_ENGINES.includes(engineId))return quotaDockEngines(scope);
+  const cur=quotaDockEngines(scope);
   const next=cur.includes(engineId)?cur.filter(k=>k!==engineId):[...cur,engineId];
-  return setQuotaDockEngines(next);
+  return setQuotaDockEngines(next,scope);
 }
 
 export function quotaDockCollapsed(){
@@ -114,6 +115,36 @@ function engineRowHtml(s,engineId){
       <span class="dq-tag${e?.installed===false?' is-off':''}">${esc(stateText)}</span>
     </div>
   </div>`;
+}
+
+// Ofis görünümü başlığındaki yatay şerit: kurulu motorlar + en dolu 5s/7g penceresi.
+function worstGroup(groups,key){
+  return groups.reduce((a,g)=>(g[key]?.usedPercent??-1)>(a?.[key]?.usedPercent??-1)?g:a,null);
+}
+
+function stripCardHtml(s,engineId){
+  const e=s?.engines?.[engineId];
+  const q=e?.quota||{};
+  const name=SHORT_NAME[engineId]||registry[engineId]?.name||engineId;
+  const groups=Array.isArray(q.groups)&&q.groups.length?q.groups:[];
+  const g5=q.primary?null:worstGroup(groups,'primary'),g7=q.secondary?null:worstGroup(groups,'secondary');
+  const p5=q.primary||g5?.primary,p7=q.secondary||g7?.secondary;
+  const hasWindows=Number.isFinite(p5?.usedPercent)||Number.isFinite(p7?.usedPercent)||['claude','codex','gemini'].includes(engineId);
+  const head=`<span class="dq-eng">${mark(engineId)}<b>${esc(name)}</b></span>`;
+  if(!hasWindows){
+    return `<div class="oq-card is-compact" data-dq-engine="${esc(engineId)}">${head}<span class="dq-tag">${esc(e?.auth==='Bağlı'?'Bağlı':'Hazır')}</span></div>`;
+  }
+  return `<div class="oq-card" data-dq-engine="${esc(engineId)}">${head}<div class="dq-meters">
+    ${miniBar('5s',p5,(g5?g5.name+' · ':'')+'5 saatlik limit')}
+    ${miniBar('7g',p7,(g7?g7.name+' · ':'')+'Haftalık limit')}
+  </div></div>`;
+}
+
+export function quotaStripHtml(s,{refreshing=false}={}){
+  const list=quotaDockEngines('office').filter(k=>s?.engines?.[k]&&s.engines[k].installed!==false);
+  if(!list.length)return '';
+  return `<div class="oq-cards">${list.length?list.map(k=>stripCardHtml(s,k)).join(''):'<span class="dq-empty">Bağlı motor yok</span>'}</div>
+    <button type="button" class="dq-icon-btn oq-refresh${refreshing?' is-spin':''}" data-action="quotaDockRefresh" title="Limitleri şimdi güncelle" aria-label="Limitleri şimdi güncelle">${icon('refresh-cw')}</button>`;
 }
 
 export function quotaDockHtml(s,{settingsOpen=false,refreshing=false}={}){

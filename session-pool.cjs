@@ -633,7 +633,9 @@ class SessionPool {
       state: 'warming',
       closed: false,
       sessionId: agent.resumeId || '',
-      threadId: agent.resumeId || '',
+      // Yeni app-server süreci thread'i belleğe yüklemez; ilk turda thread/resume zorunlu.
+      // threadId boş başlar ki runOnWarmCodexEntry resume adımını atlamasın ("thread not found").
+      threadId: '',
       resolvedModel: agent.model || '',
       mcpCount: 0,
       rpcSeq: 1,
@@ -843,7 +845,14 @@ class SessionPool {
       (async () => {
         try {
           if (agent.resumeId && entry.threadId !== agent.resumeId) {
-            const res = await entry.rpc('thread/resume', { threadId: agent.resumeId, cwd: entry.workdir });
+            let res;
+            try {
+              res = await entry.rpc('thread/resume', { threadId: agent.resumeId, cwd: entry.workdir });
+            } catch (err) {
+              const stale = Error('Codex oturumu bulunamadı (thread/resume): ' + String(err?.message || err).slice(0, 200));
+              stale.staleSession = true;
+              throw stale;
+            }
             entry.threadId = String(res?.thread?.id || res?.threadId || agent.resumeId);
             entry.sessionId = entry.threadId;
             onActivity({ session: entry.threadId });
@@ -960,6 +969,8 @@ class SessionPool {
         : await this.runOnWarmEntry(entry, agent, prompt, signal, onActivity);
     } catch (err) {
       if (signal?.aborted) throw Error('Çalışma durduruldu.');
+      // Kayıp oturuma bağlı sıcak süreci kapat; üst katman (canRecoverContext) taze oturumla yeniden dener.
+      if (err?.staleSession) this.closeEntry(entry.key, 'Codex oturumu bulunamadı.');
       // Sıcak süreç ilk yanıt öncesi koptuysa soğuk yola düş (yan etki oluşmadıysa).
       if (/Sıcak CLI oturumu kapandı|Sıcak oturum müsait değil|Mesaj gönderilemedi/i.test(String(err?.message || ''))) {
         return this.fallbackExecute(agent, prompt, workdir, signal, onActivity, files);

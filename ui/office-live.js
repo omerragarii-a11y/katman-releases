@@ -13,8 +13,52 @@ const MODE_META = Object.freeze({
   team: { label: 'Ekip', icon: 'users', tone: 'team' },
   individual: { label: 'Bireysel', icon: 'user', tone: 'individual' },
   normal: { label: 'CLI Sohbet', icon: 'terminal', tone: 'normal' },
-  terminal: { label: 'Terminal', icon: 'square-terminal', tone: 'terminal' }
+  terminal: { label: 'Terminal', icon: 'square-terminal', tone: 'terminal' },
+  external: { label: 'Harici', icon: 'orbit', tone: 'external' }
 });
+
+const EXTERNAL_APP_ICON = Object.freeze({ antigravity: 'orbit', claude: 'sparkles', codex: 'cpu' });
+const EXTERNAL_FALLBACK_STATUS = 'Harici uygulamada çalışıyor';
+
+function externalAppIcon(app) {
+  return EXTERNAL_APP_ICON[app] || 'external-link';
+}
+
+// Görev panosundan harici uygulamaya (Antigravity, Claude, Codex) gönderilmiş ve hâlâ süren işler.
+export function collectExternalRuns(tasks, now = Date.now()) {
+  const out = [];
+  for (const task of Array.isArray(tasks) ? tasks : []) {
+    const run = task?.externalRun;
+    if (!run || typeof run !== 'object' || !run.label) continue;
+    if (run.completedAt || task.status !== 'Yapılıyor') continue;
+    const lastNote = Array.isArray(task.notes) ? task.notes.at(-1) : null;
+    const noteText = String(lastNote?.text || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+    const step = { type: 'cli', kind: 'cli', title: noteText || EXTERNAL_FALLBACK_STATUS, target: '', rest: '' };
+    const label = String(run.label);
+    out.push({
+      key: `external:${task.id}`,
+      mode: 'external',
+      ...MODE_META.external,
+      label,
+      icon: externalAppIcon(run.app),
+      app: String(run.app || ''),
+      target: task.id,
+      sessionId: task.id,
+      sessionName: task.title || 'Görev',
+      subtitle: [label, run.targetTitle, run.viaMcp ? 'MCP bağlı' : ''].filter(Boolean).join(' · '),
+      taskTitle: task.title || '',
+      primaryAgent: null,
+      activeAgents: [],
+      activeCount: 1,
+      engine: '',
+      status: statusFor(step, { live: true }),
+      fileHint: '',
+      since: Number(run.startedAt) || Number(task.timing?.runningSince) || now,
+      action: 'openTask'
+    });
+  }
+  return out;
+}
 
 export function formatLiveElapsed(ms) {
   const sec = Math.max(0, Math.floor((ms || 0) / 1000));
@@ -287,6 +331,13 @@ export function collectLiveSessions(s, now = Date.now()) {
     });
   }
 
+  // 4b) Harici uygulamaya gönderilmiş görevler (Antigravity, Claude, Codex)
+  for (const ext of collectExternalRuns(tasks, now)) {
+    if (seenKeys.has(ext.key)) continue;
+    seenKeys.add(ext.key);
+    items.push(ext);
+  }
+
   // 5) Ortak klasör yazma kilidi bekleyen oturumlar (Normal CLI, Bireysel, Ekip)
   for (const task of tasks) {
     if (!task.queued || task.waitInfo?.reason !== 'workdir-busy') continue;
@@ -363,12 +414,18 @@ function avatarHtmlForItem(item) {
       : '';
     return `<div class="ls-avatar is-agent">${mainPortrait}<span class="ls-live-dot" aria-hidden="true"></span>${extras}</div>`;
   }
+  if (item.mode === 'external') {
+    return `<div class="ls-avatar is-cli is-external"><span class="ls-ext-mark">${icon(externalAppIcon(item.app))}</span><span class="ls-cli-orbit" aria-hidden="true"></span><span class="ls-live-dot" aria-hidden="true"></span></div>`;
+  }
   return `<div class="ls-avatar is-cli">${mark(item.engine)}<span class="ls-cli-orbit" aria-hidden="true"></span><span class="ls-live-dot" aria-hidden="true"></span></div>`;
 }
 
 function cardAttrs(item) {
   if (item.action === 'watchTerminal') {
     return `data-action="watchTerminal" data-id="${esc(item.sessionId)}"`;
+  }
+  if (item.action === 'openTask') {
+    return `data-action="task" data-id="${esc(item.sessionId)}"`;
   }
   return `data-action="openSession" data-target="${esc(item.target)}" data-session="${esc(item.sessionId)}"`;
 }
@@ -407,15 +464,16 @@ export function renderLiveCard(item, now = Date.now()) {
     </div>
     <div class="ls-card-foot">
       <span class="ls-state-tag"><i class="ls-beacon" aria-hidden="true"></i><span data-ls-foot-label>${esc(footLabel)}</span></span>
-      <span class="ls-open-cue">İzle ${icon('arrow-up-right')}</span>
+      <span class="ls-open-cue">${item.action === 'openTask' ? 'Görevi aç' : 'İzle'} ${icon('arrow-up-right')}</span>
     </div>
   </button>`;
 }
 
 function modeSummaryHtml(items) {
-  const counts = { team: 0, individual: 0, normal: 0, terminal: 0 };
+  const counts = { team: 0, individual: 0, normal: 0, terminal: 0, external: 0 };
   for (const it of items) if (it.mode in counts) counts[it.mode]++;
   const parts = [];
+  if (counts.external) parts.push(`<span class="ls-sum-chip is-external">${counts.external} Harici</span>`);
   if (counts.team) parts.push(`<span class="ls-sum-chip is-team">${counts.team} Ekip</span>`);
   if (counts.individual) parts.push(`<span class="ls-sum-chip is-individual">${counts.individual} Bireysel</span>`);
   if (counts.normal) parts.push(`<span class="ls-sum-chip is-normal">${counts.normal} CLI</span>`);

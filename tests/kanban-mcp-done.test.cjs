@@ -88,6 +88,45 @@ test('appendKanbanMcpTag appends single compact line and avoids duplication', ()
   assert.match(kontrol, /status="Kontrol"/);
 });
 
+test('Antigravity target uses ~/.gemini/config/mcp_config.json and mirrors into existing legacy configs', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'katman-mcp-home-'));
+  try {
+    const gem = path.join(home, '.gemini');
+    fs.mkdirSync(path.join(gem, 'config'), { recursive: true });
+    fs.mkdirSync(path.join(gem, 'antigravity'), { recursive: true });
+    const primary = path.join(gem, 'config', 'mcp_config.json');
+    const legacy = path.join(gem, 'antigravity', 'mcp_config.json');
+    fs.writeFileSync(primary, JSON.stringify({ mcpServers: { rea: { command: 'node' } } }));
+    fs.writeFileSync(legacy, JSON.stringify({ mcpServers: { 'katman-kanban': { command: 'node', args: ['x'] } } }));
+
+    const target = taskOps.kanbanMcpTargets({ home, appData: path.join(home, 'AppData') }).find(t => t.key === 'antigravity');
+    assert.equal(target.file, primary, 'Antigravity yeni ortak MCP yapılandırmasını okur');
+    assert.equal(taskOps.readKanbanMcpTargetStatus(target).installed, false, 'yalnız eski dosyada kayıt kurulu sayılmamalı');
+
+    taskOps.installKanbanMcpTarget(target);
+    assert.equal(taskOps.readKanbanMcpTargetStatus(target).installed, true);
+    const p = JSON.parse(fs.readFileSync(primary, 'utf8'));
+    assert.ok(p.mcpServers.rea, 'mevcut sunucular korunmalı');
+    assert.ok(p.mcpServers['katman-kanban']);
+    const l = JSON.parse(fs.readFileSync(legacy, 'utf8'));
+    assert.notDeepEqual(l.mcpServers['katman-kanban'].args, ['x'], 'eski dosyadaki kayıt da güncellenmeli');
+    assert.equal(fs.existsSync(path.join(gem, 'antigravity-ide', 'mcp_config.json')), false, 'olmayan eski dosya yaratılmamalı');
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test('Antigravity target falls back to legacy file when ~/.gemini/config is missing', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'katman-mcp-home-'));
+  try {
+    fs.mkdirSync(path.join(home, '.gemini', 'antigravity'), { recursive: true });
+    const target = taskOps.kanbanMcpTargets({ home, appData: home }).find(t => t.key === 'antigravity');
+    assert.equal(target.file, path.join(home, '.gemini', 'antigravity', 'mcp_config.json'));
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test('installKanbanMcpTarget safely merges JSON and TOML configs without overwriting existing entries', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'katman-mcp-cfg-'));
   try {

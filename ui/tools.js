@@ -5,11 +5,12 @@ import {graph,bindGraph} from './note-graph.js';
 import {advancedHeadButton,renderAdvancedTab,handleAdvancedClick,handleAdvancedChange,resetAdvancedState} from './advanced-settings-tabs.js';
 import {activityView,setActivityView} from './composer.js';
 import {renderAppearanceSettingsHtml,mountAppearancePreview,loadFlowPrefs,saveFlowPrefs,resetFlowPrefs,FLOW_MOTION_STYLES} from './flow-motion.js';
+import {applyThemePreview,previewTheme,renderThemeSettings,resetThemePreview} from './theme-settings.js';
 
-const TABS={engines:'Motorlar',settings:'Ayarlar',code:'Kod araçları',mcp:'MCP sunucuları',accounts:'Hesaplar',routines:'Rutinler',skills:'Beceri senkronu',teamopt:'Ekip optimizasyon',cua:'CUA kapısı'};
+const TABS={engines:'Motorlar',settings:'Ayarlar',theme:'Tema',code:'Kod araçları',mcp:'MCP sunucuları',accounts:'Hesaplar',routines:'Rutinler',skills:'Beceri senkronu',teamopt:'Ekip optimizasyon',cua:'CUA kapısı'};
 const ADV_TABS=new Set(['accounts','routines','skills','teamopt','cua']);
-const ZOOM_PRESETS=[100,110,120,130,140,150];
-const clampZoom=v=>{const n=Number(v);return Number.isFinite(n)?Math.max(100,Math.min(150,Math.round(n))):100};
+const ZOOM_PRESETS=[80,90,100,110,120,130,140,150];
+const clampZoom=v=>{const n=Number(v ?? 100);return Number.isFinite(n)?Math.max(80,Math.min(150,Math.round(n))):100};
 const NAMES={
  rtk:'RTK',
  graft:'Graft',
@@ -43,7 +44,7 @@ let tab='engines',plugins=null,projectScan=null,lastProject='',loading=false,pol
 export function afterToolsRender(){
  previewCtrl?.dispose?.();
  previewCtrl=null;
- if(tab==='settings'){
+ {
   const box=typeof document!=='undefined'?document.querySelector('#flowPreviewBox'):null;
   if(box)previewCtrl=mountAppearancePreview(box);
  }
@@ -62,7 +63,7 @@ export function toolsHeadButton(){
  if(ADV_TABS.has(tab))return advancedHeadButton(tab);
  if(tab==='settings'){
   const cur=clampZoom(lastState?.uiZoom);
-  return act('zoomReset','Varsayılana dön (%100)','rotate-ccw',cur<=100?'disabled':'','mini');
+  return act('zoomReset','Varsayılana dön (%100)','rotate-ccw',cur===100?'disabled':'','mini');
  }
  if(tab==='code'){
   const updCount=(plugins||[]).filter(t=>t.update&&t.available).length;
@@ -103,29 +104,32 @@ function scanBannerHtml(){
   <div class="tool-unify-acts">${act('unifyScan','İncele ve tekilleştir','sparkles','','mini primary')}</div>
  </section>`;
 }
-function settingsView(s){
+export function settingsView(s,{inWizard=false}={}){
+ lastState=s||lastState;
+ const font=typeof localStorage==='undefined'?'system':(localStorage.getItem('katman.interfaceFont')||'system');
  const zoom=clampZoom(s?.uiZoom);
  const presets=ZOOM_PRESETS.map(v=>`<button type="button" class="settings-zoom-chip${zoom===v?' active':''}" data-tools="zoomPreset" data-zoom="${v}" aria-pressed="${zoom===v}">%${v}</button>`).join('');
  return `<div class="settings-page-wrap">
+  ${s?.setup && !inWizard ? `<section class="panel settings-zoom-card"><header class="settings-zoom-head"><div class="settings-zoom-title"><span class="settings-zoom-ico">${icon('settings')}</span><div><h2>Kurulum sihirbazı</h2><p>Motorlarını, kaynak kontrolünü ve görünümünü adım adım yeniden ayarla.</p></div></div><button type="button" class="mini" data-action="setupReopen">${icon('arrow-right')}Kurulum sihirbazını aç</button></header></section>` : ''}
   <section class="panel settings-zoom-card" aria-label="Ekran yakınlaştırma ayarları">
    <header class="settings-zoom-head">
     <div class="settings-zoom-title">
      <span class="settings-zoom-ico">${icon('sliders-horizontal')}</span>
      <div>
       <h2>Ekran Yakınlaştırması</h2>
-      <p>Uygulama genelinde yazı ve panelleri daha yakın, daha rahat okunacak şekilde ölçekle. Alt sınır %100 olarak korunur.</p>
+      <p>Yazıları ve panelleri ekranına göre %80 ile %150 arasında ölçekle.</p>
      </div>
     </div>
     <div class="settings-zoom-readout">
      <span class="settings-zoom-value mono" id="settingsZoomValue">%${zoom}</span>
-     <small>${zoom===100?'Varsayılan':`+%${zoom-100} yakın`}</small>
+     <small>${zoom===100?'Varsayılan':zoom<100?'Kompakt':`+%${zoom-100} yakın`}</small>
     </div>
    </header>
    <div class="settings-zoom-controls">
-    <button type="button" class="mini settings-zoom-step" data-tools="zoomStep" data-delta="-10" ${zoom<=100?'disabled':''} title="Uzaklaştır (−%10, en düşük %100)">${icon('minus')}<span>%10</span></button>
+    <button type="button" class="mini settings-zoom-step" data-tools="zoomStep" data-delta="-10" ${zoom<=80?'disabled':''} title="Uzaklaştır (−%10, en düşük %80)">${icon('minus')}<span>%10</span></button>
     <div class="settings-zoom-slider-wrap">
-     <input type="range" id="settingsZoomRange" class="settings-zoom-slider" data-tools-zoom-range min="100" max="150" step="5" value="${zoom}" aria-label="Ekran yakınlaştırma yüzdesi">
-     <div class="settings-zoom-ticks"><span>%100</span><span>%110</span><span>%120</span><span>%130</span><span>%140</span><span>%150</span></div>
+     <input type="range" id="settingsZoomRange" class="settings-zoom-slider" data-tools-zoom-range min="80" max="150" step="5" value="${zoom}" aria-label="Ekran yakınlaştırma yüzdesi">
+     <div class="settings-zoom-ticks">${ZOOM_PRESETS.map(value=>`<span>%${value}</span>`).join('')}</div>
     </div>
     <button type="button" class="mini settings-zoom-step" data-tools="zoomStep" data-delta="10" ${zoom>=150?'disabled':''} title="Yakınlaştır (+%10, en fazla %150)">${icon('plus')}<span>%10</span></button>
    </div>
@@ -134,9 +138,10 @@ function settingsView(s){
     <div class="settings-zoom-preset-list">${presets}</div>
    </div>
    <div class="settings-zoom-foot">
-    <small>${icon('info')}Yalnızca yakınlaştırma (%100–%150) uygulanır; pencere kapatılıp açıldığında da bu oran korunur. Kısayol: <code>Ctrl +</code> / <code>Ctrl −</code> / <code>Ctrl 0</code></small>
+    <small>${icon('info')}Ekran ölçeği pencere yeniden açıldığında korunur. <code>Ctrl +</code> / <code>Ctrl −</code> / <code>Ctrl 0</code></small>
    </div>
   </section>
+  <section class="panel settings-zoom-card"><label class="field">Arayüz yazı tipi<select data-interface-font>${[['system','Sistem'],['segoe','Segoe UI'],['syne','Syne']].map(([value,title])=>`<option value="${value}" ${font===value?'selected':''}>${title}</option>`).join('')}</select></label><p class="interface-font-preview">Katman · Ajan takımın hazır</p></section>
   ${renderAppearanceSettingsHtml({prefs:loadFlowPrefs(),currentActivityView:activityView()})}
  </div>`;
 }
@@ -145,6 +150,7 @@ export function toolsBody(s){
  lastState=s||lastState;
  if(s?.project&&s.project!==lastProject){lastProject=s.project;plugins=null;projectScan=null;resetAdvancedState()}
  if(tab==='settings')return settingsView(s);
+ if(tab==='theme')return renderThemeSettings();
  if(ADV_TABS.has(tab))return renderAdvancedTab(tab,s,ctx);
  if(tab==='mcp')return mcpView(s);
  if(!plugins){void load();return '<p class="info-text tools-loading">Araçlar algılanıyor…</p>'}
@@ -679,18 +685,22 @@ async function applyZoom(next){
 }
 
 async function onChange(e){
+ const font=e.target?.closest?.('select[data-interface-font]');
+ if(font && ['system','segoe','syne'].includes(font.value)){
+  localStorage.setItem('katman.interfaceFont',font.value);
+  document.documentElement.dataset.interfaceFont=font.value;
+  return;
+ }
  const flowSel=e.target?.closest?.('[data-flow-select]');
  if(flowSel){
   const key=flowSel.dataset.flowSelect;
   saveFlowPrefs({[key]:flowSel.value});
-  if(key==='teamMotion'){
-   previewCtrl?.setMode?.('team');
-   setTimeout(()=>previewCtrl?.stepNow?.(),80);
-  }else{
-   previewCtrl?.stepNow?.();
-  }
+  if(key==='teamMotion')previewCtrl?.setMode('team');
+  else previewCtrl?.stepNow();
   return;
  }
+ const themeRadio=e.target?.closest?.('.theme-settings input[name="katman-theme-preview"]');
+ if(themeRadio)return previewTheme(themeRadio.value,themeRadio.closest('.theme-settings'));
  const zoomInp=e.target?.closest?.('[data-tools-zoom-range]');
  if(zoomInp){
   try{await applyZoom(zoomInp.value)}catch(err){ctx.toast?.(ctx.errorMsg?ctx.errorMsg(err):err.message)}
@@ -705,6 +715,7 @@ async function onClick(e){
  const flowReset=e.target.closest('[data-flow-reset]');
  if(flowReset){
   resetFlowPrefs();
+  setActivityView('ozet');
   ctx.toast?.('Görünüm ve animasyon ayarları varsayılana döndürüldü.');
   return ctx.rerender?.();
  }
@@ -722,6 +733,7 @@ async function onClick(e){
  if(flowActView){
   const nextView=flowActView.dataset.flowActivityView==='detayli'?'detayli':'ozet';
   setActivityView(nextView);
+  previewCtrl?.setActivityView(nextView);
   const wrap=flowActView.closest('.flow-seg');
   wrap?.querySelectorAll('[data-flow-activity-view]').forEach(btnEl=>{
    const on=btnEl.dataset.flowActivityView===nextView;
@@ -752,16 +764,29 @@ async function onClick(e){
     }
    }
   }
-  if(key==='teamLayout'||key==='teamRoleAccent')previewCtrl?.setMode?.('team');
-  setTimeout(()=>previewCtrl?.stepNow?.(),40);
+  if(key==='stepMotion'){
+   if(nextPrefs.teamMotion!=='same' && card?.querySelector('#flowPreviewBox')?.dataset.previewMode==='team')previewCtrl?.setMode('solo');
+   else previewCtrl?.stepNow();
+  }
+  else if(key==='teamLayout'||key==='teamRoleAccent')previewCtrl?.setMode('team');
+  else previewCtrl?.stepNow();
   return;
  }
  const t=e.target.closest('[data-tools-tab]');
- if(t){tab=t.dataset.toolsTab;if(tab==='code')void load();return ctx.rerender?.()}
+ if(t){if(tab!==t.dataset.toolsTab)resetThemePreview();tab=t.dataset.toolsTab;if(tab==='code')void load();return ctx.rerender?.()}
  const advBtn=e.target.closest('[data-adv]');
  if(advBtn){await handleAdvancedClick(advBtn,lastState,ctx);return}
  const b=e.target.closest('[data-tools]');if(!b)return;
  const op=b.dataset.tools,id=b.dataset.id;
+ if(op==='applyTheme'){
+  try{
+   const saved=await applyThemePreview(b);
+   ctx.toast?.(saved?'Tema uygulandı.':'Tema uygulandı ancak seçim kaydedilemedi.');
+  }catch(err){
+   ctx.toast?.(ctx.errorMsg?ctx.errorMsg(err):err.message);
+  }
+  return;
+ }
  try{
   if(op==='zoomReset'){await applyZoom(100);ctx.toast?.('Yakınlaştırma %100 varsayılanına döndürüldü.');return}
   if(op==='zoomPreset'){await applyZoom(b.dataset.zoom);return}

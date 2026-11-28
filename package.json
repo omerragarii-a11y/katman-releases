@@ -1,7 +1,8 @@
 {
   "name": "katman-ofis",
   "productName": "Katman",
-  "version": "1.7.5",
+  "updateRepository": "omerragarii-a11y/katman-releases",
+  "version": "1.8.2",
   "private": true,
   "description": "Yerel yapay zekâ ekipleri için masaüstü ofisi",
   "main": "main.cjs",
@@ -9,6 +10,7 @@
     "start": "node sketch-build.cjs && electron .",
     "test": "node --test tests/*.test.cjs",
     "package": "node package.cjs",
+    "release:github": "node release-github.cjs",
     "smoke": "node smoke-run.cjs"
   },
   "dependencies": {

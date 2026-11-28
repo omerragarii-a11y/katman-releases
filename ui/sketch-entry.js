@@ -8,10 +8,13 @@ export function mountSketch(node, scene){
   const root=createRoot(node);
   const initial=JSON.parse(scene||'{}');
   let editor;
-  root.render(React.createElement(Excalidraw,{
-    langCode:'tr-TR',theme:'dark',initialData:initial,excalidrawAPI:value=>{editor=value},
-    UIOptions:{canvasActions:{loadScene:false,saveToActiveFile:false}}
+  const render = () => root.render(React.createElement(Excalidraw,{
+    langCode:'tr-TR',theme:document.documentElement.dataset.themeMode || 'dark',
+    initialData:initial,excalidrawAPI:value=>{editor=value},
+    UIOptions:{canvasActions:{loadScene:false,saveToActiveFile:false,toggleTheme:false}}
   }));
+  render();
+  document.addEventListener('katman-theme-change',render);
   return {
     scene(){
       if(!editor)throw Error('Çizim alanı hazırlanıyor.');
@@ -23,6 +26,6 @@ export function mountSketch(node, scene){
       const blob=await exportToBlob({...scene,mimeType:'image/png',appState:{exportBackground:true},maxWidthOrHeight:1600});
       return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(blob)});
     },
-    close:()=>root.unmount()
+    close(){document.removeEventListener('katman-theme-change',render);root.unmount();}
   };
 }

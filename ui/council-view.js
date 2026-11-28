@@ -1,6 +1,7 @@
-// Zihin Konseyi (Kolektif AI Sentez Odası) - 3B toplantı sahnesi, özel motor zihin çekmecesi,
-// aşama kapısı, plan karşılaştırma matrisi, gerçek CLI bağlam denetçisi ve tam aktarım çubuğu.
-import { esc, icon, registry, mark, modelsForEngine, effortLabel, stamp, empty, option } from './shared.js';
+// Zihin Konseyi (Kolektif AI Sentez Odası) - 3B toplantı sahnesi, robot yanı yüzen durum/konuşma balonları,
+// çoklu motor canlı şeridi, dallı oturum arşivi, karşılıklı ortak tartışma sohbeti,
+// plan evrimi/birleşim izlenebilirliği, gerçek sürümlü oy durumu ve tam aktarım çubuğu.
+import { esc, icon, registry, mark, modelsForEngine, effortLabel, stamp, empty } from './shared.js';
 import { formatRichReport } from './chat-view.js';
 import { computeContextSnapshot, contextInspectorHtml, fmtTokens } from './context-inspector.js';
 import { openChatDestinations, describeDestination, buildSendPayload } from './kanban-dest.js';
@@ -11,7 +12,6 @@ import { createCouncilScene } from './council-scene.js';
 const ENGINES = ['claude', 'codex', 'gemini', 'opencode'];
 const MIN_PARTICIPANTS = 2;
 const MAX_PARTICIPANTS = 4;
-const DEFAULT_ROUNDS = 3;
 const MAX_ROUNDS = 6;
 const ACTIVE_PHASES = ['planning', 'debate', 'synthesis', 'approval'];
 
@@ -37,14 +37,24 @@ const KINDS = {
 };
 
 const VERDICTS = {
-  agree: ['Katılıyor', 'is-agree'],
+  agree: ['Onayladı', 'is-agree'],
   object: ['İtiraz', 'is-object'],
-  unknown: ['Karar yok', 'is-unknown']
+  unknown: ['Karar belirtmedi', 'is-unknown'],
+  failed: ['Hata verdi', 'is-failed'],
+  missing: ['Yanıt yok', 'is-unknown']
+};
+
+const OUTCOME_BADGES = {
+  full: ['Tam Uzlaşma', 'is-agree'],
+  partial: ['Eksik Onay', 'is-warn'],
+  objection: ['İtiraz Var', 'is-object'],
+  solo: ['Tek Motor', 'is-unknown'],
+  legacy: ['Oy kaydı yok (eski konsey)', 'is-unknown']
 };
 
 const PARTICIPANT_STATUS = {
   idle: 'Hazır',
-  running: 'Düşünüyor',
+  running: 'Çalışıyor',
   done: 'Tamamlandı',
   failed: 'Hata',
   stopped: 'Durdu'
@@ -108,41 +118,220 @@ function effortsFor(s, engine, modelId) {
   return any ? any.efforts : DEFAULT_EFFORTS;
 }
 
-function computeStats(c) {
-  const msgs = Array.isArray(c?.messages) ? c.messages : [];
-  const parts = Array.isArray(c?.participants) ? c.participants : [];
-  const ideas = msgs.filter(m => m.kind === 'plan' || m.kind === 'review').length;
-  const objections = msgs.filter(m => (m.kind === 'review' || m.kind === 'approval') && m.verdict === 'object').length;
-  const agreements = msgs.filter(m => (m.kind === 'review' || m.kind === 'approval') && m.verdict === 'agree').length;
-  const totalTokens = parts.reduce((sum, p) => sum + (Number(p.tokens) || 0), 0);
-  const totalTurns = parts.reduce((sum, p) => sum + (Number(p.turns) || 0), 0);
-  let consensusPct = 0;
-  if (c?.phase === 'done') {
-    consensusPct = c.consensus ? 100 : Math.max(60, Math.round((agreements / Math.max(1, agreements + objections)) * 100));
-  } else if (c?.consensus) {
-    consensusPct = 100;
-  } else if (c?.phase === 'approval') {
-    consensusPct = 88;
-  } else if (c?.phase === 'synthesis') {
-    consensusPct = 78;
-  } else if (c?.phase === 'debate') {
-    const voters = agreements + objections;
-    consensusPct = voters > 0 ? Math.min(92, Math.round(32 + (agreements / voters) * 58)) : 35;
-  } else if (c?.phase === 'awaiting_debate') {
-    consensusPct = 30;
-  } else if (c?.phase === 'planning') {
-    const plannedCount = new Set(msgs.filter(m => m.kind === 'plan').map(m => m.by)).size;
-    consensusPct = Math.round((plannedCount / Math.max(1, parts.length)) * 28);
-  }
-  return { ideas, objections, agreements, consensusPct, totalTokens, totalTurns };
-}
-
 function durationText(ms) {
   const sec = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
   if (sec < 60) return `${sec} sn`;
   const m = Math.floor(sec / 60);
   const s = String(sec % 60).padStart(2, '0');
-  return `${m} dk ${s} sn`;
+  if (m < 60) return `${m} dk ${s} sn`;
+  const h = Math.floor(m / 60);
+  const remM = String(m % 60).padStart(2, '0');
+  return `${h} sa ${remM} dk`;
+}
+
+function durationClock(ms) {
+  const sec = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = String(sec % 60).padStart(2, '0');
+  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${s}`;
+  return `${String(m).padStart(2, '0')}:${s}`;
+}
+
+function participantDurationBase(p) {
+  return Math.max(0, Number(p?.durationMs) || 0);
+}
+
+function participantElapsedMs(p, now = Date.now()) {
+  const base = participantDurationBase(p);
+  if (p?.status === 'running' && Number(p.startedAt) > 0) {
+    return base + Math.max(0, now - Number(p.startedAt));
+  }
+  return base;
+}
+
+function councilDurationParts(c, running) {
+  const parts = Array.isArray(c?.participants) ? c.participants : [];
+  let base = Math.max(0, Number(c?.activeMs) || 0);
+  const since = running && Number(c?.runStartedAt) > 0 ? Number(c.runStartedAt) : 0;
+  if (!base && !since) {
+    const partSum = parts.reduce((acc, p) => acc + (Number(p.durationMs) || 0), 0);
+    if (c?.finalAt && c?.created && c.finalAt > c.created) base = c.finalAt - c.created;
+    else if (partSum > 0) base = partSum;
+  }
+  return { base, since };
+}
+
+function timerSpan(baseMs, sinceMs, { clock = false, cls = '' } = {}) {
+  const now = Date.now();
+  const total = Math.max(0, Number(baseMs) || 0) + (sinceMs > 0 ? Math.max(0, now - sinceMs) : 0);
+  const text = clock ? durationClock(total) : durationText(total);
+  return `<span class="cn-timer mono ${cls}" data-cn-timer-base="${Math.max(0, Math.round(Number(baseMs) || 0))}" data-cn-timer-since="${Math.max(0, Math.round(Number(sinceMs) || 0))}" data-cn-timer-fmt="${clock ? 'clock' : 'text'}">${esc(text)}</span>`;
+}
+
+// Eski veya yeni kayıtlardan okunaklı konuşma metni / durum cümlesi üretir.
+function humanSpeechFor(p, c) {
+  if (!p) return { speech: '', cmd: '', kindLabel: 'Hazır' };
+  const ls = p.liveStatus || null;
+  if (p.status === 'running') {
+    const kind = ls?.kind || 'düşünüyor';
+    const speech = ls?.speechText || p.liveSpeech || ls?.humanText || p.phaseLabel || 'Projeyi inceleyip plan hazırlıyor…';
+    const cmd = ls?.cmdText || p.liveCmd || (ls?.text && ls.text !== speech ? ls.text : '');
+    const kindLabel = {
+      yazıyor: 'Yazıyor',
+      konuşuyor: 'Konuşuyor',
+      okuyor: 'Kod okuyor',
+      arıyor: 'Kod arıyor',
+      komut: 'İnceliyor',
+      düşünüyor: 'Düşünüyor'
+    }[kind] || kind;
+    return { speech, cmd, kindLabel };
+  }
+  if (p.status === 'failed') {
+    return { speech: p.error || 'Bu aşamada hata verdi.', cmd: '', kindLabel: 'Hata' };
+  }
+  const ownMsgs = (c?.messages || []).filter(m => m.by === p.id);
+  const last = ownMsgs.at(-1);
+  if (last) {
+    const clean = String(last.text || '')
+      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/^#+\s*/gm, '')
+      .replace(/[*_`>]+/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 150);
+    if (last.verdict && VERDICTS[last.verdict]) {
+      return { speech: clean ? clean + '…' : VERDICTS[last.verdict][0], cmd: '', kindLabel: VERDICTS[last.verdict][0] };
+    }
+    const waiting = ACTIVE_PHASES.includes(c?.phase);
+    return {
+      speech: waiting ? 'Sırasını bekliyor · son görüşü hazır.' : (clean ? clean + '…' : 'Görevini tamamladı.'),
+      cmd: '',
+      kindLabel: waiting ? 'Sıra bekliyor' : (KINDS[last.kind] || 'Tamamlandı')
+    };
+  }
+  const waiting = ACTIVE_PHASES.includes(c?.phase);
+  return {
+    speech: waiting ? 'Sırasını bekliyor…' : 'Masada hazır bekliyor.',
+    cmd: '',
+    kindLabel: waiting ? 'Sıra bekliyor' : (PARTICIPANT_STATUS[p.status] || p.status)
+  };
+}
+
+function computeStats(c, running = false) {
+  const msgs = Array.isArray(c?.messages) ? c.messages : [];
+  const parts = Array.isArray(c?.participants) ? c.participants : [];
+  const ideas = msgs.filter(m => m.kind === 'plan' || m.kind === 'review').length;
+  const objections = msgs.filter(m => (m.kind === 'review' || m.kind === 'approval') && m.verdict === 'object').length;
+  const agreements = msgs.filter(m => (m.kind === 'review' || m.kind === 'approval') && m.verdict === 'agree').length;
+  const unknowns = msgs.filter(m => (m.kind === 'review' || m.kind === 'approval') && m.verdict === 'unknown').length;
+  const totalTokens = parts.reduce((sum, p) => sum + (Number(p.tokens) || 0), 0);
+  const totalTurns = parts.reduce((sum, p) => sum + (Number(p.turns) || 0), 0);
+
+  const vs = c?.voteSummary && typeof c.voteSummary === 'object' ? c.voteSummary : null;
+  const hasVoteProof = Boolean(vs && Array.isArray(vs.expected));
+  const outcome = hasVoteProof ? vs.outcome : (c?.phase === 'done' ? 'legacy' : '');
+  const badge = outcome ? (OUTCOME_BADGES[outcome] || OUTCOME_BADGES.legacy) : null;
+
+  let statusHeadline = PHASES[c?.phase] || c?.phase || 'Hazır';
+  if (hasVoteProof) {
+    statusHeadline = vs.summaryText;
+  } else if (c?.phase === 'done') {
+    statusHeadline = 'Oy kaydı yok (eski konsey)';
+  } else if (c?.phase === 'planning') {
+    const plannedCnt = new Set(msgs.filter(m => m.kind === 'plan').map(m => m.by)).size;
+    statusHeadline = c.protocol === 'leader'
+      ? 'Ana Beyin taslak (v1) çıkarıyor'
+      : `Bireysel planlar · ${plannedCnt}/${parts.length} tamam`;
+  } else if (c?.phase === 'debate') {
+    statusHeadline = `Ortak tartışma · Tur ${c.round || 1}${c.roundMode === 'auto' ? ' (otonom)' : '/' + (c.maxRounds || 3)}`;
+  } else if (c?.phase === 'synthesis') {
+    statusHeadline = `Plan v${(Number(c.planVersion) || 0) + 1} sentezleniyor`;
+  } else if (c?.phase === 'approval') {
+    const appMsgs = msgs.filter(m => m.kind === 'approval' && (!c.planVersion || m.planVersion === c.planVersion));
+    const expected = Math.max(1, parts.length - 1);
+    statusHeadline = `Son onay (v${c.planVersion || 1}) · ${appMsgs.length}/${expected} yanıt`;
+  }
+
+  let ratio = c?.round ? `T${c.round}` : 'HAZIR';
+  let ringPct = 0;
+  if (hasVoteProof) {
+    if (vs.outcome === 'solo') { ratio = 'TEK'; ringPct = 50; }
+    else {
+      ratio = `${vs.agreedCount}/${vs.expectedCount}`;
+      ringPct = vs.expectedCount > 0 ? Math.round((vs.agreedCount / vs.expectedCount) * 100) : 0;
+    }
+  } else if (c?.phase === 'planning') {
+    const plannedCnt = new Set(msgs.filter(m => m.kind === 'plan').map(m => m.by)).size;
+    ratio = `${plannedCnt}/${parts.length}`;
+    ringPct = Math.round((plannedCnt / Math.max(1, parts.length)) * 100);
+  } else if (c?.phase === 'done') {
+    ratio = c.consensus ? 'ONAY' : 'BİTTİ';
+    ringPct = c.consensus ? 100 : 60;
+  }
+
+  const dur = councilDurationParts(c, running);
+  return {
+    ideas,
+    objections,
+    agreements,
+    unknowns,
+    totalTokens,
+    totalTurns,
+    hasVoteProof,
+    voteSummary: vs,
+    outcome,
+    badge,
+    statusHeadline,
+    ratio,
+    ringPct,
+    durBase: dur.base,
+    durSince: dur.since
+  };
+}
+
+// İki plan sürümü arasındaki eklenen/değişen başlık ve madde farklarını özetler.
+function extractHeadingsAndBullets(md) {
+  const headings = [];
+  const bullets = [];
+  for (const raw of String(md || '').split('\n')) {
+    const line = raw.trim();
+    if (/^#{1,4}\s+/.test(line)) headings.push(line.replace(/^#+\s+/, '').trim());
+    else if (/^(?:[-*+]|\d+[.)])\s+/.test(line)) {
+      const clean = line.replace(/^(?:[-*+]|\d+[.)])\s+/, '').replace(/[*_`]+/g, '').trim();
+      if (clean.length > 8) bullets.push(clean);
+    }
+  }
+  return { headings, bullets };
+}
+
+function extractSection(md, pattern) {
+  const lines = String(md || '').split('\n');
+  let start = -1;
+  let level = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const m = lines[i].match(/^(#{1,4})\s+(.*)$/);
+    if (m) {
+      if (start >= 0 && m[1].length <= level) return lines.slice(start + 1, i).join('\n').trim();
+      if (start < 0 && pattern.test(m[2])) { start = i; level = m[1].length; }
+    }
+  }
+  if (start >= 0) return lines.slice(start + 1).join('\n').trim();
+  return '';
+}
+
+function computePlanDiffSummary(prevText, nextText) {
+  if (!prevText || !nextText || prevText === nextText) return null;
+  const a = extractHeadingsAndBullets(prevText);
+  const b = extractHeadingsAndBullets(nextText);
+  const norm = s => s.toLowerCase().replace(/[^a-zçğıöşü0-9]+/gi, ' ').trim().slice(0, 64);
+  const aSet = new Set(a.bullets.map(norm));
+  const bSet = new Set(b.bullets.map(norm));
+  const aHeadSet = new Set(a.headings.map(norm));
+  const addedHeadings = b.headings.filter(h => !aHeadSet.has(norm(h))).slice(0, 6);
+  const addedBullets = b.bullets.filter(x => !aSet.has(norm(x))).slice(0, 10);
+  const removedBullets = a.bullets.filter(x => !bSet.has(norm(x))).slice(0, 6);
+  return { addedHeadings, addedBullets, removedBullets };
 }
 
 export function createCouncilController({ getState, api, apply, toast, errorMsg, isPage, onOpenChat }) {
@@ -150,16 +339,20 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
     selected: '',
     creating: false,
     historyOpen: false,
+    expandedHistory: new Set(),
     rightOpen: true,
     rightTab: 'status', // 'status' | 'context'
     ctxParticipantId: '',
-    feedTab: 'shared', // 'shared' | 'compare' | 'consensus'
+    feedTab: 'chat', // 'chat' | 'shared' | 'compare' | 'consensus'
+    deckPreset: 'balanced', // 'stage' | 'balanced' | 'reading'
+    bubblesVisible: true,
+    composerExpanded: false,
     focusedId: '',
     cameraMode: 'director',
     modalOpen: false,
-    transferDrawer: '', // '' | 'normal' | 'agent' | 'team' | 'project' | 'antigravity' | 'warp' | 'katmanTerm' | 'claude' | 'codex'
+    transferDrawer: '',
     busy: false,
-    deckHeight: 330,
+    deckHeight: 410,
     draft: {
       selected: [],
       configs: {
@@ -171,7 +364,9 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
       moderatorEngine: '',
       protocol: 'parallel',
       gateAfterPlanning: false,
-      rounds: DEFAULT_ROUNDS,
+      roundMode: 'auto', // varsayılan: motorlar karar versin (uzlaşana kadar)
+      rounds: 'auto',
+      hooks: true,
       title: '',
       instruction: ''
     }
@@ -179,8 +374,10 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
 
   let hostEl = null;
   let scene3D = null;
+  let timerInterval = null;
   let lastSigs = {};
   let transferDataCache = {};
+  let latestAnchors = [];
 
   const list = s => (Array.isArray(s?.councils) ? s.councils : []).slice().sort((a, b) => (b.updated || 0) - (a.updated || 0));
   const isRunning = (s, id) => {
@@ -195,15 +392,72 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
     const avail = installedEngines(s);
     if (!ui.draft.selected.length) {
       ui.draft.selected = (avail.length >= 2 ? avail.slice(0, 3) : ENGINES.slice(0, 2));
-    } else {
-      // Kurulu olmayanları filtrele (eğer kurulu listesi yüklendiyse)
-      if (avail.length) {
-        ui.draft.selected = ui.draft.selected.filter(k => avail.includes(k));
-        if (!ui.draft.selected.length) ui.draft.selected = avail.slice(0, 3);
-      }
+    } else if (avail.length) {
+      ui.draft.selected = ui.draft.selected.filter(k => avail.includes(k));
+      if (!ui.draft.selected.length) ui.draft.selected = avail.slice(0, 3);
     }
     if (!ui.draft.moderatorEngine || !ui.draft.selected.includes(ui.draft.moderatorEngine)) {
       ui.draft.moderatorEngine = ui.draft.selected[0] || '';
+    }
+  }
+
+  function tickTimers() {
+    if (!hostEl) return;
+    const now = Date.now();
+    hostEl.querySelectorAll('[data-cn-timer-since]').forEach(el => {
+      const since = Number(el.dataset.cnTimerSince) || 0;
+      if (!since) return;
+      const base = Number(el.dataset.cnTimerBase) || 0;
+      const total = base + Math.max(0, now - since);
+      const next = el.dataset.cnTimerFmt === 'clock' ? durationClock(total) : durationText(total);
+      if (el.textContent !== next) el.textContent = next;
+    });
+  }
+
+  function applyBubblePositions(anchors) {
+    latestAnchors = anchors || [];
+    if (!hostEl || !ui.bubblesVisible) return;
+    const layer = hostEl.querySelector('#cnBubblesLayer');
+    if (!layer) return;
+    const items = [...layer.querySelectorAll('.cn-bubble')];
+    if (!items.length) return;
+
+    // Ekran genişliğine göre çakışmayı önleyen konumlandırma
+    const placed = [];
+    for (const el of items) {
+      const pid = el.dataset.pid;
+      const anc = latestAnchors.find(a => a.id === pid);
+      if (!anc || !anc.visible || anc.width < 260 || anc.height < 140) {
+        el.style.opacity = '0';
+        el.style.pointerEvents = 'none';
+        continue;
+      }
+      const bw = Math.min(230, Math.max(168, Math.floor(anc.width * 0.25)));
+      el.style.width = `${bw}px`;
+      const bh = el.offsetHeight || 74;
+      const side = anc.side;
+      let tx = side === 'left' ? (anc.x - bw - 26) : (anc.x + 26);
+      // Eğer kenara çok yakınsa robotun üst/iç tarafına kaydır
+      if (tx < 12) tx = Math.min(anc.width - bw - 12, anc.x + 24);
+      if (tx + bw > anc.width - 12) tx = Math.max(12, anc.x - bw - 24);
+      let ty = Math.max(46, Math.min(anc.height - bh - 92, anc.y - bh * 0.55));
+
+      // Diğer balonlarla üst üste binmeyi önle
+      for (const prev of placed) {
+        const overlapX = Math.abs((tx + bw / 2) - (prev.x + prev.w / 2)) < (bw + prev.w) * 0.48;
+        const overlapY = Math.abs((ty + bh / 2) - (prev.y + prev.h / 2)) < (bh + prev.h) * 0.52;
+        if (overlapX && overlapY) {
+          ty = Math.max(46, prev.y - bh - 8);
+          if (ty <= 48) ty = Math.min(anc.height - bh - 92, prev.y + prev.h + 8);
+        }
+      }
+      placed.push({ x: tx, y: ty, w: bw, h: bh });
+      const tailSide = (tx + bw / 2) < anc.x ? 'is-tail-right' : 'is-tail-left';
+      el.classList.toggle('is-tail-right', tailSide === 'is-tail-right');
+      el.classList.toggle('is-tail-left', tailSide === 'is-tail-left');
+      el.style.opacity = '1';
+      el.style.pointerEvents = 'auto';
+      el.style.transform = `translate3d(${Math.round(tx)}px, ${Math.round(ty)}px, 0)`;
     }
   }
 
@@ -211,7 +465,7 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
     return `<div class="cn-studio" id="cnStudio">
       <header class="cn-topbar">
         <div class="cn-topbar-left">
-          <button type="button" class="cn-icon-pill" data-cn="toggleHistory" id="cnHistoryBtn" title="Konsey geçmişi">
+          <button type="button" class="cn-icon-pill" data-cn="toggleHistory" id="cnHistoryBtn" title="Konsey geçmişi ve motor çalışma dalları">
             ${icon('clock')}<span>Oturumlar</span><em class="cn-count-pill mono" id="cnHistoryCount">0</em>
           </button>
           <div class="cn-title-wrap">
@@ -219,6 +473,8 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
               <span class="cn-eyebrow-tag">KOLEKTİF ZİHİN SENTEZİ</span>
               <span class="cn-sep">/</span>
               <span class="cn-phase-tag mono" id="cnHeaderPhase">Kurulum</span>
+              <span class="cn-sep" id="cnHeaderDurSep" hidden>·</span>
+              <span class="cn-header-dur" id="cnHeaderDur"></span>
             </div>
             <h1 class="cn-session-title" id="cnHeaderTitle">Zihin Konseyi</h1>
           </div>
@@ -231,7 +487,7 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
           <div class="cn-history-head">
             <div>
               <strong>Konsey Arşivi</strong>
-              <small>Önceki çoklu beyin oturumları</small>
+              <small>Oturumlar, motor dalları ve çalışma süreleri</small>
             </div>
             <button type="button" class="icon-btn" data-cn="toggleHistory" title="Kapat">${icon('x')}</button>
           </div>
@@ -248,11 +504,15 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
                   <div class="cn-glass-pill cn-live-badge" id="cnStagePhasePill">
                     <i class="cn-dot" id="cnStageDot"></i>
                     <span class="mono" id="cnStagePhaseText">KONSEY HAZIR</span>
+                    <span class="cn-hud-timer" id="cnStageTimer"></span>
                   </div>
                   <div class="cn-agent-pills" id="cnStageAgentPills"></div>
                 </div>
 
                 <div class="cn-hud-tr">
+                  <button type="button" class="cn-glass-btn is-active" id="cnBubblesToggle" data-cn="toggleBubbles" title="Robotların yanındaki canlı durum balonlarını aç/kapat">
+                    ${icon('message-circle')}<span>Balonlar</span>
+                  </button>
                   <div class="cn-cam-bar" role="group" aria-label="Kamera açıları">
                     <button type="button" class="cn-cam-btn is-active" data-cn="cam" data-cam="director">Yönetmen</button>
                     <button type="button" class="cn-cam-btn" data-cn="cam" data-cam="front">Karşıdan</button>
@@ -261,15 +521,11 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
                   </div>
                 </div>
 
-                <div class="cn-subtitle" id="cnSubtitle" hidden>
-                  <div class="cn-subtitle-head">
-                    <span class="cn-sub-who"><i class="cn-sub-dot" id="cnSubDot"></i><strong id="cnSubName"></strong><span class="cn-sub-tag mono" id="cnSubTag"></span></span>
-                    <span class="cn-wave" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-                  </div>
-                  <p id="cnSubText"></p>
-                </div>
+                <div class="cn-bubbles-layer" id="cnBubblesLayer"></div>
 
-                <div class="cn-hud-bl">
+                <div class="cn-live-dock" id="cnLiveDock" hidden></div>
+
+                <div class="cn-hud-bl" id="cnHudHint">
                   <span>Sürükle: Çevir</span>
                   <span>·</span>
                   <span>Tekerlek: Yakınlaş</span>
@@ -281,7 +537,7 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
                   <div class="cn-gate-card">
                     <div class="cn-gate-ico">${icon('circle-check')}</div>
                     <div class="cn-gate-copy">
-                      <strong>Tüm motorlar bireysel planlarını tamamladı</strong>
+                      <strong>İlk planlar tamamlandı</strong>
                       <small>Motorların üstüne tıklayıp bireysel analizleri inceleyebilir veya ortak tartışmayı başlatabilirsin.</small>
                     </div>
                     <button type="button" class="primary cn-gate-btn" data-cn="proceed">
@@ -301,24 +557,35 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
               </aside>
             </div>
 
-            <div class="cn-deck-resizer" id="cnDeckResizer" title="Sahne yüksekliğini ayarla"></div>
+            <div class="cn-deck-resizer" id="cnDeckResizer" title="Sahne ve tartışma alanı yüksekliğini sürükleyerek ayarla">
+              <span class="cn-resizer-grip"></span>
+            </div>
 
             <div class="cn-deck" id="cnDeck">
               <div class="cn-deck-bar">
                 <div class="cn-feed-tabs" role="tablist" aria-label="Konsey görünümleri">
-                  <button type="button" role="tab" class="cn-feed-tab is-active" data-cn="feedTab" data-tab="shared">Ortak Konsey Masası</button>
-                  <button type="button" role="tab" class="cn-feed-tab" data-cn="feedTab" data-tab="compare">Plan Karşılaştırma Matrisi</button>
-                  <button type="button" role="tab" class="cn-feed-tab" data-cn="feedTab" data-tab="consensus">Nihai Plan <i class="cn-plan-dot" id="cnPlanDot" hidden></i></button>
+                  <button type="button" role="tab" class="cn-feed-tab is-active" data-cn="feedTab" data-tab="chat">${icon('messages-square')}<span>Ortak Tartışma Sohbeti</span></button>
+                  <button type="button" role="tab" class="cn-feed-tab" data-cn="feedTab" data-tab="shared">${icon('layers')}<span>Tüm Akış</span></button>
+                  <button type="button" role="tab" class="cn-feed-tab" data-cn="feedTab" data-tab="compare">${icon('git-compare')}<span>Plan Birleşimi & Matris</span></button>
+                  <button type="button" role="tab" class="cn-feed-tab" data-cn="feedTab" data-tab="consensus">${icon('file-check-2')}<span>Nihai Plan</span><i class="cn-plan-dot" id="cnPlanDot" hidden></i></button>
                 </div>
-                <div class="cn-deck-meta mono" id="cnDeckMeta"></div>
+                <div class="cn-deck-right">
+                  <div class="cn-deck-meta mono" id="cnDeckMeta"></div>
+                  <div class="cn-layout-pills" role="group" aria-label="Alan boyutu">
+                    <button type="button" class="cn-lay-btn" data-cn="deckPreset" data-preset="stage" title="3B Sahneyi büyüt">Sahne</button>
+                    <button type="button" class="cn-lay-btn is-active" data-cn="deckPreset" data-preset="balanced" title="Dengeli görünüm">Dengeli</button>
+                    <button type="button" class="cn-lay-btn" data-cn="deckPreset" data-preset="reading" title="Okuma ve tartışma alanını genişlet">Geniş Okuma</button>
+                  </div>
+                </div>
               </div>
 
-              <div class="cn-feed-pane" id="cnFeedShared"></div>
+              <div class="cn-feed-pane" id="cnFeedChat"></div>
+              <div class="cn-feed-pane" id="cnFeedShared" hidden></div>
               <div class="cn-feed-pane" id="cnFeedCompare" hidden></div>
               <div class="cn-feed-pane" id="cnFeedConsensus" hidden></div>
 
               <div class="cn-prompt-bar" id="cnPromptBar">
-                <div class="cn-composer-box">
+                <div class="cn-composer-box" id="cnComposerBox">
                   <div class="cn-composer-scope" id="cnComposerScope"></div>
                   <textarea id="cnPromptInput" rows="2" maxlength="12000" placeholder="Ne yapmak istediğini, hedeflerini, kısıtlarını ve vizyonunu anlat... (Enter: başlat, Shift+Enter: yeni satır)"></textarea>
                   <div class="cn-composer-foot">
@@ -408,8 +675,12 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
       </div>`;
     }).join('');
 
-    const roundOpts = Array.from({ length: MAX_ROUNDS }, (_, i) => i + 1)
-      .map(n => `<option value="${n}" ${n === d.rounds ? 'selected' : ''}>${n} tartışma turu</option>`).join('');
+    const isAutoRounds = d.rounds === 'auto' || d.roundMode === 'auto';
+    const roundOpts = [
+      `<option value="auto" ${isAutoRounds ? 'selected' : ''}>Motorlar karar versin · Uzlaşana kadar (önerilen)</option>`,
+      ...Array.from({ length: MAX_ROUNDS }, (_, i) => i + 1)
+        .map(n => `<option value="${n}" ${!isAutoRounds && Number(d.rounds) === n ? 'selected' : ''}>En fazla ${n} sabit tartışma turu</option>`)
+    ].join('');
 
     const installWarn = avail.length < MIN_PARTICIPANTS
       ? `<div class="cn-warn-banner">${icon('triangle-alert')}<span>Zihin Konseyi için en az ${MIN_PARTICIPANTS} kurulu motor gerekir. Araçlar bölümünden en az iki motoru kurup bağlayın.</span></div>`
@@ -418,9 +689,9 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
     return `<div class="cn-setup-inner">
       <div class="cn-hero-card">
         <div class="cn-hero-copy">
-          <div class="cn-hero-tag"><i class="cn-dot"></i>KODLAMA YOK · SAF STRATEJİ, MİMARİ VE DERİN SENTEZ</div>
+          <div class="cn-hero-tag"><i class="cn-dot"></i>KODLAMA YOK · PROJE TABANLI DOĞRULAMA · DERİN SENTEZ</div>
           <h2>Zihin Konseyini Oluştur</h2>
-          <p>En az <b>2 yapay zekâ motorunu</b> aynı toplantı masasına oturt. Her motor mevcut projeyi salt okunur inceleyip kendi derin planını çıkarır, ardından masada birbirlerinin planlarını tartışıp itirazlarla tek bir <b>Nihai Büyük Plan</b> sentezler.</p>
+          <p>En az <b>2 yapay zekâ motorunu</b> aynı toplantı masasına oturt. Her motor projeyi salt okunur tarayarak kendi planını çıkarır, ardından ortak tartışmada birbirinin iddialarını koddan doğrulayıp gerçek uzlaşmayla <b>sürümlü Nihai Büyük Plan</b> sentezler.</p>
         </div>
         <div class="cn-hero-stat">
           <span class="cn-hero-stat-lbl">Seçilen Motorlar</span>
@@ -447,14 +718,14 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
               <input type="radio" name="cnProto" value="parallel" ${d.protocol === 'parallel' ? 'checked' : ''}>
               <div>
                 <strong>Mod 1 · Bağımsız Planlar → Birleştirme → Sıralı Tartışma</strong>
-                <small>Her motor önce kendi bağımsız planını çıkarır (kod yazma yok). Planlar tek Markdown taslakta birleştirilir; ardından motorlar sırayla birbirini değerlendirip kesin ortak plana ulaşır.</small>
+                <small>Her motor önce projeyi tarayıp bağımsız planını çıkarır. Planlar birleştirilir; ardından motorlar sırayla birbirini koddan doğrulayarak tartışır ve hangi maddenin hangi plandan alındığını göstererek tek nihai plana ulaşır.</small>
               </div>
             </label>
             <label class="cn-proto-card${d.protocol === 'leader' ? ' is-active' : ''}" data-cn="setProtocol" data-protocol="leader">
               <input type="radio" name="cnProto" value="leader" ${d.protocol === 'leader' ? 'checked' : ''}>
               <div>
-                <strong>Mod 2 · Ana Beyin Planı → Sıralı Tek Tek Danışma → Birleşik Revizyon</strong>
-                <small>Seçilen Ana Beyin (Lider) kapsamlı planı çıkarır; diğer motorlara sırayla danışıp her birinin maddelerini tek potada birleştirerek tüm motorlar onaylayana dek planı günceller.</small>
+                <strong>Mod 2 · Ana Beyin Planı → Sıralı Danışma → Sürümlü Revizyon</strong>
+                <small>Seçilen Ana Beyin (Lider) v1 taslağını çıkarır; diğer motorlara sırayla danışır, tüm maddeleri tek potada birleştirip v2, v3… olarak günceller. Plan ancak gerçek onaydan geçince nihai sürüm olur.</small>
               </div>
             </label>
           </div>
@@ -462,23 +733,29 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
             <input type="checkbox" data-cn-setup="gate" ${d.gateAfterPlanning ? 'checked' : ''}>
             <span>İlk planlar bitince onayım olmadan danışma/tartışma turuna geçme (Aşama kapısı)</span>
           </label>
+          <label class="cn-gate-toggle">
+            <input type="checkbox" data-cn-setup="hooks" ${d.hooks !== false ? 'checked' : ''}>
+            <span>Tasarruf hook’ları (rtk, context-mode) — kapatırsan motorlar ham kod çıktılarını eksiksiz görür</span>
+          </label>
         </div>
 
         <div class="cn-setup-box cn-setup-launch-box">
-          <div class="cn-setup-sec-head"><span>3. OTURUM ADI, TUR LİMİTİ VE KONSEY TALİMATI</span></div>
+          <div class="cn-setup-sec-head"><span>3. OTURUM ADI, TARTIŞMA SÜRECİ VE TALİMAT</span></div>
           <label class="cn-mini-field">
             <span>Oturum Başlığı (isteğe bağlı)</span>
             <input type="text" id="cnSetupTitle" data-cn-setup="title" maxlength="120" value="${esc(d.title)}" placeholder="Örn: Dağıtık Ödeme ve Kimlik Mimarisi...">
           </label>
           <label class="cn-mini-field">
-            <span>En Fazla Tartışma / Revizyon Turu (Sonsuz Döngü Sınırı)</span>
+            <span>Tartışma Turu Politikası</span>
             <select data-cn-setup="rounds">${roundOpts}</select>
           </label>
+          <p class="cn-setup-subhint">${isAutoRounds
+            ? 'Motorlar sabit tur kısıtı olmadan projeyi her turda tekrar tarayarak gerçek bir teknik uzlaşmaya ulaşana kadar tartışır. İstediğin an durdurabilirsin.'
+            : `Tartışma en fazla ${d.rounds} tur sürer; ardından moderatör kalan görüş ayrılıklarını not ederek nihai planı sentezler.`}</p>
           <label class="cn-mini-field">
             <span>Konsey Özel Talimatı (isteğe bağlı)</span>
-            <textarea id="cnSetupInst" data-cn-setup="instruction" rows="2" maxlength="4000" placeholder="Örn: Kesin bir sonuca varın, gereksiz uzatma yapmayın, mevcut test yapısını koruyun...">${esc(d.instruction || '')}</textarea>
+            <textarea id="cnSetupInst" data-cn-setup="instruction" rows="2" maxlength="4000" placeholder="Örn: Her kritik öneri için dosya yolu ve test senaryosu iste, mevcut akışı bozma...">${esc(d.instruction || '')}</textarea>
           </label>
-          <p class="cn-setup-note">Odayı açtığında motorlar 3B toplantı masasına oturur; ardından ne yapmak istediğini yazıp <b>Düşünmeye Başla</b> ile süreci başlatabilirsin.</p>
           <button type="button" class="primary cn-launch-btn" data-cn="launchRoom" ${canLaunch && !ui.busy ? '' : 'disabled'}>
             ${icon('zap')}
             <span>${count < MIN_PARTICIPANTS ? `En Az ${MIN_PARTICIPANTS} Motor Seçin (${count}/${MIN_PARTICIPANTS})` : `Zihin Konseyini Kur (${count} Motorla Odayı Aç)`}</span>
@@ -488,40 +765,330 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
     </div>`;
   }
 
+  // Sol Oturum Arşivi + Dallı Motor Ağacı (Görsel 1 · Kırmızı Çizim)
   function historyHtml(s) {
     const items = list(s);
     if (!items.length) return empty('Henüz konsey oturumu yok', 'Yeni konsey kurup en az 2 motorla düşünmeye başla.', 'brain-circuit');
     return items.map(c => {
       const running = isRunning(s, c.id);
-      const stats = computeStats(c);
+      const stats = computeStats(c, running);
       const active = !ui.creating && c.id === ui.selected;
-      const dots = (c.participants || []).map(p => `<span class="cn-hist-dot" style="background:${ENGINE_META[p.engine]?.color || '#d3ed94'}" title="${esc(p.name)}"></span>`).join('');
-      return `<div class="cn-hist-item${active ? ' is-active' : ''}" data-cn="selectCouncil" data-id="${esc(c.id)}">
-        <div class="cn-hist-top">
-          <strong title="${esc(c.title)}">${esc(c.title)}</strong>
-          ${running ? '<i class="cn-dot is-live"></i>' : `<span class="cn-hist-pct mono">%${stats.consensusPct}</span>`}
+      const expanded = active || running || ui.expandedHistory.has(c.id);
+      const dots = (c.participants || []).map(p => `<span class="cn-hist-dot${p.status === 'running' ? ' is-live' : ''}" style="background:${ENGINE_META[p.engine]?.color || '#d3ed94'}" title="${esc(p.name)}"></span>`).join('');
+      const badgeHtml = running
+        ? `<span class="cn-hist-badge is-live"><i class="cn-dot is-live"></i>Çalışıyor</span>`
+        : stats.badge
+          ? `<span class="cn-hist-badge ${stats.badge[1]}">${esc(stats.badge[0])}</span>`
+          : `<span class="cn-hist-badge">${esc(PHASES[c.phase] || c.phase)}</span>`;
+
+      const branchesHtml = expanded ? `<div class="cn-hist-branches">
+        ${(c.participants || []).map(p => {
+          const col = ENGINE_META[p.engine]?.color || '#d3ed94';
+          const info = humanSpeechFor(p, c);
+          const isMod = p.id === c.moderator;
+          const isFocused = active && ui.focusedId === p.id;
+          const pBase = participantDurationBase(p);
+          const pSince = p.status === 'running' && Number(p.startedAt) > 0 ? Number(p.startedAt) : 0;
+          const voteEntry = c.voteSummary?.byParticipant?.[p.id];
+          const voteBadge = voteEntry && VERDICTS[voteEntry.verdict]
+            ? `<span class="cn-branch-verdict ${VERDICTS[voteEntry.verdict][1]}">${esc(VERDICTS[voteEntry.verdict][0])}</span>`
+            : `<span class="cn-branch-state${p.status === 'running' ? ' is-live' : ''}">${esc(info.kindLabel)}</span>`;
+          return `<button type="button" class="cn-branch-item${p.status === 'running' ? ' is-running' : ''}${isFocused ? ' is-focused' : ''}" data-cn="selectBranch" data-id="${esc(c.id)}" data-pid="${esc(p.id)}" style="--eng-c:${col}">
+            <div class="cn-branch-top">
+              <span class="cn-branch-who">
+                <i class="cn-branch-dot"></i>
+                <strong>${esc(p.name)}</strong>
+                ${isMod ? `<em class="mono">${c.protocol === 'leader' ? 'LİDER' : 'MOD'}</em>` : ''}
+              </span>
+              ${timerSpan(pBase, pSince, { clock: false, cls: 'cn-branch-dur' })}
+            </div>
+            <div class="cn-branch-sub">
+              ${voteBadge}
+              <span class="cn-branch-copy">${esc(info.speech)}</span>
+            </div>
+          </button>`;
+        }).join('')}
+      </div>` : '';
+
+      return `<div class="cn-hist-group${active ? ' is-active' : ''}${running ? ' is-running' : ''}">
+        <div class="cn-hist-item${active ? ' is-active' : ''}" data-cn="selectCouncil" data-id="${esc(c.id)}">
+          <div class="cn-hist-top">
+            <button type="button" class="cn-hist-chevron" data-cn="toggleBranch" data-id="${esc(c.id)}" title="${expanded ? 'Motor dallarını gizle' : 'Motor dallarını göster'}">
+              ${icon(expanded ? 'chevron-down' : 'chevron-right')}
+            </button>
+            <strong title="${esc(c.title)}">${esc(c.title)}</strong>
+          </div>
+          <div class="cn-hist-row2">
+            ${badgeHtml}
+            ${timerSpan(stats.durBase, stats.durSince, { clock: false, cls: 'cn-hist-dur' })}
+          </div>
+          <div class="cn-hist-meta">
+            <span class="cn-hist-dots">${dots}</span>
+            <small>${esc(PHASES[c.phase] || c.phase)}${c.round ? ` · T${c.round}` : ''} · ${esc(stamp(c.updated || c.created))}</small>
+          </div>
+          ${!running ? `<button type="button" class="cn-hist-del" data-cn="deleteCouncil" data-id="${esc(c.id)}" title="Oturumu sil">${icon('trash-2')}</button>` : ''}
         </div>
-        <div class="cn-hist-meta">
-          <span class="cn-hist-dots">${dots}</span>
-          <small>${esc(PHASES[c.phase] || c.phase)} · ${esc(stamp(c.updated || c.created))}</small>
-        </div>
-        ${!running ? `<button type="button" class="cn-hist-del" data-cn="deleteCouncil" data-id="${esc(c.id)}" title="Oturumu sil">${icon('trash-2')}</button>` : ''}
+        ${branchesHtml}
       </div>`;
     }).join('');
+  }
+
+  // 3B Sahne Üstü Robot Yanı Yüzen Durum/Konuşma Balonları (Görsel 1 · 3 Numara Mavi Çizim)
+  function bubblesHtml(c) {
+    if (!c || !ui.bubblesVisible) return '';
+    const parts = c.participants || [];
+    if (!parts.length) return '';
+    return parts.map(p => {
+      const col = ENGINE_META[p.engine]?.color || '#d3ed94';
+      const info = humanSpeechFor(p, c);
+      const isRun = p.status === 'running';
+      const pBase = participantDurationBase(p);
+      const pSince = isRun && Number(p.startedAt) > 0 ? Number(p.startedAt) : 0;
+      const isMod = p.id === c.moderator;
+      const voteEntry = c.voteSummary?.byParticipant?.[p.id];
+      const tagText = isRun
+        ? info.kindLabel
+        : (voteEntry && VERDICTS[voteEntry.verdict] ? VERDICTS[voteEntry.verdict][0] : info.kindLabel);
+      const tagCls = isRun
+        ? 'is-live'
+        : (voteEntry && VERDICTS[voteEntry.verdict] ? VERDICTS[voteEntry.verdict][1] : '');
+      const shortCmd = info.cmd ? info.cmd.replace(/^Bash\s*·\s*/i, '').slice(0, 56) : '';
+      return `<button type="button" class="cn-bubble${isRun ? ' is-running' : ''}${ui.focusedId === p.id ? ' is-focused' : ''}" data-cn="focusAgent" data-id="${esc(p.id)}" data-pid="${esc(p.id)}" style="--eng-c:${col}">
+        <div class="cn-bubble-head">
+          <span class="cn-bubble-who"><i class="cn-bubble-dot"></i><strong>${esc(p.name)}</strong>${isMod ? `<em class="mono">${c.protocol === 'leader' ? 'L' : 'M'}</em>` : ''}</span>
+          <span class="cn-bubble-right">
+            ${timerSpan(pBase, pSince, { clock: true, cls: 'cn-bubble-dur' })}
+            <span class="cn-bubble-tag mono ${tagCls}">${esc(tagText)}</span>
+          </span>
+        </div>
+        <div class="cn-bubble-speech">${esc(info.speech)}</div>
+        ${shortCmd ? `<div class="cn-bubble-cmd mono">${esc(shortCmd)}</div>` : ''}
+        <span class="cn-bubble-tail" aria-hidden="true"></span>
+      </button>`;
+    }).join('');
+  }
+
+  // Sahne Altı Çoklu Motor Canlı Şeridi (Görsel 1 · 2 Numara + Görsel 3: Üstte Konuşma Metni, Altta Terminal Komutu)
+  function liveDockHtml(c) {
+    if (!c) return '';
+    const parts = c.participants || [];
+    if (!parts.length) return '';
+    const anyRunning = parts.some(p => p.status === 'running');
+    const isActivePhase = ACTIVE_PHASES.includes(c.phase);
+    if (!anyRunning && !isActivePhase && c.phase !== 'done') return '';
+
+    const modeTag = c.phase === 'planning'
+      ? (c.protocol === 'leader' ? 'ANA BEYİN PLANLAMA' : 'BİREYSEL PLANLAMA · EŞZAMANLI')
+      : c.phase === 'debate'
+        ? `ORTAK TARTIŞMA · SIRALI (TUR ${c.round || 1})`
+        : c.phase === 'synthesis'
+          ? `ORTAK SENTEZ · PLAN v${(Number(c.planVersion) || 0) + 1}`
+          : c.phase === 'approval'
+            ? `SON ONAY · PLAN v${c.planVersion || 1}`
+            : c.voteSummary?.summaryText?.toUpperCase() || 'OTURUM TAMAMLANDI';
+
+    const cards = parts.map(p => {
+      const col = ENGINE_META[p.engine]?.color || '#d3ed94';
+      const info = humanSpeechFor(p, c);
+      const isRun = p.status === 'running';
+      const pBase = participantDurationBase(p);
+      const pSince = isRun && Number(p.startedAt) > 0 ? Number(p.startedAt) : 0;
+      const voteEntry = c.voteSummary?.byParticipant?.[p.id];
+      const badgeText = isRun
+        ? info.kindLabel
+        : (voteEntry && VERDICTS[voteEntry.verdict] ? VERDICTS[voteEntry.verdict][0] : info.kindLabel);
+      const badgeCls = isRun ? 'is-live' : (voteEntry && VERDICTS[voteEntry.verdict] ? VERDICTS[voteEntry.verdict][1] : '');
+      return `<button type="button" class="cn-dock-card${isRun ? ' is-running' : ''}${ui.focusedId === p.id ? ' is-focused' : ''}" data-cn="focusAgent" data-id="${esc(p.id)}" style="--eng-c:${col}">
+        <div class="cn-dock-top">
+          <span class="cn-dock-who">
+            <i class="cn-dock-dot"></i>
+            <strong>${esc(p.name)}</strong>
+            <span class="cn-dock-tag mono ${badgeCls}">${esc(badgeText)}</span>
+          </span>
+          <span class="cn-dock-right">
+            ${timerSpan(pBase, pSince, { clock: true, cls: 'cn-dock-dur' })}
+            ${isRun ? '<span class="cn-wave" aria-hidden="true"><i></i><i></i><i></i><i></i></span>' : ''}
+          </span>
+        </div>
+        <p class="cn-dock-speech">${esc(info.speech)}</p>
+        ${info.cmd ? `<div class="cn-dock-cmd mono" title="${esc(info.cmd)}">${icon('terminal')}<span>${esc(info.cmd)}</span></div>` : ''}
+      </button>`;
+    }).join('');
+
+    return `<div class="cn-dock-shell" data-cols="${Math.min(4, Math.max(2, parts.length))}">
+      <div class="cn-dock-mode mono"><span>${esc(modeTag)}</span></div>
+      <div class="cn-dock-grid">${cards}</div>
+    </div>`;
+  }
+
+  // Sonuç & Oy Özeti Kartı (Tartışma bittiğini, kimin ne oy verdiğini kristal netliğinde gösterir)
+  function outcomeBannerHtml(c, stats) {
+    if (!c || c.phase !== 'done') return '';
+    const parts = c.participants || [];
+    const vs = stats.voteSummary;
+    const badge = stats.badge || OUTCOME_BADGES.legacy;
+    const mod = parts.find(p => p.id === c.moderator);
+    const chips = parts.map(p => {
+      const col = ENGINE_META[p.engine]?.color || '#d3ed94';
+      const v = vs?.byParticipant?.[p.id];
+      let lbl = p.id === c.moderator ? (c.protocol === 'leader' ? 'Ana Beyin' : 'Moderatör') : 'İnceleyici';
+      let cls = 'is-mod';
+      if (v && VERDICTS[v.verdict]) {
+        lbl = VERDICTS[v.verdict][0];
+        cls = VERDICTS[v.verdict][1];
+      } else if (p.status === 'failed') {
+        lbl = 'Hata verdi';
+        cls = 'is-failed';
+      }
+      return `<span class="cn-vote-chip ${cls}" style="--eng-c:${col}"><i></i><b>${esc(p.name)}</b><em>${esc(lbl)}</em></span>`;
+    }).join('');
+
+    return `<section class="cn-outcome-card ${badge[1]}">
+      <div class="cn-outcome-top">
+        <div class="cn-outcome-title">
+          <span class="cn-verdict ${badge[1]}">${esc(badge[0])}</span>
+          <strong>${c.finalVersion ? `Plan v${c.finalVersion} tamamlandı` : 'Konsey tamamlandı'}</strong>
+          <span class="cn-outcome-sub">${esc(stats.statusHeadline)} · Toplam süre: ${durationText(stats.durBase)}</span>
+        </div>
+        <div class="cn-outcome-actions">
+          <button type="button" class="mini" data-cn="feedTab" data-tab="compare">${icon('git-compare')}<span>Birleşim Detayları</span></button>
+          ${c.finalPlan ? `<button type="button" class="primary mini" data-cn="feedTab" data-tab="consensus">${icon('file-check-2')}<span>Nihai Planı Gör</span></button>` : ''}
+        </div>
+      </div>
+      <div class="cn-vote-chips">${chips}${mod ? `<span class="cn-outcome-meta mono">${c.round || 0} tur · ${stats.totalTokens ? fmtTokens(stats.totalTokens) + ' token' : ''}</span>` : ''}</div>
+    </section>`;
+  }
+
+  // Görsel 4 — Karşılıklı Ortak Tartışma Sohbeti (WhatsApp/Slack benzeri sol-sağ mesajlaşma balonu)
+  function debateChatHtml(s, c) {
+    if (!c) return '';
+    const running = isMainRunning(s, c.id);
+    const stats = computeStats(c, running);
+    const parts = c.participants || [];
+    if (!c.topic && !(c.messages || []).length) {
+      return `<div class="cn-welcome">
+        <div class="cn-welcome-eyebrow mono">TOPLANTI ODASI HAZIR · ${parts.length} MOTOR MASADA</div>
+        <h3>Büyük fikrini veya sistem gereksinimlerini masaya koy</h3>
+        <p>Motorlar önce projeyi salt okunur tarayıp bağımsız planlarını çıkaracak, ardından burada karşılıklı mesajlaşıyor gibi konuşup gerçek uzlaşmaya varacak.</p>
+        <div class="cn-starters">
+          ${SAMPLE_PROMPTS.map(sp => `<button type="button" class="cn-starter-btn" data-cn="fillStarter" data-starter="${esc(sp.id)}">${icon('sparkles')}<span>${esc(sp.label)}</span></button>`).join('')}
+        </div>
+      </div>`;
+    }
+
+    // Motorları sol/sağ taraflara yerleştir: Moderatör/1. motor sola, 2. motor sağa, 3. sola, 4. sağa
+    const sideOf = pid => {
+      const idx = parts.findIndex(p => p.id === pid);
+      return idx % 2 === 1 ? 'right' : 'left';
+    };
+
+    const topicBanner = c.topic ? `<div class="cn-chat-topic">
+      <div class="cn-chat-topic-head">
+        <span>${icon('compass')}<strong>Konsey Gündemi</strong></span>
+        <span class="cn-badge mono">${c.protocol === 'leader' ? 'Ana Beyin Lider' : 'Paralel + Sıralı Sentez'} · ${c.roundMode === 'auto' ? 'Otonom Tur' : `Maks ${c.maxRounds} Tur`}</span>
+      </div>
+      <div class="cn-chat-topic-body">${formatRichReport(c.topic)}</div>
+    </div>` : '';
+
+    const items = [];
+    let lastStageKey = '';
+    for (const m of c.messages || []) {
+      if (m.kind === 'system') {
+        items.push(`<div class="cn-chat-divider"><span>${esc(m.text)}</span><time class="mono">${esc(stamp(m.time))}</time></div>`);
+        continue;
+      }
+      const stageKey = `${m.kind}:${m.round || 0}`;
+      if (stageKey !== lastStageKey && m.kind !== 'user') {
+        lastStageKey = stageKey;
+        const stageLabel = m.kind === 'plan'
+          ? (c.protocol === 'leader' ? 'Ana Beyin İlk Planı (v1)' : 'Bireysel Bağımsız Planlar')
+          : m.kind === 'review'
+            ? `Ortak Tartışma · ${m.round}. Tur`
+            : m.kind === 'final'
+              ? `Ortak Nihai Plan Sentezi${m.planVersion ? ` (v${m.planVersion})` : ''}`
+              : `Son Onay Oylaması${m.planVersion ? ` (v${m.planVersion})` : ''}`;
+        items.push(`<div class="cn-chat-stage mono"><i></i><span>${esc(stageLabel)}</span><i></i></div>`);
+      }
+
+      if (m.kind === 'user') {
+        items.push(`<div class="cn-chat-row is-user">
+          <div class="cn-chat-bubble is-user">
+            <header><strong>Sen (Yönlendirme)</strong><time class="mono">${esc(stamp(m.time))}</time></header>
+            <div class="cn-msg-body">${formatRichReport(m.text)}</div>
+          </div>
+        </div>`);
+        continue;
+      }
+
+      const who = parts.find(p => p.id === m.by);
+      const col = who ? (ENGINE_META[who.engine]?.color || '#d3ed94') : '#d3ed94';
+      const side = sideOf(m.by);
+      const verdict = m.verdict && VERDICTS[m.verdict] ? VERDICTS[m.verdict] : null;
+      const isLongPlan = m.kind === 'plan' || m.kind === 'final';
+      const dur = m.durationMs ? `<span class="cn-chat-dur mono">${durationText(m.durationMs)}</span>` : '';
+      const verTag = m.planVersion ? `<span class="cn-badge mono">v${m.planVersion}</span>` : '';
+      const clarifyTag = m.isClarify ? `<span class="cn-badge mono">Karar netleştirme</span>` : '';
+
+      items.push(`<div class="cn-chat-row is-${side}">
+        <button type="button" class="cn-chat-avatar" data-cn="focusAgent" data-id="${esc(m.by)}" style="--eng-c:${col}" title="${esc(who?.name || 'Motor')} · Özel zihni aç">
+          ${who ? mark(who.engine) : icon('bot')}
+        </button>
+        <article class="cn-chat-bubble is-${side} is-${esc(m.kind)}" style="--eng-c:${col}">
+          <header>
+            <button type="button" class="cn-chat-author" data-cn="focusAgent" data-id="${esc(m.by)}">${esc(who?.name || 'Motor')}</button>
+            <span class="cn-badge mono">${esc(KINDS[m.kind] || m.kind)}${m.round ? ' · T' + m.round : ''}</span>
+            ${verTag}${clarifyTag}
+            ${verdict ? `<span class="cn-verdict ${verdict[1]}">${esc(verdict[0])}</span>` : ''}
+            ${dur}
+            <time class="mono">${esc(stamp(m.time))}</time>
+          </header>
+          <div class="cn-msg-body${isLongPlan ? ' is-plan-body' : ''}">${formatRichReport(m.text)}</div>
+        </article>
+      </div>`);
+    }
+
+    // Canlı yazan/konuşan motorların sohbet balonları (kelime kelime canlı akış + altta terminal izi)
+    const liveBubbles = parts.filter(p => p.status === 'running').map(p => {
+      const col = ENGINE_META[p.engine]?.color || '#d3ed94';
+      const side = sideOf(p.id);
+      const info = humanSpeechFor(p, c);
+      const pBase = participantDurationBase(p);
+      const pSince = Number(p.startedAt) > 0 ? Number(p.startedAt) : Date.now();
+      const recentSteps = (p.steps || []).filter(st => st.type === 'tool').slice(-6);
+      return `<div class="cn-chat-row is-${side} is-live-row">
+        <button type="button" class="cn-chat-avatar is-live" data-cn="focusAgent" data-id="${esc(p.id)}" style="--eng-c:${col}">
+          ${mark(p.engine)}
+        </button>
+        <div class="cn-chat-bubble is-${side} is-live-bubble" style="--eng-c:${col}">
+          <header>
+            <button type="button" class="cn-chat-author" data-cn="focusAgent" data-id="${esc(p.id)}">${esc(p.name)}</button>
+            <span class="cn-badge mono is-live">${esc(info.kindLabel)}</span>
+            ${timerSpan(pBase, pSince, { clock: true, cls: 'cn-chat-dur' })}
+            <span class="cn-wave" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+          </header>
+          <div class="cn-live-speech-body">${esc(info.speech)}</div>
+          ${info.cmd ? `<div class="cn-live-cmd-line mono">${icon('terminal')}<span>${esc(info.cmd)}</span></div>` : ''}
+          ${recentSteps.length > 1 ? `<details class="cn-chat-trace">
+            <summary class="mono">İnceleme izi (${recentSteps.length} adım)</summary>
+            <div class="cn-chat-trace-list">${recentSteps.map(st => `<div class="mono"><span>${esc(st.human || st.detail || st.title)}</span></div>`).join('')}</div>
+          </details>` : ''}
+        </div>
+      </div>`;
+    }).join('');
+
+    const outcomeCard = outcomeBannerHtml(c, stats);
+    const errBanner = c.error && !running
+      ? `<div class="cn-warn-banner">${icon('triangle-alert')}<span>${esc(c.error)}</span></div>` : '';
+
+    return `<div class="cn-chat-thread">${topicBanner}${items.join('')}${liveBubbles}${outcomeCard}${errBanner}</div>`;
   }
 
   function sharedFeedHtml(s, c) {
     if (!c) return '';
     const running = isMainRunning(s, c.id);
+    const stats = computeStats(c, running);
     if (!c.topic && !(c.messages || []).length) {
-      return `<div class="cn-welcome">
-        <div class="cn-welcome-eyebrow mono">TOPLANTI ODASI HAZIR · ${(c.participants || []).length} MOTOR MASADA</div>
-        <h3>Büyük fikrini veya sistem gereksinimlerini masaya koy</h3>
-        <p>Seçtiğin motorlar bu projeyi salt okunur inceleyip önce kendi bireysel planlarını çıkaracak, ardından masada tartışıp eleştirerek ortak nihai planı üretecek.</p>
-        <div class="cn-starters">
-          ${SAMPLE_PROMPTS.map(sp => `<button type="button" class="cn-starter-btn" data-cn="fillStarter" data-starter="${esc(sp.id)}">${icon('sparkles')}<span>${esc(sp.label)}</span></button>`).join('')}
-        </div>
-      </div>`;
+      return debateChatHtml(s, c);
     }
 
     const topicCard = c.topic ? `<article class="cn-msg is-topic">
@@ -549,7 +1116,7 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
       return `<article class="cn-msg is-${esc(m.kind)}" style="--msg-c:${color}">
         <header>
           ${authorHtml}
-          <span class="cn-badge mono">${esc(KINDS[m.kind] || m.kind)}${m.round ? ' · Tur ' + m.round : ''}</span>
+          <span class="cn-badge mono">${esc(KINDS[m.kind] || m.kind)}${m.round ? ' · Tur ' + m.round : ''}${m.planVersion ? ' · v' + m.planVersion : ''}</span>
           ${verdictPill}
           ${dur}
           <time class="mono">${esc(stamp(m.time))}</time>
@@ -560,13 +1127,15 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
 
     const liveCards = (c.participants || []).filter(p => p.status === 'running').map(p => {
       const col = ENGINE_META[p.engine]?.color || '#d3ed94';
-      const txt = p.liveStatus?.text || 'Proje inceleniyor ve düşünülüyor...';
-      const kind = p.liveStatus?.kind || 'düşünüyor';
+      const info = humanSpeechFor(p, c);
+      const pBase = participantDurationBase(p);
+      const pSince = Number(p.startedAt) > 0 ? Number(p.startedAt) : Date.now();
       return `<div class="cn-live-card" data-cn="focusAgent" data-id="${esc(p.id)}" style="--msg-c:${col}">
         ${mark(p.engine)}
         <div class="cn-live-copy">
-          <div class="cn-live-top"><strong>${esc(p.name)}</strong><span class="cn-badge mono">${esc(kind)}</span></div>
-          <small>${esc(txt)}</small>
+          <div class="cn-live-top"><strong>${esc(p.name)}</strong><span class="cn-badge mono">${esc(info.kindLabel)}</span>${timerSpan(pBase, pSince, { clock: true, cls: 'cn-msg-dur' })}</div>
+          <p class="cn-live-human">${esc(info.speech)}</p>
+          ${info.cmd ? `<small class="mono">${esc(info.cmd)}</small>` : ''}
         </div>
         <span class="cn-wave" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
       </div>`;
@@ -575,49 +1144,139 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
     const errBanner = c.error && !running
       ? `<div class="cn-warn-banner">${icon('triangle-alert')}<span>${esc(c.error)}</span></div>` : '';
 
-    return `<div class="cn-thread">${topicCard}${msgCards}${liveCards}${errBanner}</div>`;
+    return `<div class="cn-thread">${topicCard}${msgCards}${liveCards}${outcomeBannerHtml(c, stats)}${errBanner}</div>`;
   }
 
+  // Plan Birleşimi, Sürüm Evrimi ve Kaynak İzlenebilirliği Matrisi
   function compareMatrixHtml(c) {
     if (!c) return '';
     const parts = c.participants || [];
     const latestPlanBy = new Map();
-    const latestReviewBy = new Map();
+    const reviewsBy = new Map();
     for (const m of c.messages || []) {
       if (m.kind === 'plan' && m.by) latestPlanBy.set(m.by, m);
-      if ((m.kind === 'review' || m.kind === 'approval') && m.by) latestReviewBy.set(m.by, m);
+      if ((m.kind === 'review' || m.kind === 'approval') && m.by) {
+        if (!reviewsBy.has(m.by)) reviewsBy.set(m.by, []);
+        reviewsBy.get(m.by).push(m);
+      }
     }
-    if (!latestPlanBy.size) {
-      return empty('Karşılaştırma verisi henüz yok', 'Motorlar bireysel planlarını tamamladığında yan yana karşılaştırma kartları burada açılacak.', 'git-compare');
+
+    const snapshots = Array.isArray(c.planSnapshots) ? c.planSnapshots : [];
+    const activePlanText = c.finalPlan || c.draftPlan || '';
+    const mergeSection = extractSection(activePlanText, /birleştirme|kaynak izlenebilir|revizyon özeti|kapsam ve kararlar/i);
+    const diffSummary = computePlanDiffSummary(
+      c.previousPlan || (snapshots.length >= 2 ? snapshots[snapshots.length - 2].text : (c.protocol === 'leader' ? latestPlanBy.get(c.moderator)?.text : '')),
+      activePlanText
+    );
+
+    if (!latestPlanBy.size && !snapshots.length && !activePlanText) {
+      return empty('Karşılaştırma ve birleşim verisi henüz yok', 'Motorlar ilk planlarını tamamladığında bireysel planlar, sürüm evrimi ve hangi maddenin hangi motordan eklendiği burada görünecek.', 'git-compare');
     }
-    return `<div class="cn-compare-grid">${parts.map(p => {
-      const plan = latestPlanBy.get(p.id);
-      const rev = latestReviewBy.get(p.id);
-      const col = ENGINE_META[p.engine]?.color || '#d3ed94';
-      const verdict = rev?.verdict ? VERDICTS[rev.verdict] : null;
-      return `<article class="cn-compare-card" style="--eng-c:${col}">
-        <header>
-          <div class="cn-compare-who">
-            ${mark(p.engine)}
-            <div>
-              <strong>${esc(p.name)}</strong>
-              <small class="mono">${esc(p.model || 'Varsayılan')}${p.effort ? ' · ' + esc(p.effort) : ''}</small>
-            </div>
+
+    // 1. Sürüm Evrimi & Kaynak İzlenebilirliği Özeti
+    const versionCards = snapshots.length ? `<div class="cn-ev-timeline">
+      ${snapshots.map(snap => {
+        const vote = c.votes?.[`v${snap.version}`];
+        const vBadge = vote ? (OUTCOME_BADGES[vote.outcome] || OUTCOME_BADGES.legacy) : null;
+        const isFinal = c.finalVersion === snap.version && Boolean(c.finalPlan);
+        return `<div class="cn-ev-node${isFinal ? ' is-final' : ''}">
+          <div class="cn-ev-head">
+            <span class="cn-badge mono">Plan v${snap.version}${isFinal ? ' · NİHAİ' : ' · TASLAK'}</span>
+            <strong>${esc(snap.byName || 'Konsey')}</strong>
+            ${vBadge ? `<span class="cn-verdict ${vBadge[1]}">${esc(vBadge[0])}</span>` : ''}
+            <time class="mono">${esc(stamp(snap.at))}</time>
           </div>
-          ${verdict ? `<span class="cn-verdict ${verdict[1]}">${esc(verdict[0])}</span>` : `<span class="cn-badge mono">${esc(PARTICIPANT_STATUS[p.status] || p.status)}</span>`}
-        </header>
-        <div class="cn-compare-body">
-          ${plan ? formatRichReport(plan.text) : `<p class="muted">Plan henüz hazırlanmadı.</p>`}
+          ${snap.summary ? `<p>${esc(snap.summary)}</p>` : ''}
+          ${vote ? `<div class="cn-ev-votes mono">${esc(vote.summaryText)}</div>` : ''}
+        </div>`;
+      }).join('')}
+    </div>` : '';
+
+    // 2. Motor Bazlı Katkı / İtiraz / Kabul Özeti (Mod 1 & Mod 2 için)
+    const contribCards = parts.map(p => {
+      const col = ENGINE_META[p.engine]?.color || '#d3ed94';
+      const revs = reviewsBy.get(p.id) || [];
+      const lastRev = revs.at(-1);
+      const planMsg = latestPlanBy.get(p.id);
+      const planHeadings = planMsg ? extractHeadingsAndBullets(planMsg.text).headings.slice(0, 4) : [];
+      const revBullets = lastRev ? extractHeadingsAndBullets(lastRev.text).bullets.slice(0, 3) : [];
+      const finalVote = c.voteSummary?.byParticipant?.[p.id];
+      const vBadge = finalVote && VERDICTS[finalVote.verdict]
+        ? VERDICTS[finalVote.verdict]
+        : (lastRev?.verdict && VERDICTS[lastRev.verdict] ? VERDICTS[lastRev.verdict] : null);
+      return `<div class="cn-contrib-card" style="--eng-c:${col}">
+        <div class="cn-contrib-top">
+          <span class="cn-contrib-who">${mark(p.engine)}<strong>${esc(p.name)}</strong>${p.id === c.moderator ? `<em class="mono">${c.protocol === 'leader' ? 'LİDER' : 'MOD'}</em>` : ''}</span>
+          ${vBadge ? `<span class="cn-verdict ${vBadge[1]}">${esc(vBadge[0])}</span>` : `<span class="cn-badge mono">${esc(PARTICIPANT_STATUS[p.status] || p.status)}</span>`}
         </div>
-        <footer>
-          <span class="mono">${p.tokens ? fmtTokens(p.tokens) + ' token' : '—'}</span>
-          <button type="button" class="mini" data-cn="focusAgent" data-id="${esc(p.id)}">${icon('eye')}<span>Özel Zihni Aç</span></button>
-        </footer>
-      </article>`;
-    }).join('')}</div>`;
+        <div class="cn-contrib-meta mono">
+          <span>${p.turns || 0} tur</span>
+          <span>${durationText(participantElapsedMs(p))}</span>
+          <span>${p.tokens ? fmtTokens(p.tokens) + ' tok' : '0 tok'}</span>
+        </div>
+        ${planHeadings.length ? `<div class="cn-contrib-sec"><small>Öne çıkan plan başlıkları</small><div class="cn-chip-row">${planHeadings.map(h => `<span>${esc(h)}</span>`).join('')}</div></div>` : ''}
+        ${revBullets.length ? `<div class="cn-contrib-sec"><small>Tartışmada getirdiği kritik maddeler</small><ul>${revBullets.map(b => `<li>${esc(b.slice(0, 140))}</li>`).join('')}</ul></div>` : ''}
+      </div>`;
+    }).join('');
+
+    const diffHtml = diffSummary && (diffSummary.addedHeadings.length || diffSummary.addedBullets.length) ? `<section class="cn-merge-box">
+      <header>
+        <strong>${icon('git-merge')}<span>Son Revizyonda Eklenen & Güncellenen Maddeler</span></strong>
+        <span class="cn-badge mono">${c.protocol === 'leader' ? 'Ana Beyin Birleşimi' : 'Paralel Sentez Farkı'}</span>
+      </header>
+      ${diffSummary.addedHeadings.length ? `<div class="cn-chip-row">${diffSummary.addedHeadings.map(h => `<span class="is-add">+ ${esc(h)}</span>`).join('')}</div>` : ''}
+      ${diffSummary.addedBullets.length ? `<ul class="cn-diff-list">${diffSummary.addedBullets.map(b => `<li><b>+</b><span>${esc(b)}</span></li>`).join('')}</ul>` : ''}
+    </section>` : '';
+
+    const mergeNotesHtml = mergeSection ? `<section class="cn-merge-box is-highlight">
+      <header>
+        <strong>${icon('sparkles')}<span>Plan Birleştirme ve Karar İzlenebilirliği (Nihai Plandan)</span></strong>
+        <span class="cn-badge mono">${c.finalVersion ? `v${c.finalVersion}` : 'Güncel'}</span>
+      </header>
+      <div class="cn-msg-body">${formatRichReport(mergeSection)}</div>
+    </section>` : '';
+
+    const planGrid = latestPlanBy.size ? `<div class="cn-compare-sec-title mono">BİREYSEL MOTOR PLANLARI (YAN YANA)</div>
+      <div class="cn-compare-grid">${parts.map(p => {
+        const plan = latestPlanBy.get(p.id);
+        const rev = (reviewsBy.get(p.id) || []).at(-1);
+        const col = ENGINE_META[p.engine]?.color || '#d3ed94';
+        const verdict = rev?.verdict ? VERDICTS[rev.verdict] : null;
+        return `<article class="cn-compare-card" style="--eng-c:${col}">
+          <header>
+            <div class="cn-compare-who">
+              ${mark(p.engine)}
+              <div>
+                <strong>${esc(p.name)}</strong>
+                <small class="mono">${esc(p.model || 'Varsayılan')}${p.effort ? ' · ' + esc(p.effort) : ''} · ${durationText(participantElapsedMs(p))}</small>
+              </div>
+            </div>
+            ${verdict ? `<span class="cn-verdict ${verdict[1]}">${esc(verdict[0])}</span>` : `<span class="cn-badge mono">${esc(PARTICIPANT_STATUS[p.status] || p.status)}</span>`}
+          </header>
+          <div class="cn-compare-body">
+            ${plan ? formatRichReport(plan.text) : `<p class="muted">${c.protocol === 'leader' && p.id !== c.moderator ? 'Ana Beyin protokolünde bu motor inceleyici olarak görev aldı; görüşleri üstteki katkı kartında ve sohbette.' : 'Plan henüz hazırlanmadı.'}</p>`}
+          </div>
+          <footer>
+            <span class="mono">${p.tokens ? fmtTokens(p.tokens) + ' token' : '—'}</span>
+            <button type="button" class="mini" data-cn="focusAgent" data-id="${esc(p.id)}">${icon('eye')}<span>Özel Zihni Aç</span></button>
+          </footer>
+        </article>`;
+      }).join('')}</div>` : '';
+
+    return `<div class="cn-compare-wrap">
+      ${versionCards ? `<div class="cn-compare-sec-title mono">PLAN SÜRÜM EVRİMİ</div>${versionCards}` : ''}
+      ${mergeNotesHtml}
+      ${diffHtml}
+      <div class="cn-compare-sec-title mono">MOTOR KATKILARI VE OY DURUMU</div>
+      <div class="cn-contrib-grid">${contribCards}</div>
+      ${planGrid}
+    </div>`;
   }
 
   function transferToolbarHtml(s, c) {
+    const finalVer = Number(c.finalVersion) || Number(c.planVersion) || 1;
+    const boardVer = Number(c.boardPlanVersion) || 0;
+    const isBoardStale = Boolean(c.boardTaskId && boardVer > 0 && finalVer > boardVer);
     const mdPathBar = c.markdownPath ? `<div class="cn-md-bar">
       <span class="cn-md-path">${icon('file-text')}<code title="${esc(c.markdownPath)}">${esc(c.markdownPath)}</code></span>
       <span class="cn-md-btns">
@@ -625,6 +1284,12 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
         <button type="button" class="mini" data-cn="copyMdPath">${icon('copy')}<span>Yolu kopyala</span></button>
       </span>
     </div>` : '';
+
+    const boardBtnLabel = isBoardStale
+      ? `Kartı v${finalVer} ile güncelle`
+      : c.boardTaskId
+        ? `Görev panosunda (v${boardVer || finalVer})`
+        : 'Görev panosuna gönder';
 
     return `${mdPathBar}
     <div class="cn-transfer-shell" role="toolbar" aria-label="Nihai plan aktarım araçları">
@@ -640,7 +1305,7 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
         <button type="button" class="cn-xfer-btn${ui.transferDrawer === 'agent' ? ' is-open' : ''}" data-cn="toggleTransfer" data-target="agent">${icon('bot')}<span>Ajana gönder</span></button>
         <button type="button" class="cn-xfer-btn is-chat-hi${ui.transferDrawer === 'normal' ? ' is-open' : ''}" data-cn="toggleTransfer" data-target="normal">${icon('message-square')}<span>Sohbete gönder</span></button>
         <button type="button" class="cn-xfer-btn${ui.transferDrawer === 'project' ? ' is-open' : ''}" data-cn="toggleTransfer" data-target="project">${icon('folder-output')}<span>Başka projeye gönder</span></button>
-        <button type="button" class="cn-xfer-btn is-lime" data-cn="toBoard" ${c.boardTaskId ? 'disabled' : ''}>${icon('columns-3')}<span>${c.boardTaskId ? 'Görev panosunda' : 'Görev panosuna gönder'}</span></button>
+        <button type="button" class="cn-xfer-btn is-lime" data-cn="toBoard" ${c.boardTaskId && !isBoardStale ? 'disabled' : ''}>${icon('columns-3')}<span>${esc(boardBtnLabel)}</span></button>
         <button type="button" class="cn-xfer-btn${c.notebookId ? ' is-saved' : ''}" data-cn="toNotebook">${icon('notebook-pen')}<span>${c.notebookId ? 'Not defterinde' : 'Not defteri'}</span></button>
         <button type="button" class="cn-xfer-btn${c.memorySavedAt ? ' is-saved' : ''}" data-cn="toMemory">${icon('brain')}<span>${c.memorySavedAt ? 'Hafızada' : 'Hafızaya kaydet'}</span></button>
       </div>
@@ -732,20 +1397,48 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
   }
 
   function consensusTabHtml(s, c) {
-    if (!c?.finalPlan) {
-      return empty('Nihai plan henüz oluşmadı', 'Motorlar tartışmayı tamamlayıp ortak uzlaşmaya vardığında Nihai Büyük Plan ve aktarım araçları burada açılacak.', 'gavel');
+    if (!c) return '';
+    const stats = computeStats(c, isMainRunning(s, c.id));
+    const hasFinal = Boolean(c.finalPlan);
+    const hasDraftOnly = !hasFinal && Boolean(c.draftPlan);
+    const hasNewerDraft = Boolean(hasFinal && c.draftPlan && (Number(c.draftVersion) || 0) > (Number(c.finalVersion) || 0));
+
+    if (!hasFinal && !hasDraftOnly) {
+      return empty('Nihai plan henüz oluşmadı', 'Motorlar tartışmayı tamamlayıp onay aşamasından geçtiğinde sürümlü Nihai Büyük Plan ve aktarım araçları burada açılacak.', 'gavel');
     }
+
+    if (hasDraftOnly) {
+      return `<div class="cn-plan-wrap">
+        <div class="cn-warn-banner">${icon('clock')}<span><strong>Onay Bekleyen Taslak (v${c.draftVersion || c.planVersion || 1}):</strong> Bu taslak henüz diğer motorların onay aşamasından geçmedi. Panoya veya hafızaya aktarım, onay tamamlanınca açılacak.</span></div>
+        <div class="cn-plan-body">${formatRichReport(c.draftPlan)}</div>
+      </div>`;
+    }
+
+    const badge = stats.badge || OUTCOME_BADGES.legacy;
+    const vs = stats.voteSummary;
+    const voteRow = (c.participants || []).map(p => {
+      const col = ENGINE_META[p.engine]?.color || '#d3ed94';
+      const v = vs?.byParticipant?.[p.id];
+      const lbl = v && VERDICTS[v.verdict] ? VERDICTS[v.verdict][0] : (p.id === c.moderator ? (c.protocol === 'leader' ? 'Ana Beyin' : 'Moderatör') : 'Oy kaydı yok');
+      const cls = v && VERDICTS[v.verdict] ? VERDICTS[v.verdict][1] : 'is-mod';
+      return `<span class="cn-vote-chip ${cls}" style="--eng-c:${col}"><i></i><b>${esc(p.name)}</b><em>${esc(lbl)}</em></span>`;
+    }).join('');
+
     return `<div class="cn-plan-wrap">
+      ${hasNewerDraft ? `<div class="cn-warn-banner">${icon('sparkles')}<span>Üzerinde çalışılan yeni bir taslak (v${c.draftVersion}) mevcut. Aşağıda son tamamlanmış onaylı sürüm (v${c.finalVersion}) gösteriliyor.</span></div>` : ''}
       <div class="cn-plan-head">
         <div>
           <div class="cn-plan-badges">
-            <span class="cn-verdict ${c.consensus ? 'is-agree' : 'is-object'}">${c.consensus ? '%100 KONSEY ONAYLI' : 'GÖRÜŞ AYRILIKLARIYLA KAYDEDİLDİ'}</span>
-            ${c.finalAt ? `<span class="mono muted">${esc(stamp(c.finalAt))}</span>` : ''}
+            <span class="cn-verdict ${badge[1]}">${esc(badge[0])}</span>
+            <span class="cn-badge mono">Plan v${c.finalVersion || c.planVersion || 1}</span>
+            <span class="mono muted">${esc(stats.statusHeadline)}</span>
+            ${c.finalAt ? `<span class="mono muted">· ${esc(stamp(c.finalAt))}</span>` : ''}
           </div>
           <h3>${esc(c.title)}</h3>
         </div>
         <button type="button" class="mini" data-cn="openModal">${icon('eye')}<span>Tam Ekran Aç</span></button>
       </div>
+      <div class="cn-vote-chips">${voteRow}</div>
       ${transferToolbarHtml(s, c)}
       <div class="cn-plan-body">${formatRichReport(c.finalPlan)}</div>
     </div>`;
@@ -754,33 +1447,37 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
   function privateDrawerHtml(c, p) {
     if (!c || !p) return { head: '', body: '' };
     const meta = ENGINE_META[p.engine] || ENGINE_META.claude;
-    const stLabel = PARTICIPANT_STATUS[p.status] || p.status;
+    const info = humanSpeechFor(p, c);
+    const pBase = participantDurationBase(p);
+    const pSince = p.status === 'running' && Number(p.startedAt) > 0 ? Number(p.startedAt) : 0;
     const head = `<div class="cn-priv-who">
       <div class="cn-priv-ico" style="color:${meta.color};border-color:${meta.color}55;background:${meta.color}18">${meta.svg}</div>
       <div class="clip">
         <div class="cn-priv-name-row">
           <strong>${esc(p.name)}</strong>
-          <span class="cn-badge mono">${esc(stLabel)}</span>
+          <span class="cn-badge mono">${esc(info.kindLabel)}</span>
+          ${timerSpan(pBase, pSince, { clock: false, cls: 'cn-priv-dur' })}
         </div>
         <small class="mono">${esc(p.model || 'Varsayılan')}${p.effort ? ' · ' + esc(p.effort) : ''}${p.tokens ? ' · ' + fmtTokens(p.tokens) + ' tok' : ''}</small>
       </div>
     </div>
     <button type="button" class="mini" data-cn="exitFocus">${icon('chevron-left')}<span>Ortak Masaya Dön</span></button>`;
 
-    const steps = (p.steps || []).slice(-25);
+    const steps = (p.steps || []).slice(-30);
     const stepsHtml = steps.length ? `<details class="cn-priv-steps"${p.status === 'running' ? ' open' : ''}>
       <summary>${icon('activity')}<span>CLI İnceleme ve Düşünce Adımları</span><em class="mono">${steps.length}</em></summary>
       <div class="cn-priv-steps-list">${steps.map(st => `<div class="cn-priv-step">
         <span class="cn-priv-step-kind mono">${esc(st.kind || st.type || 'adım')}</span>
-        <span class="cn-priv-step-txt">${esc(st.detail || st.title || '')}</span>
+        <span class="cn-priv-step-txt">${esc(st.human || st.detail || st.title || '')}${st.human && st.detail ? `<code class="cn-priv-step-cmd">${esc(st.detail.slice(0, 140))}</code>` : ''}</span>
       </div>`).join('')}</div>
     </details>` : '';
 
     const ownMsgs = (c.messages || []).filter(m => m.by === p.id);
     const ownHtml = ownMsgs.map(m => `<article class="cn-priv-card is-${esc(m.kind)}">
       <header>
-        <span class="cn-badge mono">${esc(KINDS[m.kind] || m.kind)}${m.round ? ' · Tur ' + m.round : ''}</span>
+        <span class="cn-badge mono">${esc(KINDS[m.kind] || m.kind)}${m.round ? ' · Tur ' + m.round : ''}${m.planVersion ? ' · v' + m.planVersion : ''}</span>
         ${m.verdict && VERDICTS[m.verdict] ? `<span class="cn-verdict ${VERDICTS[m.verdict][1]}">${esc(VERDICTS[m.verdict][0])}</span>` : ''}
+        ${m.durationMs ? `<span class="mono muted">${durationText(m.durationMs)}</span>` : ''}
         <time class="mono">${esc(stamp(m.time))}</time>
       </header>
       <div class="cn-msg-body">${formatRichReport(m.text)}</div>
@@ -796,7 +1493,10 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
     </article>`).join('');
 
     const liveNote = p.status === 'running'
-      ? `<div class="cn-priv-live"><span class="cn-wave"><i></i><i></i><i></i><i></i></span><span>${esc(p.liveStatus?.text || 'Düşünüyor...')}</span></div>` : '';
+      ? `<div class="cn-priv-live">
+          <div class="cn-priv-live-top"><span class="cn-wave"><i></i><i></i><i></i><i></i></span><strong>${esc(info.speech)}</strong></div>
+          ${info.cmd ? `<div class="cn-priv-live-cmd mono">${esc(info.cmd)}</div>` : ''}
+        </div>` : '';
 
     const body = (stepsHtml || ownHtml || privHtml || liveNote)
       ? `${liveNote}${stepsHtml}${ownHtml}${privHtml}`
@@ -824,16 +1524,17 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
         </div>
         <div class="cn-stat-card cn-proto-summary">
           <div class="cn-right-sec-title">PROTOKOL ÖZETİ</div>
-          <div class="cn-kv"><span>Mod</span><strong>${ui.draft.protocol === 'leader' ? 'Lider + Denetim' : 'Paralel Sentez'}</strong></div>
+          <div class="cn-kv"><span>Mod</span><strong>${ui.draft.protocol === 'leader' ? 'Ana Beyin + Danışma' : 'Paralel Sentez'}</strong></div>
+          <div class="cn-kv"><span>Tur Politikası</span><strong class="is-ok mono">${ui.draft.rounds === 'auto' ? 'OTONOM (Motorlar)' : `MAKS ${ui.draft.rounds} TUR`}</strong></div>
           <div class="cn-kv"><span>Kod Yazımı</span><strong class="is-warn mono">KAPALI (Salt Okunur)</strong></div>
-          <div class="cn-kv"><span>Aşama Kapısı</span><strong class="is-ok mono">${ui.draft.gateAfterPlanning ? 'AÇIK' : 'OTOMATİK'}</strong></div>
+          <div class="cn-kv"><span>Tasarruf Hook’ları</span><strong class="mono">${ui.draft.hooks !== false ? 'AÇIK' : 'KAPALI'}</strong></div>
         </div>
       </div>`;
     }
 
-    const stats = computeStats(c);
-    const ctxOpts = c.contextOptions || { memory: true, decisions: true, deepInspect: true };
     const running = isMainRunning(s, c.id);
+    const stats = computeStats(c, running);
+    const ctxOpts = { memory: true, decisions: true, deepInspect: true, hooks: true, ...(c.contextOptions || {}) };
 
     const engineCards = (c.participants || []).map(p => {
       const col = ENGINE_META[p.engine]?.color || '#d3ed94';
@@ -843,16 +1544,26 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
       const effOpts = [`<option value="">Varsayılan</option>`, ...effs.map(e => `<option value="${esc(e)}" ${e === p.effort ? 'selected' : ''}>${esc(effortLabel(e))}</option>`)].join('');
       const isFocused = ui.focusedId === p.id;
       const locked = p.status === 'running';
-      return `<div class="cn-seat-cfg${isFocused ? ' is-focused' : ''}${p.status === 'running' ? ' is-running' : ''}" style="--eng-c:${col}">
+      const info = humanSpeechFor(p, c);
+      const pBase = participantDurationBase(p);
+      const pSince = locked && Number(p.startedAt) > 0 ? Number(p.startedAt) : 0;
+      const voteEntry = c.voteSummary?.byParticipant?.[p.id];
+      const stBadge = locked
+        ? `<span class="cn-seat-st is-live mono">${esc(info.kindLabel)}</span>`
+        : voteEntry && VERDICTS[voteEntry.verdict]
+          ? `<span class="cn-verdict ${VERDICTS[voteEntry.verdict][1]}">${esc(VERDICTS[voteEntry.verdict][0])}</span>`
+          : `<span class="cn-seat-st mono">${esc(PARTICIPANT_STATUS[p.status] || p.status)}</span>`;
+
+      return `<div class="cn-seat-cfg${isFocused ? ' is-focused' : ''}${locked ? ' is-running' : ''}" style="--eng-c:${col}">
         <div class="cn-seat-cfg-top">
           <button type="button" class="cn-seat-focus-btn" data-cn="focusAgent" data-id="${esc(p.id)}" title="3B sahnede odakla ve özel zihni aç">
             <i class="cn-seat-dot"></i>
             <strong>${esc(p.name)}</strong>
-            ${p.id === c.moderator ? '<em class="mono">MOD</em>' : ''}
+            ${p.id === c.moderator ? `<em class="mono">${c.protocol === 'leader' ? 'LİDER' : 'MOD'}</em>` : ''}
           </button>
-          <span class="cn-seat-st mono">${esc(PARTICIPANT_STATUS[p.status] || p.status)}</span>
+          ${stBadge}
         </div>
-        ${p.status === 'running' && p.liveStatus?.text ? `<div class="cn-seat-live">${esc(p.liveStatus.text)}</div>` : ''}
+        ${locked ? `<div class="cn-seat-live">${esc(info.speech)}</div>${info.cmd ? `<div class="cn-seat-cmd mono">${esc(info.cmd)}</div>` : ''}` : ''}
         <div class="cn-seat-cfg-grid">
           <select data-cn-live="model" data-pid="${esc(p.id)}" ${locked ? 'disabled' : ''} aria-label="Model">${modelOpts}</select>
           <select data-cn-live="effort" data-pid="${esc(p.id)}" ${locked ? 'disabled' : ''} aria-label="Efor">${effOpts}</select>
@@ -860,19 +1571,33 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
         <div class="cn-seat-telemetry mono">
           <span>${p.turns || 0} tur</span>
           <span>${p.tokens ? fmtTokens(p.tokens) + ' tok' : '0 tok'}</span>
-          <span>${p.durationMs ? durationText(p.durationMs) : '—'}</span>
+          ${timerSpan(pBase, pSince, { clock: false })}
         </div>
       </div>`;
     }).join('');
 
+    const badge = stats.badge;
+    const statusPillHtml = running
+      ? `<span class="cn-verdict is-live">ÇALIŞIYOR</span>`
+      : badge
+        ? `<span class="cn-verdict ${badge[1]}">${esc(badge[0])}</span>`
+        : `<span class="cn-badge mono">${esc(PHASES[c.phase] || c.phase)}</span>`;
+
     return `<div class="cn-status-stack">
       <div class="cn-stat-card">
-        <div class="cn-stat-head"><span>Konsey Uzlaşma Skoru</span><strong class="mono is-lime">%${stats.consensusPct}</strong></div>
-        <div class="cn-progress"><i style="width:${stats.consensusPct}%"></i></div>
+        <div class="cn-stat-head">
+          <span>Konsey Durumu</span>
+          ${statusPillHtml}
+        </div>
+        <div class="cn-stat-headline">${esc(stats.statusHeadline)}</div>
+        <div class="cn-stat-dur-row">
+          <span>Toplam Çalışma Süresi</span>
+          ${timerSpan(stats.durBase, stats.durSince, { clock: false, cls: 'is-lime' })}
+        </div>
         <div class="cn-stat-tri">
-          <div><strong class="mono">${stats.ideas}</strong><small>Öneri</small></div>
+          <div><strong class="mono">${stats.ideas}</strong><small>Görüş</small></div>
           <div><strong class="mono is-warn">${stats.objections}</strong><small>İtiraz</small></div>
-          <div><strong class="mono is-ok">${stats.agreements}</strong><small>Uzlaşı</small></div>
+          <div><strong class="mono is-ok">${stats.agreements}</strong><small>Onay</small></div>
         </div>
       </div>
 
@@ -901,17 +1626,18 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
       </div>
 
       <div class="cn-right-sec">
-        <div class="cn-right-sec-title">ENJEKTE EDİLEN BAĞLAM</div>
+        <div class="cn-right-sec-title">ENJEKTE EDİLEN BAĞLAM & HOOK</div>
         <label class="cn-ctx-check"><input type="checkbox" data-cn-opt="memory" ${ctxOpts.memory ? 'checked' : ''}><span>Proje Hafızası (MEMORY.md)</span></label>
         <label class="cn-ctx-check"><input type="checkbox" data-cn-opt="decisions" ${ctxOpts.decisions ? 'checked' : ''}><span>Mimari Kurallar ve Kararlar</span></label>
         <label class="cn-ctx-check"><input type="checkbox" data-cn-opt="deepInspect" ${ctxOpts.deepInspect ? 'checked' : ''}><span>Derin Kod Tabanı İncelemesi</span></label>
+        <label class="cn-ctx-check" title="Kapatıldığında motorlar ham dosya/komut çıktılarını kırpmadan doğrudan okur"><input type="checkbox" data-cn-opt="hooks" ${ctxOpts.hooks ? 'checked' : ''}><span>Tasarruf hook’ları (rtk, context-mode)</span></label>
       </div>
 
       <div class="cn-stat-card cn-proto-summary">
         <div class="cn-right-sec-title">PROTOKOL ÖZETİ</div>
         <div class="cn-kv"><span>Mod</span><strong>${c.protocol === 'leader' ? 'Ana Beyin + Danışma' : 'Sıralı Sentez'}</strong></div>
         <div class="cn-kv"><span>Kod Yazımı</span><strong class="is-warn mono">KAPALI (Salt Okunur)</strong></div>
-        <div class="cn-kv"><span>Tur / Sürüm</span><strong class="mono">${c.round || 0} / ${c.maxRounds}${c.planVersion ? ` · v${c.planVersion}` : ''}</strong></div>
+        <div class="cn-kv"><span>Tur / Sürüm</span><strong class="mono">${c.round || 0} / ${c.roundMode === 'auto' ? '∞' : c.maxRounds}${c.planVersion ? ` · v${c.planVersion}` : ''}${c.cycle > 1 ? ` · D${c.cycle}` : ''}</strong></div>
         <label class="cn-ctx-check is-compact"><input type="checkbox" data-cn-opt="gateAfterPlanning" ${c.gateAfterPlanning ? 'checked' : ''} ${running ? 'disabled' : ''}><span>İlk plan sonrası aşama kapısı</span></label>
       </div>
     </div>`;
@@ -920,15 +1646,22 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
   function updatePromptBar(s, c) {
     if (!hostEl) return;
     const scopeEl = hostEl.querySelector('#cnComposerScope');
+    const boxEl = hostEl.querySelector('#cnComposerBox');
+    const running = c ? isMainRunning(s, c.id) : false;
+    const hasTopic = Boolean(c?.topic);
+    const shouldCompact = Boolean(hasTopic && !ui.composerExpanded && (running || c?.phase === 'done' || c?.phase === 'awaiting_debate'));
+    if (boxEl) boxEl.classList.toggle('is-compact', shouldCompact);
+
     if (scopeEl && c) {
       const disabledCnt = (c.participants || []).reduce((sum, p) => sum + countDisabledTools(s, p.engine, p.disabled), 0);
       const protoLabel = c.protocol === 'leader' ? 'Ana Beyin Lider' : 'Bağımsız + Sıralı Sentez';
+      const roundTag = c.roundMode === 'auto' ? 'Otonom Tur' : `Maks ${c.maxRounds} Tur`;
       const mdPath = c.markdownPath || c.draftMarkdownPath || '';
-      const scopeSig = `${c.id}|${c.protocol}|${c.planVersion || 0}|${disabledCnt}|${c.instruction ? 1 : 0}|${mdPath}`;
+      const scopeSig = `${c.id}|${c.protocol}|${c.roundMode}|${c.maxRounds}|${c.planVersion || 0}|${disabledCnt}|${c.instruction ? 1 : 0}|${mdPath}`;
       if (lastSigs.scope !== scopeSig) {
         lastSigs.scope = scopeSig;
         scopeEl.innerHTML = `<div class="cn-scope-left">
-          <span class="cn-scope-pill is-proto">${icon(c.protocol === 'leader' ? 'crown' : 'git-merge')}<span>${protoLabel}</span>${c.planVersion ? `<em class="mono">v${c.planVersion}</em>` : ''}</span>
+          <span class="cn-scope-pill is-proto">${icon(c.protocol === 'leader' ? 'crown' : 'git-merge')}<span>${protoLabel}</span><em class="mono">${roundTag}</em>${c.planVersion ? `<em class="mono">v${c.planVersion}</em>` : ''}</span>
           ${mdPath ? `<button type="button" class="cn-scope-pill is-md" data-cn="revealMd" title="${esc(mdPath)}">${icon('file-text')}<span>${esc(mdPath.split('/').pop())}</span></button>` : ''}
         </div>
         <div class="cn-scope-right">
@@ -941,7 +1674,6 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
     const lbl = hostEl.querySelector('#cnThinkLabel');
     const inp = hostEl.querySelector('#cnPromptInput');
     if (!btn || !lbl || !inp) return;
-    const running = c ? isMainRunning(s, c.id) : false;
 
     if (running) {
       btn.classList.remove('primary');
@@ -949,14 +1681,14 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
       btn.dataset.cn = 'stop';
       lbl.textContent = 'Durdur';
       inp.disabled = true;
-      inp.placeholder = 'Konsey şu an aktif olarak düşünüyor ve projeyi inceliyor...';
+      inp.placeholder = 'Konsey şu an projeyi tarıyor, tartışıyor ve sentezliyor...';
     } else if (c?.phase === 'awaiting_debate') {
       btn.classList.add('primary');
       btn.classList.remove('danger');
       btn.dataset.cn = 'proceed';
       lbl.textContent = 'Ortak Tartışmaya Geç';
       inp.disabled = false;
-      inp.placeholder = 'İstersen tartışma öncesi ek yönlendirme yaz ya da direkt "Ortak Tartışmaya Geç"e bas...';
+      inp.placeholder = 'Tartışma öncesi ek yönlendirme yaz veya "Ortak Tartışmaya Geç"e bas...';
     } else if (c && ['done', 'stopped', 'failed'].includes(c.phase) && c.topic) {
       btn.classList.add('primary');
       btn.classList.remove('danger');
@@ -964,8 +1696,8 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
       lbl.textContent = c.phase === 'done' ? 'Yeniden Tartış' : 'Kaldığı Yerden Sürdür';
       inp.disabled = false;
       inp.placeholder = c.phase === 'done'
-        ? 'Ek yönlendirme veya itiraz yazıp konseyi yeni bir tartışma turuna aç...'
-        : 'Kaldığı yerden devam etmek için butona bas veya yeni yönlendirme yaz...';
+        ? 'Ek yönlendirme veya itiraz yazıp yeni tartışma döngüsü aç...'
+        : 'Kaldığı yerden devam etmek için bas veya ek yönlendirme yaz...';
     } else {
       btn.classList.add('primary');
       btn.classList.remove('danger');
@@ -976,23 +1708,40 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
     }
   }
 
+  function applyDeckPreset(preset) {
+    ui.deckPreset = preset;
+    const roomEl = hostEl?.querySelector('#cnViewRoom');
+    const deckEl = hostEl?.querySelector('#cnDeck');
+    if (!roomEl || !deckEl) return;
+    const totalH = roomEl.clientHeight || 760;
+    if (preset === 'reading') ui.deckHeight = Math.max(420, Math.round(totalH * 0.78));
+    else if (preset === 'stage') ui.deckHeight = Math.max(220, Math.round(totalH * 0.30));
+    else ui.deckHeight = Math.max(360, Math.round(totalH * 0.50));
+    deckEl.style.height = `${ui.deckHeight}px`;
+    hostEl.querySelectorAll('.cn-lay-btn').forEach(b => b.classList.toggle('is-active', b.dataset.preset === preset));
+    setTimeout(() => scene3D?.resize(), 30);
+  }
+
   function syncModal(s, c) {
-    const modal = hostEl?.querySelector('#cnPlanModal');
-    if (!modal) return;
+    const modalEl = hostEl?.querySelector('#cnPlanModal');
+    if (!modalEl) return;
     if (!ui.modalOpen || !c?.finalPlan) {
-      modal.hidden = true;
+      modalEl.hidden = true;
       return;
     }
-    modal.hidden = false;
-    const head = modal.querySelector('#cnPlanModalHead');
-    const body = modal.querySelector('#cnPlanModalBody');
-    const foot = modal.querySelector('#cnPlanModalFoot');
-    const sig = `${c.id}|${c.finalAt}|${c.markdownPath}|${c.boardTaskId}|${c.notebookId}|${c.memorySavedAt}|${ui.transferDrawer}|${JSON.stringify(transferDataCache[ui.transferDrawer]?.targets?.length || 0)}`;
+    modalEl.hidden = false;
+    const head = modalEl.querySelector('#cnPlanModalHead');
+    const body = modalEl.querySelector('#cnPlanModalBody');
+    const foot = modalEl.querySelector('#cnPlanModalFoot');
+    const stats = computeStats(c, isMainRunning(s, c.id));
+    const badge = stats.badge || OUTCOME_BADGES.legacy;
+    const sig = `${c.id}|${c.finalAt}|${c.finalVersion}|${c.boardPlanVersion}|${c.markdownPath}|${c.boardTaskId}|${c.notebookId}|${c.memorySavedAt}|${ui.transferDrawer}|${JSON.stringify(transferDataCache[ui.transferDrawer]?.targets?.length || 0)}`;
     if (lastSigs.modal === sig) return;
     lastSigs.modal = sig;
     head.innerHTML = `<div class="cn-modal-title-wrap">
       <div class="cn-plan-badges">
-        <span class="cn-verdict ${c.consensus ? 'is-agree' : 'is-object'}">${c.consensus ? '%100 KONSEY ONAYLI' : 'ORTAK PLAN'}</span>
+        <span class="cn-verdict ${badge[1]}">${esc(badge[0])}</span>
+        <span class="cn-badge mono">Plan v${c.finalVersion || c.planVersion || 1}</span>
         ${c.finalAt ? `<span class="mono muted">${esc(stamp(c.finalAt))}</span>` : ''}
       </div>
       <h2>${esc(c.title)}</h2>
@@ -1022,17 +1771,34 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
     if (histCnt) histCnt.textContent = String(items.length);
     const hdrPhase = hostEl.querySelector('#cnHeaderPhase');
     const hdrTitle = hostEl.querySelector('#cnHeaderTitle');
-    if (hdrPhase) hdrPhase.textContent = c ? (PHASES[c.phase] || c.phase) : 'Yeni Oturum Kurulumu';
+    const hdrDur = hostEl.querySelector('#cnHeaderDur');
+    const hdrDurSep = hostEl.querySelector('#cnHeaderDurSep');
+    const running = c ? isMainRunning(s, c.id) : false;
+    const stats = c ? computeStats(c, running) : null;
+    if (hdrPhase) hdrPhase.textContent = c ? stats.statusHeadline : 'Yeni Oturum Kurulumu';
     if (hdrTitle) hdrTitle.textContent = c ? c.title : 'Zihin Konseyi';
+    if (hdrDur && hdrDurSep) {
+      if (c && (stats.durBase > 0 || stats.durSince > 0)) {
+        hdrDurSep.hidden = false;
+        const dSig = `${c.id}|${stats.durBase}|${stats.durSince}`;
+        if (lastSigs.hdrDur !== dSig) {
+          lastSigs.hdrDur = dSig;
+          hdrDur.innerHTML = timerSpan(stats.durBase, stats.durSince, { clock: false, cls: running ? 'is-live' : '' });
+        }
+      } else {
+        hdrDurSep.hidden = true;
+        hdrDur.innerHTML = '';
+        lastSigs.hdrDur = '';
+      }
+    }
 
     const hdrActions = hostEl.querySelector('#cnHeaderActions');
     if (hdrActions) {
-      const running = c ? isMainRunning(s, c.id) : false;
       const actSig = `${c?.id || ''}|${c?.finalPlan ? 1 : 0}|${running ? 1 : 0}|${ui.rightOpen ? 1 : 0}|${ui.creating ? 1 : 0}`;
       if (lastSigs.hdrAct !== actSig) {
         lastSigs.hdrAct = actSig;
         hdrActions.innerHTML = [
-          c?.finalPlan ? `<button type="button" class="cn-btn-plan" data-cn="openModal">${icon('circle-check')}<span>Nihai Planı Aç</span></button>` : '',
+          c?.finalPlan ? `<button type="button" class="cn-btn-plan" data-cn="openModal">${icon('circle-check')}<span>Nihai Planı Aç (v${c.finalVersion || c.planVersion || 1})</span></button>` : '',
           running ? `<button type="button" class="danger mini" data-cn="stop">${icon('square')}<span>Durdur</span></button>` : '',
           `<button type="button" class="primary mini" data-cn="new">${icon('plus')}<span>Yeni Konsey</span></button>`,
           `<button type="button" class="icon-btn${ui.rightOpen ? ' is-on' : ''}" data-cn="toggleRight" title="Durum ve Bağlam panelini aç/kapat">${icon('sliders-horizontal')}</button>`
@@ -1040,12 +1806,13 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
       }
     }
 
-    // History drawer
+    // History drawer (dallı motor ağacı)
     const histPanel = hostEl.querySelector('#cnHistoryPanel');
     if (histPanel) {
       histPanel.hidden = !ui.historyOpen;
       const histList = hostEl.querySelector('#cnHistoryList');
-      const hSig = items.map(x => `${x.id}:${x.updated}:${x.phase}:${isRunning(s, x.id) ? 1 : 0}`).join('|') + '|' + ui.selected + '|' + (ui.creating ? 1 : 0);
+      const hSig = items.map(x => `${x.id}:${x.updated}:${x.phase}:${x.activeMs || 0}:${x.runStartedAt || 0}:${isRunning(s, x.id) ? 1 : 0}:${(x.participants || []).map(p => `${p.status}:${p.durationMs || 0}:${p.liveStatus?.humanText || p.liveStatus?.text || ''}`).join(',')}`).join('|')
+        + '|' + ui.selected + '|' + ui.focusedId + '|' + (ui.creating ? 1 : 0) + '|' + [...ui.expandedHistory].join(',');
       if (histList && lastSigs.hist !== hSig) {
         lastSigs.hist = hSig;
         histList.innerHTML = historyHtml(s);
@@ -1069,9 +1836,9 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
     }
 
     if (inRoom && roomEl) {
-      // Deck height
       const deckEl = hostEl.querySelector('#cnDeck');
       if (deckEl) deckEl.style.height = `${ui.deckHeight}px`;
+      hostEl.querySelectorAll('.cn-lay-btn').forEach(b => b.classList.toggle('is-active', b.dataset.preset === ui.deckPreset));
 
       // Init 3D scene lazily once the room is visible
       const canvasHost = hostEl.querySelector('#cnCanvasHost');
@@ -1081,17 +1848,19 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
             ui.focusedId = ui.focusedId === pid ? '' : pid;
             if (ui.focusedId) ui.ctxParticipantId = ui.focusedId;
             sync(getState());
-          }
+          },
+          onProjectAnchors: anchors => applyBubblePositions(anchors)
         });
       }
 
-      // Compute latest speaking/active participant for 3D choreography & subtitle
-      const stats = computeStats(c);
       const msgs = c.messages || [];
       const nonSysMsgs = msgs.filter(m => m.kind !== 'system' && m.by);
       const latestMsg = nonSysMsgs.at(-1) || null;
-      const runningPart = (c.participants || []).find(p => p.status === 'running') || null;
-      const speakingId = runningPart ? runningPart.id : (latestMsg && Date.now() - (latestMsg.time || 0) < 25000 ? latestMsg.by : null);
+      const runningParts = (c.participants || []).filter(p => p.status === 'running');
+      const runningIds = runningParts.map(p => p.id);
+      const speakingId = runningParts.length === 1
+        ? runningParts[0].id
+        : (runningParts.length === 0 && latestMsg && Date.now() - (latestMsg.time || 0) < 25000 ? latestMsg.by : null);
 
       const lastVerdictBy = new Map();
       for (const m of msgs) if (m.by && m.verdict) lastVerdictBy.set(m.by, m.verdict);
@@ -1101,14 +1870,18 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
           councilId: c.id,
           participants: (c.participants || []).map(p => ({ ...p, lastVerdict: lastVerdictBy.get(p.id) || '' })),
           speakingId,
+          runningIds,
           focusedId: ui.focusedId || null,
           phase: c.phase,
           phaseLabel: PHASES[c.phase] || c.phase,
           title: c.title,
           round: c.round || 0,
-          maxRounds: c.maxRounds || DEFAULT_ROUNDS,
-          consensusPct: stats.consensusPct,
+          maxRounds: c.maxRounds || 0,
+          consensusPct: stats.ringPct,
           consensus: Boolean(c.consensus),
+          voteLabel: stats.badge ? stats.badge[0] : (PHASES[c.phase] || ''),
+          voteRatio: stats.ratio,
+          voteOutcome: stats.outcome,
           latestMessage: latestMsg,
           prevSpeakerId: nonSysMsgs.length >= 2 ? nonSysMsgs[nonSysMsgs.length - 2].by : null
         });
@@ -1118,8 +1891,22 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
       // Stage HUD
       const phaseDot = hostEl.querySelector('#cnStageDot');
       const phaseTxt = hostEl.querySelector('#cnStagePhaseText');
+      const stageTimerEl = hostEl.querySelector('#cnStageTimer');
       if (phaseDot) phaseDot.className = 'cn-dot' + (isRunning(s, c.id) ? ' is-live' : c.phase === 'done' ? ' is-done' : c.phase === 'failed' ? ' is-err' : '');
-      if (phaseTxt) phaseTxt.textContent = `${(PHASES[c.phase] || c.phase).toUpperCase()}${c.round ? ` · TUR ${c.round}/${c.maxRounds}` : ''}`;
+      if (phaseTxt) {
+        const roundPart = c.round ? (c.roundMode === 'auto' ? ` · TUR ${c.round}` : ` · TUR ${c.round}/${c.maxRounds}`) : '';
+        const modePart = c.phase === 'planning' && c.protocol === 'parallel' ? ' · BİREYSEL' : c.phase === 'debate' ? ' · SIRALI' : '';
+        phaseTxt.textContent = `${(PHASES[c.phase] || c.phase).toUpperCase()}${modePart}${roundPart}`;
+      }
+      if (stageTimerEl) {
+        const tSig = `${c.id}|${stats.durBase}|${stats.durSince}`;
+        if (lastSigs.stageTimer !== tSig) {
+          lastSigs.stageTimer = tSig;
+          stageTimerEl.innerHTML = (stats.durBase > 0 || stats.durSince > 0)
+            ? `· ${timerSpan(stats.durBase, stats.durSince, { clock: true })}`
+            : '';
+        }
+      }
 
       const pillsHost = hostEl.querySelector('#cnStageAgentPills');
       const pillsSig = (c.participants || []).map(p => `${p.id}:${p.status}:${p.id === ui.focusedId ? 1 : 0}`).join('|');
@@ -1133,35 +1920,40 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
         }).join('');
       }
 
-      // Camera buttons
+      const bubToggle = hostEl.querySelector('#cnBubblesToggle');
+      if (bubToggle) bubToggle.classList.toggle('is-active', ui.bubblesVisible);
       hostEl.querySelectorAll('.cn-cam-btn').forEach(b => b.classList.toggle('is-active', b.dataset.cam === ui.cameraMode));
 
-      // Cinematic subtitle bar
-      const subEl = hostEl.querySelector('#cnSubtitle');
-      if (subEl) {
-        if (runningPart) {
-          const col = ENGINE_META[runningPart.engine]?.color || '#d3ed94';
-          subEl.hidden = false;
-          subEl.querySelector('#cnSubDot').style.background = col;
-          subEl.querySelector('#cnSubName').textContent = runningPart.name;
-          subEl.querySelector('#cnSubTag').textContent = (runningPart.liveStatus?.kind || 'düşünüyor').toUpperCase();
-          subEl.querySelector('#cnSubText').textContent = runningPart.liveStatus?.text || 'Proje dosyaları inceleniyor ve analiz hazırlanıyor...';
-        } else if (latestMsg && c.phase !== 'awaiting_debate' && Date.now() - (latestMsg.time || 0) < 18000) {
-          const who = (c.participants || []).find(p => p.id === latestMsg.by);
-          const col = who ? (ENGINE_META[who.engine]?.color || '#d3ed94') : '#d3ed94';
-          subEl.hidden = false;
-          subEl.querySelector('#cnSubDot').style.background = col;
-          subEl.querySelector('#cnSubName').textContent = who?.name || 'Konsey';
-          subEl.querySelector('#cnSubTag').textContent = (KINDS[latestMsg.kind] || latestMsg.kind).toUpperCase();
-          subEl.querySelector('#cnSubText').textContent = String(latestMsg.text || '').replace(/[#*`>_-]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 180);
-        } else {
-          subEl.hidden = true;
+      // 3B Robot Yanı Yüzen Balonlar
+      const bubLayer = hostEl.querySelector('#cnBubblesLayer');
+      const liveSig = (c.participants || []).map(p => `${p.id}:${p.status}:${p.startedAt || 0}:${p.durationMs || 0}:${p.liveStatus?.kind || ''}:${p.liveStatus?.speechText || ''}:${p.liveStatus?.humanText || ''}:${p.liveStatus?.cmdText || ''}`).join('|');
+      if (bubLayer) {
+        bubLayer.hidden = !ui.bubblesVisible;
+        const bSig = `${c.id}|${c.phase}|${ui.bubblesVisible ? 1 : 0}|${ui.focusedId}|${msgs.length}|${liveSig}|${c.voteSummary?.outcome || ''}`;
+        if (lastSigs.bubbles !== bSig) {
+          lastSigs.bubbles = bSig;
+          bubLayer.innerHTML = bubblesHtml(c);
+          applyBubblePositions(latestAnchors);
         }
+      }
+
+      // Çoklu Motor Alt Canlı Şeridi (Görsel 1 · #2 & Görsel 3)
+      const dockEl = hostEl.querySelector('#cnLiveDock');
+      const hintEl = hostEl.querySelector('#cnHudHint');
+      if (dockEl) {
+        const dockSig = `${c.id}|${c.phase}|${c.round}|${ui.focusedId}|${msgs.length}|${liveSig}|${c.voteSummary?.outcome || ''}`;
+        if (lastSigs.dock !== dockSig) {
+          lastSigs.dock = dockSig;
+          const html = liveDockHtml(c);
+          dockEl.innerHTML = html;
+          dockEl.hidden = !html || c.phase === 'awaiting_debate';
+        }
+        if (hintEl) hintEl.hidden = !dockEl.hidden;
       }
 
       // Phase Gate Banner
       const gateEl = hostEl.querySelector('#cnPhaseGate');
-      if (gateEl) gateEl.hidden = c.phase !== 'awaiting_debate' || isMainRunning(s, c.id);
+      if (gateEl) gateEl.hidden = c.phase !== 'awaiting_debate' || running;
 
       // Private Agent Drawer
       const privDrawer = hostEl.querySelector('#cnPrivateDrawer');
@@ -1169,7 +1961,7 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
         const focusedPart = ui.focusedId ? (c.participants || []).find(p => p.id === ui.focusedId) : null;
         privDrawer.hidden = !focusedPart;
         if (focusedPart) {
-          const pSig = `${c.id}|${focusedPart.id}|${focusedPart.status}|${focusedPart.steps?.length || 0}|${focusedPart.liveStatus?.text || ''}|${(c.messages || []).length}|${(c.privateChats?.[focusedPart.id] || []).length}|${focusedPart.tokens}`;
+          const pSig = `${c.id}|${focusedPart.id}|${focusedPart.status}|${focusedPart.steps?.length || 0}|${focusedPart.liveStatus?.speechText || focusedPart.liveStatus?.text || ''}|${msgs.length}|${(c.privateChats?.[focusedPart.id] || []).length}|${focusedPart.tokens}`;
           if (lastSigs.priv !== pSig) {
             lastSigs.priv = pSig;
             const { head, body } = privateDrawerHtml(c, focusedPart);
@@ -1181,7 +1973,7 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
             bodyEl.scrollTop = atBottom ? bodyEl.scrollHeight : prevTop;
           }
           const sendBtn = privDrawer.querySelector('#cnPrivateSendBtn');
-          if (sendBtn) sendBtn.disabled = focusedPart.status === 'running' || isMainRunning(s, c.id);
+          if (sendBtn) sendBtn.disabled = focusedPart.status === 'running' || running;
         }
       }
 
@@ -1190,32 +1982,48 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
       const planDot = hostEl.querySelector('#cnPlanDot');
       if (planDot) planDot.hidden = !c.finalPlan;
       const deckMeta = hostEl.querySelector('#cnDeckMeta');
-      if (deckMeta) deckMeta.textContent = `${stats.totalTokens ? fmtTokens(stats.totalTokens) + ' token · ' : ''}${stats.totalTurns} tur · Uzlaşı %${stats.consensusPct}`;
+      if (deckMeta) {
+        const metaParts = [
+          stats.totalTokens ? fmtTokens(stats.totalTokens) + ' token' : '',
+          stats.totalTurns ? stats.totalTurns + ' tur' : '',
+          stats.statusHeadline
+        ].filter(Boolean);
+        deckMeta.textContent = metaParts.join(' · ');
+      }
 
+      const fChat = hostEl.querySelector('#cnFeedChat');
       const fShared = hostEl.querySelector('#cnFeedShared');
       const fCompare = hostEl.querySelector('#cnFeedCompare');
       const fCons = hostEl.querySelector('#cnFeedConsensus');
+      if (fChat) fChat.hidden = ui.feedTab !== 'chat';
       if (fShared) fShared.hidden = ui.feedTab !== 'shared';
       if (fCompare) fCompare.hidden = ui.feedTab !== 'compare';
       if (fCons) fCons.hidden = ui.feedTab !== 'consensus';
 
-      const liveSig = (c.participants || []).map(p => `${p.id}:${p.status}:${p.liveStatus?.text || ''}`).join('|');
-      const sharedSig = `${c.id}|${c.topic}|${c.phase}|${c.error}|${(c.messages || []).length}|${liveSig}`;
-      if (fShared && ui.feedTab === 'shared' && lastSigs.shared !== sharedSig) {
+      const chatSig = `${c.id}|${c.topic}|${c.phase}|${c.error}|${msgs.length}|${liveSig}|${c.voteSummary?.outcome || ''}|${c.finalVersion || 0}`;
+      if (fChat && ui.feedTab === 'chat' && lastSigs.chat !== chatSig) {
+        const atBottom = fChat.scrollHeight - fChat.scrollTop - fChat.clientHeight < 120;
+        const prevTop = fChat.scrollTop;
+        lastSigs.chat = chatSig;
+        fChat.innerHTML = debateChatHtml(s, c);
+        fChat.scrollTop = atBottom ? fChat.scrollHeight : prevTop;
+      }
+
+      if (fShared && ui.feedTab === 'shared' && lastSigs.shared !== chatSig) {
         const atBottom = fShared.scrollHeight - fShared.scrollTop - fShared.clientHeight < 120;
         const prevTop = fShared.scrollTop;
-        lastSigs.shared = sharedSig;
+        lastSigs.shared = chatSig;
         fShared.innerHTML = sharedFeedHtml(s, c);
         fShared.scrollTop = atBottom ? fShared.scrollHeight : prevTop;
       }
 
-      const compSig = `${c.id}|${(c.messages || []).length}|${liveSig}`;
+      const compSig = `${c.id}|${msgs.length}|${(c.planSnapshots || []).length}|${c.finalVersion || 0}|${c.draftVersion || 0}|${liveSig}`;
       if (fCompare && ui.feedTab === 'compare' && lastSigs.compare !== compSig) {
         lastSigs.compare = compSig;
         fCompare.innerHTML = compareMatrixHtml(c);
       }
 
-      const consSig = `${c.id}|${c.finalAt}|${c.consensus}|${c.markdownPath}|${c.boardTaskId}|${c.notebookId}|${c.memorySavedAt}|${ui.transferDrawer}|${(s.terminals || []).length}|${JSON.stringify(transferDataCache[ui.transferDrawer]?.targets?.length || 0)}`;
+      const consSig = `${c.id}|${c.finalAt}|${c.finalVersion}|${c.draftVersion}|${c.boardPlanVersion}|${c.consensus}|${c.voteSummary?.outcome || ''}|${c.markdownPath}|${c.boardTaskId}|${c.notebookId}|${c.memorySavedAt}|${ui.transferDrawer}|${(s.terminals || []).length}|${JSON.stringify(transferDataCache[ui.transferDrawer]?.targets?.length || 0)}`;
       if (fCons && ui.feedTab === 'consensus' && lastSigs.cons !== consSig) {
         lastSigs.cons = consSig;
         fCons.innerHTML = consensusTabHtml(s, c);
@@ -1244,8 +2052,8 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
       const activeInRight = document.activeElement && rightBody?.contains(document.activeElement) && document.activeElement.matches('select,input');
       if (rightBody && !activeInRight) {
         const rSig = ui.rightTab === 'context'
-          ? `ctx|${c?.id || ''}|${ui.ctxParticipantId}|${c?.updated || 0}|${c?.instruction || ''}|${(c?.participants || []).map(p => `${p.id}:${p.tokens}:${p.status}:${p.turns}:${(p.disabled || []).join(';')}`).join(',')}`
-          : `st|${c?.id || 'setup'}|${ui.focusedId}|${c?.updated || 0}|${c?.instruction || ''}|${c?.markdownPath || ''}|${c?.draftMarkdownPath || ''}|${c?.planVersion || 0}|${JSON.stringify(c?.contextOptions || {})}|${(c?.participants || []).map(p => `${p.id}:${p.status}:${p.model}:${p.effort}:${p.tokens}:${(p.disabled || []).join(';')}:${p.liveStatus?.text || ''}`).join(',')}|${!c ? JSON.stringify(ui.draft) : ''}`;
+          ? `ctx|${c?.id || ''}|${ui.ctxParticipantId}|${c?.updated || 0}|${c?.instruction || ''}|${JSON.stringify(c?.contextOptions || {})}|${(c?.participants || []).map(p => `${p.id}:${p.tokens}:${p.status}:${p.turns}:${(p.disabled || []).join(';')}`).join(',')}`
+          : `st|${c?.id || 'setup'}|${ui.focusedId}|${c?.updated || 0}|${c?.phase || ''}|${c?.round || 0}|${c?.cycle || 1}|${c?.voteSummary?.outcome || ''}|${c?.instruction || ''}|${c?.markdownPath || ''}|${c?.draftMarkdownPath || ''}|${c?.planVersion || 0}|${JSON.stringify(c?.contextOptions || {})}|${(c?.participants || []).map(p => `${p.id}:${p.status}:${p.model}:${p.effort}:${p.tokens}:${p.durationMs || 0}:${(p.disabled || []).join(';')}:${p.liveStatus?.speechText || p.liveStatus?.humanText || ''}`).join(',')}|${!c ? JSON.stringify(ui.draft) : ''}`;
         if (lastSigs.right !== rSig) {
           const prevScroll = rightBody.scrollTop;
           lastSigs.right = rSig;
@@ -1292,7 +2100,34 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
     switch (action) {
       case 'toggleHistory':
         ui.historyOpen = !ui.historyOpen;
+        setTimeout(() => scene3D?.resize(), 60);
         return sync(s);
+      case 'toggleBranch': {
+        const id = el.dataset.id || '';
+        if (ui.expandedHistory.has(id)) ui.expandedHistory.delete(id);
+        else ui.expandedHistory.add(id);
+        lastSigs.hist = '';
+        return sync(s);
+      }
+      case 'selectBranch': {
+        const id = el.dataset.id || '';
+        const pid = el.dataset.pid || '';
+        ui.selected = id;
+        ui.creating = false;
+        ui.focusedId = ui.focusedId === pid ? '' : pid;
+        if (ui.focusedId) ui.ctxParticipantId = ui.focusedId;
+        lastSigs.priv = '';
+        sync(s);
+        setTimeout(() => scene3D?.resize(), 60);
+        return;
+      }
+      case 'toggleBubbles':
+        ui.bubblesVisible = !ui.bubblesVisible;
+        lastSigs.bubbles = '';
+        return sync(s);
+      case 'deckPreset':
+        applyDeckPreset(el.dataset.preset || 'balanced');
+        return;
       case 'toggleRight':
         ui.rightOpen = !ui.rightOpen;
         setTimeout(() => scene3D?.resize(), 60);
@@ -1315,9 +2150,9 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
         ui.selected = el.dataset.id || '';
         ui.creating = false;
         ui.focusedId = '';
-        ui.feedTab = 'shared';
+        ui.feedTab = 'chat';
         ui.transferDrawer = '';
-        ui.historyOpen = false;
+        lastSigs.chat = lastSigs.shared = lastSigs.compare = lastSigs.cons = '';
         return sync(s);
       case 'deleteCouncil': {
         const id = el.dataset.id;
@@ -1371,6 +2206,7 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
           model: ui.draft.configs[k]?.model || '',
           effort: ui.draft.configs[k]?.effort || ''
         }));
+        const isAuto = ui.draft.rounds === 'auto' || ui.draft.roundMode === 'auto';
         ui.busy = true;
         const id = await call('councilCreate', {
           allowEmptyTopic: true,
@@ -1378,7 +2214,9 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
           instruction: ui.draft.instruction,
           protocol: ui.draft.protocol,
           gateAfterPlanning: ui.draft.gateAfterPlanning,
-          maxRounds: ui.draft.rounds,
+          roundMode: isAuto ? 'auto' : 'fixed',
+          maxRounds: isAuto ? 0 : Number(ui.draft.rounds) || 3,
+          contextOptions: { memory: true, decisions: true, deepInspect: true, hooks: ui.draft.hooks !== false },
           moderator: modIdx,
           participants,
           start: false
@@ -1388,7 +2226,8 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
           ui.selected = id;
           ui.creating = false;
           ui.focusedId = '';
-          ui.feedTab = 'shared';
+          ui.feedTab = 'chat';
+          ui.composerExpanded = true;
           ui.draft.title = '';
           ui.draft.instruction = '';
           sync(getState());
@@ -1402,7 +2241,7 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
       case 'fillStarter': {
         const sp = SAMPLE_PROMPTS.find(x => x.id === el.dataset.starter);
         const inp = hostEl?.querySelector('#cnPromptInput');
-        if (sp && inp) { inp.value = sp.text; inp.focus(); }
+        if (sp && inp) { ui.composerExpanded = true; inp.value = sp.text; inp.focus(); updatePromptBar(s, c); }
         return;
       }
       case 'submitPrompt': {
@@ -1411,6 +2250,7 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
         const text = String(inp?.value || '').trim();
         if (!text) return toast('Önce konseyin düşüneceği konuyu yazın.');
         if (inp) inp.value = '';
+        ui.composerExpanded = false;
         const res = await call('councilBegin', { id: c.id, topic: text }, 'Zihin Konseyi düşünmeye başladı.');
         if (res) {
           scene3D?.playReveal();
@@ -1423,6 +2263,7 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
         const inp = hostEl?.querySelector('#cnPromptInput');
         const note = String(inp?.value || '').trim();
         if (inp) inp.value = '';
+        ui.composerExpanded = false;
         if (note) {
           await call('councilReopen', { id: c.id, note }, 'Yönlendirme eklendi, ortak tartışma başlıyor.');
         } else {
@@ -1439,7 +2280,8 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
         const inp = hostEl?.querySelector('#cnPromptInput');
         const note = String(inp?.value || '').trim();
         if (inp) inp.value = '';
-        await call('councilReopen', { id: c.id, note }, 'Konsey yeni tartışma turu için açıldı.');
+        ui.composerExpanded = false;
+        await call('councilReopen', { id: c.id, note }, 'Konsey yeni tartışma döngüsü için açıldı.');
         return;
       }
       case 'stop':
@@ -1478,8 +2320,8 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
         return;
       }
       case 'feedTab':
-        ui.feedTab = el.dataset.tab || 'shared';
-        lastSigs.shared = lastSigs.compare = lastSigs.cons = '';
+        ui.feedTab = el.dataset.tab || 'chat';
+        lastSigs.chat = lastSigs.shared = lastSigs.compare = lastSigs.cons = '';
         return sync(s);
       case 'openModal':
         ui.modalOpen = true;
@@ -1521,7 +2363,7 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
         if (!c) return;
         modal(
           'Zihin Konseyi Özel Talimatı',
-          `<div class="bodytext">Bu talimat bu Zihin Konseyi oturumundaki tüm motorlara iletilir. Sonsuz döngüye girmeme ve kesin sonuca ulaşma kuralı zaten varsayılan olarak etkindir; ek kurallarını buraya yazabilirsin.</div><label class="field"><span>Konsey talimatı</span><textarea name="instruction" rows="5" maxlength="4000" autofocus placeholder="Örn: Mevcut testleri bozmayın, performans ve token tasarrufunu önceliklendirin, 2 tur içinde kesin karara varın...">${esc(c.instruction || '')}</textarea></label>`,
+          `<div class="bodytext">Bu talimat bu Zihin Konseyi oturumundaki tüm motorlara iletilir. Her turda proje kodundan doğrulama ve kesin sonuca ulaşma kuralları zaten etkindir; ek kurallarını buraya yazabilirsin.</div><label class="field"><span>Konsey talimatı</span><textarea name="instruction" rows="5" maxlength="4000" autofocus placeholder="Örn: Mevcut testleri bozmayın, performans ve güvenliği önceliklendirin...">${esc(c.instruction || '')}</textarea></label>`,
           `<button type="button" data-action="close">Vazgeç</button><button type="submit" class="primary">${icon('check')}Kaydet</button>`,
           async f => {
             const next = await call('councilUpdateSettings', { id: c.id, instruction: String(f.get('instruction') || '') }, 'Konsey talimatı kaydedildi.');
@@ -1545,12 +2387,35 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
       case 'toNotebook':
         if (c?.finalPlan) await call('councilToNotebook', { id: c.id }, 'Nihai plan Not Defterine kaydedildi.');
         return;
-      case 'toMemory':
-        if (c?.finalPlan) await call('councilToMemory', { id: c.id }, 'Nihai plan Proje Hafızasına eklendi.');
+      case 'toMemory': {
+        if (!c?.finalPlan) return;
+        const res = await call('councilToMemory', { id: c.id });
+        if (res?.needsConfirm) {
+          if (confirm(res.message || 'Plan tam uzlaşma ile bitmedi. Yine de proje hafızasına "Karar" olarak kaydetmek istiyor musun?')) {
+            const forced = await call('councilToMemory', { id: c.id, confirmPartial: true }, 'Nihai plan Proje Hafızasına eklendi.');
+            if (forced) sync(getState());
+          }
+        } else if (res?.ok) {
+          toast('Nihai plan Proje Hafızasına eklendi.');
+          sync(getState());
+        }
         return;
-      case 'toBoard':
-        if (c?.finalPlan) await call('councilToBoard', { id: c.id }, 'Nihai plan Görev Panosuna eklendi.');
+      }
+      case 'toBoard': {
+        if (!c?.finalPlan) return;
+        const res = await call('councilToBoard', { id: c.id });
+        if (res?.stale) {
+          if (confirm(res.message || `Görev panosundaki kartı yeni sürüm (v${res.finalVersion}) ile güncellemek ister misin?`)) {
+            const upd = await call('councilToBoard', { id: c.id, updateExisting: true });
+            if (upd?.message) toast(upd.message);
+            sync(getState());
+          }
+        } else if (res?.ok) {
+          toast(res.message || 'Nihai plan Görev Panosuna eklendi.');
+          sync(getState());
+        }
         return;
+      }
       case 'toggleTransfer': {
         const t = el.dataset.target || '';
         ui.transferDrawer = ui.transferDrawer === t ? '' : t;
@@ -1630,6 +2495,24 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
       void handleAction(el.dataset.cn, el);
     });
 
+    hostEl.addEventListener('focusin', e => {
+      if (!isPage()) return;
+      if (e.target.id === 'cnPromptInput') {
+        ui.composerExpanded = true;
+        hostEl?.querySelector('#cnComposerBox')?.classList.remove('is-compact');
+      }
+    });
+
+    hostEl.addEventListener('focusout', e => {
+      if (!isPage()) return;
+      if (e.target.id === 'cnPromptInput' && !String(e.target.value || '').trim()) {
+        ui.composerExpanded = false;
+        const s = getState();
+        const c = ui.creating ? null : current(s);
+        if (c) updatePromptBar(s, c);
+      }
+    });
+
     hostEl.addEventListener('change', e => {
       if (!isPage()) return;
       const t = e.target;
@@ -1647,9 +2530,21 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
             sync(s);
           }
         } else if (kind === 'rounds') {
-          ui.draft.rounds = Number(t.value) || DEFAULT_ROUNDS;
+          if (t.value === 'auto') {
+            ui.draft.roundMode = 'auto';
+            ui.draft.rounds = 'auto';
+          } else {
+            ui.draft.roundMode = 'fixed';
+            ui.draft.rounds = Number(t.value) || 3;
+          }
+          lastSigs.setup = '';
+          sync(s);
         } else if (kind === 'gate') {
           ui.draft.gateAfterPlanning = Boolean(t.checked);
+        } else if (kind === 'hooks') {
+          ui.draft.hooks = Boolean(t.checked);
+          lastSigs.right = '';
+          sync(s);
         }
         return;
       }
@@ -1666,7 +2561,7 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
         if (opt === 'gateAfterPlanning') {
           void call('councilUpdateSettings', { id: c.id, gateAfterPlanning: Boolean(t.checked) }, 'Aşama kapısı güncellendi.');
         } else {
-          const nextOpts = { ...(c.contextOptions || { memory: true, decisions: true, deepInspect: true }), [opt]: Boolean(t.checked) };
+          const nextOpts = { memory: true, decisions: true, deepInspect: true, hooks: true, ...(c.contextOptions || {}), [opt]: Boolean(t.checked) };
           void call('councilUpdateSettings', { id: c.id, contextOptions: nextOpts }, 'Bağlam ayarı güncellendi.');
         }
       }
@@ -1695,15 +2590,17 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
       }
     });
 
-    // Alt tartışma alanı yükseklik sürükleyicisi
+    // Alt tartışma alanı yükseklik sürükleyicisi (geniş aralık: 180px - %84)
     const resizer = hostEl.querySelector('#cnDeckResizer');
     if (resizer) {
       resizer.addEventListener('mousedown', e => {
         e.preventDefault();
         const startY = e.clientY;
         const startH = ui.deckHeight;
+        const roomH = hostEl?.querySelector('#cnViewRoom')?.clientHeight || 820;
+        const maxH = Math.max(500, Math.round(roomH * 0.84));
         const onMove = ev => {
-          ui.deckHeight = Math.max(190, Math.min(520, startH - (ev.clientY - startY)));
+          ui.deckHeight = Math.max(180, Math.min(maxH, startH - (ev.clientY - startY)));
           const deckEl = hostEl?.querySelector('#cnDeck');
           if (deckEl) deckEl.style.height = `${ui.deckHeight}px`;
           scene3D?.resize();
@@ -1728,16 +2625,22 @@ export function createCouncilController({ getState, api, apply, toast, errorMsg,
     hostEl = container.querySelector('#cnStudio');
     lastSigs = {};
     bindEvents();
+    timerInterval = setInterval(tickTimers, 1000);
     sync(s);
   }
 
   function unmount() {
+    if (timerInterval) {
+      clearInterval(timerInterval);
+      timerInterval = null;
+    }
     if (scene3D) {
       scene3D.dispose();
       scene3D = null;
     }
     hostEl = null;
     lastSigs = {};
+    latestAnchors = [];
   }
 
   return { mount, sync, unmount, ui };

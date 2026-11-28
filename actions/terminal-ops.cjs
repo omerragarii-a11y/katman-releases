@@ -65,7 +65,18 @@ function create(K) {
     engineCmd: async (p, s, op) => {
       {
       let cmd;
-      if (p.engine === 'github') cmd = p.kind === 'push' ? 'git push' : p.kind === 'publish' ? 'gh repo create --source=. --private --push' : 'gh auth login';
+      if (p.engine === 'github') {
+        cmd = p.kind === 'push' ? 'git push' : p.kind === 'publish' ? 'gh repo create --source=. --private --push' : 'gh auth login';
+        if (p.kind === 'push') {
+          const linked = String(await K.git(['config', '--local', '--get', 'katman.githubRepository']).catch(() => '')).trim();
+          if (linked) {
+            const pushUrls = String(await K.git(['remote', 'get-url', '--push', '--all', 'origin'])).trim().split(/\r?\n/);
+            const allowed = [`https://github.com/${linked}`, `https://github.com/${linked}.git`, `git@github.com:${linked}.git`];
+            if (pushUrls.length !== 1 || !allowed.includes(pushUrls[0])) throw Error('GitHub gönderme adresi değişmiş. Göndermeden önce depoyu kontrol et.');
+            cmd = 'git push --set-upstream origin HEAD';
+          }
+        }
+      }
       else { const e = engines[p.engine], info = K.engineData[p.engine]; if (!e) throw Error('Motor bulunamadı.'); cmd = p.kind === 'install' ? (info?.installCommand || 'npm install -g ' + e.pkg + '@latest') : p.kind === 'update' ? (info?.updateCommand || e.update || 'npm install -g ' + e.pkg + '@latest') : p.kind === 'login' ? e.login : null }
       if (!cmd) throw Error('İşlem bulunamadı.');
       const id = p.engine + '-' + p.kind; K.makeTerminal(id, (engines[p.engine]?.name || 'GitHub') + ' · ' + ({ install: 'Kurulum', update: 'Güncelleme', login: 'Hesap', push: 'Push', publish: 'Yayın' }[p.kind]), cmd); return id

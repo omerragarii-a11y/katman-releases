@@ -1,0 +1,176 @@
+/* Keep the desktop shell inside its available window, including at high zoom. */
+.application,
+#main,
+#terminalPage,
+.crumb,
+.top-right,
+.page-bar > *,
+.board-bar > * {
+  min-inline-size: 0;
+}
+
+.topbar {
+  gap: 12px;
+  padding-inline: clamp(12px, 2.1vw, 28px);
+}
+.crumb #crumb,
+#localStatus {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.crumb #crumb { min-inline-size: 0; }
+.crumb > button,
+.top-right > button { flex-shrink: 0; }
+
+.page-bar-left { flex: 1 1 22rem; }
+.page-bar-right { margin-inline-start: auto; }
+.board-bar { flex-wrap: wrap; align-items: flex-start; }
+.board-bar-left { flex: 1 1 19rem; }
+.board-bar-right { flex: 0 1 auto; flex-wrap: wrap; margin-inline-start: auto; }
+.board-search, .board-filter { max-inline-size: 100%; }
+
+main[data-rendered-page="office"] .panel-head { flex-wrap: wrap; gap: 8px; }
+main[data-rendered-page="office"] .panel-head > * { min-inline-size: 0; max-inline-size: 100%; }
+main[data-rendered-page="office"] .panel-head .row { flex-wrap: wrap; }
+
+.settings-page-wrap { width: min(100%, 900px); max-inline-size: none; margin-inline: auto; }
+.settings-zoom-head,
+.settings-zoom-title,
+.settings-zoom-preset-list { min-inline-size: 0; }
+.settings-zoom-head,
+.settings-zoom-preset-list { flex-wrap: wrap; }
+.settings-zoom-slider-wrap { min-inline-size: 0; }
+.settings-zoom-ticks { flex-wrap: wrap; gap: 4px; }
+.flow-preview-head,
+.flow-preview-controls,
+.flow-preview-stage .summary-live-status { flex-wrap: wrap; }
+.flow-preview-stage :is(.summary-live-text, .summary-live-file) { min-inline-size: 0; overflow-wrap: anywhere; }
+
+/* Feature dialogs keep their own preferred size inside a shared viewport gutter. */
+dialog[open] {
+  --dialog-gutter: clamp(8px, 1.7vmin, 22px);
+  max-inline-size: calc(100dvw - 2 * var(--dialog-gutter));
+  max-block-size: calc(100dvh - 2 * var(--dialog-gutter));
+  overscroll-behavior: contain;
+}
+#modal #modalBody { min-inline-size: 0; }
+#modal .dialog-head,
+#modal .dialog-foot,
+dialog.ctx-preview .dialog-head {
+  gap: 8px;
+}
+#modal .dialog-heading { flex: 1 1 auto; }
+#modal .dialog-head > .icon-btn { flex: none; }
+#modal .dialog-foot,
+dialog.ctx-preview .dialog-head,
+.ctx-preview-actions,
+.annotator-tools {
+  flex-wrap: wrap;
+}
+#modal .dialog-foot > *,
+#modal .dialog-foot button,
+.ctx-preview-actions > button,
+.annotator-tools > * {
+  max-inline-size: 100%;
+  min-inline-size: 0;
+}
+#modal .dialog-foot button {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+#modal .dialog-foot button .ico { flex-shrink: 0; }
+#modal .dialog-foot :is(.ast-foot-left, .ast-foot-right) { flex-wrap: wrap; }
+#modal .dialog-foot .ast-foot-right { margin-inline-start: auto; justify-content: flex-end; }
+#modal .dialog-body :is(input:not([type=checkbox]):not([type=radio]), select, textarea, img) { max-inline-size: 100%; }
+#modal .dialog-body :is(.fields, .field, .two-fields) { min-inline-size: 0; }
+#modal .dialog-body .two-fields { grid-template-columns: repeat(2,minmax(0,1fr)); }
+
+#modal:is([data-kind="agent"],[data-kind="team-studio"],[data-kind="project-edit"]) #form {
+  max-block-size: min(878px, calc(100dvh - 2 * var(--dialog-gutter) - 2px));
+}
+#modal:is([data-kind="agent"],[data-kind="team-studio"],[data-kind="project-edit"]) #form > :is(.dialog-head,.dialog-foot,.form-error) {
+  flex: 0 0 auto;
+}
+#modal:is([data-kind="team-studio"],[data-kind="project-edit"]) .dialog-body {
+  min-block-size: 0;
+  overscroll-behavior: contain;
+}
+
+.tw-header-tools > .tw-capsule { max-inline-size: 100%; }
+.tw-header-tools > .tw-capsule:last-child { margin-inline-start: auto; }
+.tw-launch-capsule { flex-wrap: wrap; }
+.tw-launch-capsule > select { min-inline-size: 0; max-inline-size: 100%; }
+main.is-chat .session-new-menu,
+#twProfileMenu {
+  position: fixed;
+  inset: auto;
+  max-inline-size: calc(100dvw - 16px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  visibility: hidden;
+}
+main.is-chat .session-new-menu[data-placed],
+#twProfileMenu[data-placed] { visibility: visible; }
+.tw-dropdown-menu > * { flex: 0 0 auto; }
+
+@container (max-width: 950px) {
+  main.is-chat .chat-inspector:not(.inspector-open) { display: none; }
+}
+@container (width > 950px) {
+  body.insp-closed main.is-chat .chat-inspector { display: none; }
+}
+
+@container (max-width: 780px) {
+  main.is-chat .conversation-grid:not(.has-browser-pane),
+  body.insp-closed main.is-chat .conversation-grid:not(.has-browser-pane) {
+    grid-template-columns: clamp(124px, 26cqi, 182px) minmax(0, 1fr);
+  }
+  body.dir-closed main.is-chat .conversation-grid:not(.has-browser-pane) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  main.is-chat .chat-starters { grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); }
+  main.is-chat .chat-directory .session-tools { flex-wrap: wrap; }
+  main.is-chat .chat-directory .session-tools input { flex: 1 0 100%; }
+  .dir-quota-dock-host { padding-inline: 6px; }
+  .dir-quota-dock { padding-inline: 6px; }
+  .dq-head { flex-wrap: wrap; }
+  .chat-starter-top { flex-wrap: wrap; }
+  .chat-starter-top b { min-inline-size: 0; overflow-wrap: anywhere; }
+  main.is-chat .chat-header-actions { max-inline-size: 100%; flex-wrap: wrap; }
+}
+
+@media (max-width: 760px) {
+  .board-bar { gap: 7px; }
+  .board-bar-left, .board-bar-right { flex-basis: 100%; }
+  .board-bar-right { justify-content: flex-start; }
+  .crumb > span, .crumb > em { display: none; }
+  .tw-launch-capsule { flex: 1 1 auto; }
+  .tw-footer-right .tw-foot-cwd { max-inline-size: 110px; }
+  .cn-topbar { height: auto; min-height: 54px; flex-wrap: wrap; padding-block: 6px; gap: 6px; }
+  .cn-topbar-right { flex-wrap: wrap; margin-inline-start: auto; gap: 6px; }
+  .todo-send-strip > * { max-inline-size: 100%; }
+  #modal .dialog-foot { justify-content: flex-end; }
+  #modal .dialog-foot :is(.dialog-foot-hint, .task-foot-hint) { flex-basis: 100%; }
+}
+
+@media (max-width: 600px) {
+  #modal .dialog-body .two-fields { grid-template-columns: minmax(0, 1fr); }
+  .settings-zoom-head { align-items: flex-start; }
+  .topbar #localStatus { display: none; }
+  .settings-zoom-ticks { display: none; }
+}
+
+@media (max-height: 620px) {
+  #modal .dialog-head, #modal .dialog-foot { padding-block: 8px; }
+  #modal .dialog-glyph { width: 32px; height: 32px; flex-basis: 32px; }
+  #modal .dialog-body { padding-block: 10px; }
+  #modal[data-kind="agent"] .dialog-body { padding-block: 0; }
+  #modal .ast-tabs { margin-block: 7px; }
+}
+
+@media (min-width: 1800px) {
+  .settings-page-wrap { width: min(100%, 1040px); }
+  main.is-chat .chat-starters { max-inline-size: 820px; margin-inline: auto; }
+}

@@ -345,9 +345,13 @@ function parseClaudeLimits(event){
 // Ekip turu (office.cjs) ve normal sohbet (normal-chat.cjs) bağlam taşmasını aynı kuralla kurtarır:
 // yalnız devam eden yerel oturumda, iptal edilmemiş turda ve tur başına bir kez.
 const CONTEXT_OVERFLOW=/context[ _-]?(length|window)|too long|prompt is too long|maximum context|token limit/i;
+// Yerel oturum kaybolduysa (Codex "thread not found"/"no rollout found", Claude "No conversation found") aynı kurtarma yolu: oturumu sıfırla, tam istemle bir kez yeniden dene.
+const STALE_SESSION=/thread not found|no rollout found|no conversation found|oturumu bulunamad/i;
 function canRecoverContext(error,{resumeId,recovered=false,signal}={}){
  if(recovered||!resumeId||signal?.aborted)return false;
- return CONTEXT_OVERFLOW.test(String(error?.message||error||''));
+ if(error?.staleSession)return true;
+ const msg=String(error?.message||error||'');
+ return CONTEXT_OVERFLOW.test(msg)||STALE_SESSION.test(msg);
 }
 function observedQuota(id){
  const data=observedQuotas.get(id)||{},now=Date.now()/1000;
@@ -851,9 +855,10 @@ function invocation(agent,prompt,project,files=[]){
     }else if(agent.memoryMcp?.length){
       flags.push('--mcp-config',JSON.stringify({mcpServers:Object.fromEntries(agent.memoryMcp.map(m=>['katman_'+m.name,{type:'http',url:m.url}]))}));
     }
-    // Tasarruf hook'ları (rtk, graft, codegraph-sync, context-mode…) her ajan turunda açık kalır.
-    // Yalnız araçsız iç çağrılarda (hızlı takım planı, kurtarma, bahçıvan, checkpoint) kapanır.
-    const settings=noMcp?{ultracode:false,disableAllHooks:true}:{ultracode:false},deny=(!schemaOrNoMcp&&!agent.schema&&agent.normalChat&&!disabled.includes(SUBAGENTS_OFF))?[]:['Agent','Task','TeamCreate','Workflow'];
+    // Tasarruf hook'ları (rtk, graft, codegraph-sync, context-mode…) normal ajan turlarında açık kalır;
+    // yalnız araçsız iç çağrılarda (noMcp) veya açıkça agent.disableHooks istendiğinde (örn. Zihin Konseyi ayarı) kapanır.
+    const hooksDisabled=noMcp||Boolean(agent.disableHooks);
+    const settings=hooksDisabled?{ultracode:false,disableAllHooks:true}:{ultracode:false},deny=(!schemaOrNoMcp&&!agent.schema&&agent.normalChat&&!disabled.includes(SUBAGENTS_OFF))?[]:['Agent','Task','TeamCreate','Workflow'];
     if(agent.webMode==='on')flags.push('--allowedTools','WebSearch','WebFetch');if(agent.webMode==='off')deny.push('WebSearch','WebFetch');
     for(const n of inventory.mcp)if(mcpAllOff||disabled.includes('mcp:'+n))deny.push('mcp__'+n+'__*');
     const offSkills=inventory.skills.filter(s=>disabled.includes('skills:'+s.name)).map(s=>s.name);
@@ -866,9 +871,11 @@ function invocation(agent,prompt,project,files=[]){
     // kullanıcı tasarruf hook'ları ile token/bütçe sınırları (ENABLE_TOOL_SEARCH, MAX_THINKING_TOKENS, skill bütçesi) korunur.
     if(schemaOrNoMcp||disabled.includes(CONTEXT_USER_OFF)){
       flags.push('--setting-sources','project,local');
-      if(!noMcp){
+      if(!hooksDisabled){
         const hooks=userClaudeHooks(project);
         if(hooks)settings.hooks=hooks;
+      }
+      if(!noMcp){
         const eff=userClaudeEfficiencySettings();
         Object.assign(settings,eff.settings);
         for(const [k,v] of Object.entries(eff.env)){

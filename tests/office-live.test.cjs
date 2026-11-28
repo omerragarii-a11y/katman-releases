@@ -178,3 +178,29 @@ test('recentOfficeFeed yüksek sinyalli hareketleri ve Normal CLI turlarını bi
   assert.match(html, /Görev tamamlandı/);
   assert.match(html, /data-action="openSession"/);
 });
+
+test('collectLiveSessions harici uygulamaya gönderilmiş ve süren görevi Harici kartı olarak gösterir', async () => {
+  const { collectLiveSessions, renderLiveCard } = await loadOfficeLive();
+  const s = baseState();
+  s.tasks = [
+    {
+      id: 'k1', title: 'Giriş ekranı', status: 'Yapılıyor',
+      notes: [{ by: 'mcp', text: 'Form doğrulaması yazılıyor' }],
+      externalRun: { app: 'antigravity', label: 'Antigravity', targetTitle: 'katman', startedAt: s.now - 125_000, viaMcp: true }
+    },
+    { id: 'k2', title: 'Bitti', status: 'Kontrol', externalRun: { app: 'claude', label: 'Claude', startedAt: s.now - 5000, completedAt: s.now } },
+    { id: 'k3', title: 'Bekliyor', status: 'Yapılacak', externalRun: { app: 'codex', label: 'Codex', startedAt: s.now - 5000 } }
+  ];
+  const list = collectLiveSessions(s, s.now);
+  assert.equal(list.length, 1);
+  const ext = list[0];
+  assert.equal(ext.mode, 'external');
+  assert.equal(ext.label, 'Antigravity');
+  assert.equal(ext.since, s.now - 125_000);
+  assert.match(ext.subtitle, /MCP bağlı/);
+  const html = renderLiveCard(ext, s.now);
+  assert.match(html, /is-external/);
+  assert.match(html, /data-action="task" data-id="k1"/);
+  assert.match(html, /Görevi aç/);
+  assert.match(html, /Antigravity/);
+});

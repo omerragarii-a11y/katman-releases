@@ -835,6 +835,20 @@ main.is-board .lane .taskcard.is-selected::before{
   border-color:rgba(182,216,136,.28);
   color:#cde6a2;
 }
+.taskcard-duration{white-space:nowrap}
+.taskcard-duration.is-running{
+  background:rgba(120,190,255,.1);
+  border-color:rgba(120,190,255,.32);
+  color:#b9dcff;
+}
+.taskcard-duration.is-running .ico{animation:taskcard-timer-pulse 1.6s ease-in-out infinite}
+.taskcard-duration.is-done{
+  background:rgba(182,216,136,.08);
+  border-color:rgba(182,216,136,.24);
+  color:#bcd99a;
+}
+@keyframes taskcard-timer-pulse{0%,100%{opacity:1}50%{opacity:.45}}
+@media (prefers-reduced-motion:reduce){.taskcard-duration.is-running .ico{animation:none}}
 .taskcard-time{
   font:10px var(--mono);
   color:#758374;
@@ -2244,6 +2258,10 @@ main.is-board .lane.is-custom-lane:focus-within .lane-custom-acts{
   background:rgba(210,244,122,.1);
 }
 .bap-item.is-done{opacity:.76;}
+.bap-item[draggable="true"]{cursor:grab;}
+.bap-item.is-dragging{opacity:.4;cursor:grabbing;}
+.bap-item.is-drop-before{box-shadow:inset 0 3px 0 #d2f47a;}
+.bap-item.is-drop-after{box-shadow:inset 0 -3px 0 #d2f47a;}
 .bap-rank{
   display:inline-grid;
   place-items:center;

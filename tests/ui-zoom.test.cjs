@@ -5,12 +5,14 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { normalizeUiZoom } = require('../main.cjs');
 
-test('normalizeUiZoom: alt sınır %100, üst sınır %150 olarak sabitler', () => {
+test('normalizeUiZoom: alt sınır %80, üst sınır %150 olarak sabitler', () => {
   assert.equal(normalizeUiZoom(undefined), 100);
   assert.equal(normalizeUiZoom(null), 100);
   assert.equal(normalizeUiZoom('abc'), 100);
-  assert.equal(normalizeUiZoom(50), 100);
-  assert.equal(normalizeUiZoom(99), 100);
+  assert.equal(normalizeUiZoom(50), 80);
+  assert.equal(normalizeUiZoom(99), 99);
+  assert.equal(normalizeUiZoom(''), 100);
+  assert.equal(normalizeUiZoom(90), 90);
   assert.equal(normalizeUiZoom(100), 100);
   assert.equal(normalizeUiZoom(110), 110);
   assert.equal(normalizeUiZoom(125.4), 125);

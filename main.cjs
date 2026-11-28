@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, Notification, shell, Menu, clipboard, nativeImage, Tray } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, Notification, shell, Menu, clipboard, nativeImage, Tray, screen } = require('electron');
 
 function planBulkTaskDelete(tasks, ids, runningIds, extra = {}) {
   if (!Array.isArray(ids) || !ids.length) throw Error('Silinecek kart listesi boş olamaz.');
@@ -42,9 +42,10 @@ function planBulkTaskDelete(tasks, ids, runningIds, extra = {}) {
 }
 
 function normalizeUiZoom(value) {
+  if (value == null || (typeof value === 'string' && !value.trim())) return 100;
   const n = Number(value);
   if (!Number.isFinite(n)) return 100;
-  return Math.max(100, Math.min(150, Math.round(n)));
+  return Math.max(80, Math.min(150, Math.round(n)));
 }
 
 module.exports = { planBulkTaskDelete, normalizeUiZoom };
@@ -53,6 +54,7 @@ if (!app || typeof app.whenReady !== 'function') return;
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
 const { randomUUID } = require('node:crypto');
 const { Office, fresh, palette, buildSoloHandoffPackage } = require('./office.cjs');
+const { beginTaskTiming, endTaskTiming, settleTaskTimingsOnLoad } = require('./task-timing.cjs');
 const { engines, FALLBACK_MODELS, inspect, scanCapabilities, config: engineDiskConfig, clearConfigCache, claudeQuota, codexQuota, geminiQuota, call, resolveTool, observedQuota, execute, stopHandshakes, activityKind: engineActivityKind, computeSmartLeanDisabled, cleanupStaleMcpFiles } = require('./engine.cjs');
 const { SessionPool } = require('./session-pool.cjs');
 const { KatmanMcpBridge } = require('./katman-mcp-bridge.cjs');
@@ -217,6 +219,19 @@ function prewarmTeamMembers(run) {
 }
 const root = () => office.s.project;
 let appUpdateCache = { at: 0, value: { available: false, currentVersion: '' } };
+const updateRepository = require('./package.json').updateRepository || '';
+let remoteAppUpdate = null;
+let remoteUpdateCheck = null;
+let downloadingAppUpdate = false;
+function checkRemoteAppUpdate() {
+  if (!updateRepository) return;
+  remoteUpdateCheck ??= appUpdater.checkGitHubUpdate(updateRepository, app.getVersion()).then(update => {
+    remoteAppUpdate = update;
+    appUpdateCache.at = 0;
+    sendState();
+  }).catch(error => console.warn('Katman GitHub güncelleme kontrolü:', error.message)).finally(() => { remoteUpdateCheck = null; });
+  return remoteUpdateCheck;
+}
 function getAppUpdate(force = false) {
   const now = Date.now();
   if (!force && now - appUpdateCache.at < 15000) return appUpdateCache.value;
@@ -228,7 +243,8 @@ function getAppUpdate(force = false) {
     ...(preferences?.projects || []).map(pr => pr?.folder ? path.join(pr.folder, 'dist') : '')
   ];
   try { dirs.push(path.dirname(app.getPath('exe')), path.resolve(path.dirname(app.getPath('exe')), '..')); } catch { }
-  const val = appUpdater.detectAppUpdate({ currentVersion: app.getVersion(), currentBuildTime: buildTime, searchDirs: dirs });
+  const local = appUpdater.detectAppUpdate({ currentVersion: app.getVersion(), currentBuildTime: buildTime, searchDirs: dirs });
+  const val = remoteAppUpdate && (!local.available || appUpdater.compareVer(remoteAppUpdate.version, local.version) >= 0) ? remoteAppUpdate : local;
   appUpdateCache = { at: now, value: val };
   return val;
 }
@@ -388,10 +404,12 @@ function setProject(folder) {
   closeAssistantSession();
   const base = app.getPath('userData');
   const nextStore = openStore(base, folder, { log: m => console.warn('[depo]', m) }), loaded = nextStore.load(); let s;
-  if (loaded) { s = loaded; for (const task of s.tasks) if (['Yapılıyor', 'Kontrol'].includes(task.status) && task.active) { task.status = 'Beklemede'; task.active = false; task.interrupted = true; task.error = 'Yarım kaldı: uygulama kapandı.' } for (const task of s.tasks) if (task.todos?.items?.length && task.todos.owner !== 'leader' && (task.status === 'Bitti' || task.error)) task.todos = settleStaleTodos(task.todos, { steps: (s.feed || []).filter(e => e.task === task.id), verification: task.verification, reportText: (s.reports || []).findLast(r => r.task === task.id)?.text || '', failed: task.status !== 'Bitti', error: task.error || '' }); for (const task of s.tasks) if (task.queued) { delete task.queued; task.status = 'Beklemede'; task.error = 'Sıradayken uygulama kapandı.' } for (const task of s.tasks) if (task.quotaWait) { const kept = task.status === 'Beklemede' && restoreQuotaWait(task.quotaWait); if (kept) task.quotaWait = kept; else { delete task.quotaWait; delete task.quotaTries } } for (const d of s.decisions) if (['Yanıt bekleniyor', 'Onay bekliyor', 'Lider karar veriyor'].includes(d.status)) d.status = 'Oturum kapandı' } else {
+  if (loaded) { s = loaded; for (const task of s.tasks) if (['Yapılıyor', 'Kontrol'].includes(task.status) && task.active) { task.status = 'Beklemede'; task.active = false; task.interrupted = true; task.error = 'Yarım kaldı: uygulama kapandı.' } settleTaskTimingsOnLoad(s.tasks); for (const task of s.tasks) if (task.todos?.items?.length && task.todos.owner !== 'leader' && (task.status === 'Bitti' || task.error)) task.todos = settleStaleTodos(task.todos, { steps: (s.feed || []).filter(e => e.task === task.id), verification: task.verification, reportText: (s.reports || []).findLast(r => r.task === task.id)?.text || '', failed: task.status !== 'Bitti', error: task.error || '' }); for (const task of s.tasks) if (task.queued) { delete task.queued; task.status = 'Beklemede'; task.error = 'Sıradayken uygulama kapandı.' } for (const task of s.tasks) if (task.quotaWait) { const kept = task.status === 'Beklemede' && restoreQuotaWait(task.quotaWait); if (kept) task.quotaWait = kept; else { delete task.quotaWait; delete task.quotaTries } } for (const d of s.decisions) if (['Yanıt bekleniyor', 'Onay bekliyor', 'Lider karar veriyor'].includes(d.status)) d.status = 'Oturum kapandı' } else {
     s = fresh(folder, { empty: true }); s.setup = !!preferences.setup;
   }
   if (office) { office.abortAllConsults?.(); save(); } normalChat?.abortAll(); council?.abortAll(); workspaceGuard?.clear(); autoCompactor?.stop(); sessionPool?.clear(); s.normalChats = normalizeNormalChats(s.normalChats); s.councils = normalizeCouncils(s.councils); mergeShared(s); store?.close(); store = nextStore; documentFile = path.join(base, 'office-' + projectKey(folder) + '.json');
+  if (s.setup) preferences.setup = true;
+  else if (preferences.setup) s.setup = true;
   sessionPool = new SessionPool({ fallbackExecute: execute, onChange: () => changed() });
   office = new Office(s, changed, executeWithPool);
   office.onLive = liveChanged;
@@ -527,6 +545,7 @@ function setProject(folder) {
       if (reply?.engine) turnQuotaTracker.begin(reply, [reply.engine]);
       if (office && reply?.kanbanTaskId) {
         const kt = office.s.tasks.find(x => x.id === reply.kanbanTaskId);
+        if (kt) beginTaskTiming(kt, Date.now(), { resume: kt.status === 'Beklemede' });
         if (kt && kt.status !== 'Yapılıyor') {
           kt.status = 'Yapılıyor';
           kt.error = '';
@@ -558,6 +577,7 @@ function setProject(folder) {
         if (reply.kanbanTaskId) {
           const kt = office.s.tasks.find(x => x.id === reply.kanbanTaskId);
           if (kt) {
+            if (!reply.error || !chat.quotaWait) endTaskTiming(kt);
             if (!reply.error) {
               kt.status = 'Bitti';
               kt.error = '';
@@ -707,6 +727,7 @@ function completeLinkedTerminalTask(t, { fromExit = false, exitCode = 0 } = {}) 
   if (task.externalRun?.terminalId && task.externalRun.terminalId !== t.id) return;
   if (fromExit && exitCode !== 0) return;
   task.status = nextStatus;
+  endTaskTiming(task);
   if (task.externalRun) {
     task.externalRun.completedAt = Date.now();
     task.externalRun.completedBy = 'katman-terminal';
@@ -1257,11 +1278,20 @@ async function action(op, p = {}) {
     case 'storageInfo': return { kind: store?.kind || 'yok', reason: store?.reason || '', file: store?.file || '' };
     case 'perfStall': { perf.rendererStalls(p.stalls); return { ok: true } }
     case 'refreshContext': { refreshFootprints(root(), true); return snapshot() }
-    case 'checkAppUpdate': { const u = getAppUpdate(true); changed(); return u }
+    case 'checkAppUpdate': { await checkRemoteAppUpdate(); return getAppUpdate(true) }
     case 'installAppUpdate': {
       const u = getAppUpdate(true);
+      const options = { installDir: app.isPackaged ? path.dirname(app.getPath('exe')) : undefined };
+      if (u.source === 'github') {
+        if (downloadingAppUpdate) throw Error('Güncelleme zaten indiriliyor.');
+        downloadingAppUpdate = true;
+        try {
+          const installer = await appUpdater.downloadGitHubUpdate(u, app.getPath('temp'));
+          return appUpdater.launchAppUpdate(installer, options);
+        } finally { downloadingAppUpdate = false; }
+      }
       if (!u.available || !u.installerPath) throw Error('Kurulacak yeni Katman sürümü bulunamadı.');
-      return appUpdater.launchAppUpdate(u.installerPath);
+      return appUpdater.launchAppUpdate(u.installerPath, options);
     }
     case 'session': {
       const target = required(p.target, 90);
@@ -1388,6 +1418,13 @@ async function action(op, p = {}) {
       for (const t of s.teams) if (t.floor > n) t.floor--; for (const a of people) a.floor = to; for (const a of s.agents) if (a.floor > n) a.floor--; s.floors.splice(n - 1, 1); break
     }
     case 'state': return snapshot();
+    case 'themeStyles': {
+      const ui = path.join(__dirname, 'ui');
+      const files = (await fs.promises.readdir(ui, {withFileTypes: true}))
+        .filter(file => file.isFile() && path.extname(file.name) === '.css');
+      return Object.fromEntries(await Promise.all(files.map(async ({name}) =>
+        [name, await fs.promises.readFile(path.join(ui, name), 'utf8')])));
+    }
     case 'scan': void refresh(true); void Promise.all([claudeQuota({ force: true }).then(q => { if (q && engineData.claude) { engineData.claude.quota = q; changed() } }), codexQuota({ force: true }).then(q => { if (q && engineData.codex) { engineData.codex.quota = q; changed() } }), geminiQuota({ force: true }).then(q => { if (q && engineData.gemini) { engineData.gemini.quota = q; changed() } })]); return;
     case 'refreshQuotas': {
       const force = Boolean(p?.force);
@@ -1424,7 +1461,32 @@ async function action(op, p = {}) {
       browserManager?.setBounds?.(browserManager.bounds); // re-scale embedded browser view to the new zoom
       break
     }
-    case 'setup': s.setup = true; preferences.setup = true; fs.writeFileSync(path.join(app.getPath('userData'), 'preferences.json'), JSON.stringify(preferences)); break;
+    case 'setup': s.setup = true; preferences.setup = true; savePreferences(); break;
+    case 'githubRepositories': {
+      const login = String(await call('gh', ['api', 'user', '--jq', '.login'])).trim();
+      const pages = JSON.parse(await call('gh', ['api', '--paginate', '--slurp', 'user/repos?affiliation=owner,collaborator,organization_member&sort=updated&per_page=100']));
+      return { login, repositories: pages.flat().filter(repo => repo.permissions?.push && !repo.archived).map(repo => repo.full_name) };
+    }
+    case 'githubLinkRepository': {
+      const cwd = root();
+      const top = String(await git(['rev-parse', '--show-toplevel'], { cwd }).catch(() => '')).trim();
+      if (top && path.resolve(top).toLowerCase() !== path.resolve(cwd).toLowerCase()) throw Error('Önce Git deposunun kök klasörünü proje olarak aç.');
+      const name = String(p.name || '').trim();
+      const create = p.create === true;
+      if (!(create ? /^[a-z\d_][\w.-]{0,99}$/i : /^[a-z\d][\w.-]*\/[a-z\d_.][\w.-]*$/i).test(name) || name.split('/').some(part => part === '.' || part === '..')) throw Error('Geçerli bir depo adı gir.');
+      const origin = top ? String(await git(['config', '--get', 'remote.origin.url'], { cwd }).catch(() => '')).trim() : '';
+      if (origin && create) throw Error('Bu projeye zaten bir origin bağlı. Yeni depo oluşturmadan önce farklı bir proje aç.');
+      if (create) await call('gh', ['repo', 'create', name, '--private'], { cwd });
+      const repo = JSON.parse(await call('gh', ['repo', 'view', name, '--json', 'nameWithOwner,url,viewerPermission'], { cwd }));
+      if (!['ADMIN', 'MAINTAIN', 'WRITE'].includes(repo.viewerPermission) || repo.url !== `https://github.com/${repo.nameWithOwner}`) throw Error('Bu depoya yazma izni bulunamadı.');
+      if (origin && origin !== repo.url && origin !== `${repo.url}.git` && origin !== `git@github.com:${repo.nameWithOwner}.git`) throw Error('Bu projeye farklı bir origin bağlı. Var olan bağlantı korundu.');
+      if (!top) await git(['init'], { cwd });
+      if (!origin) await git(['remote', 'add', 'origin', `${repo.url}.git`], { cwd });
+      await git(['config', '--local', 'credential.https://github.com.helper', '!gh auth git-credential'], { cwd });
+      await git(['config', '--local', 'push.autoSetupRemote', 'true'], { cwd });
+      await git(['config', '--local', 'katman.githubRepository', repo.nameWithOwner], { cwd });
+      return repo.nameWithOwner;
+    }
     case 'project': { free(); const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] }); if (!r.canceled) { endTerminal(); setProject(fs.realpathSync(r.filePaths[0])); if (preferences.setup) office.s.setup = true; if (scan) await scan; void refresh() } break }
     case 'renameFloor': { const i = Number(p.floor) - 1; if (!Number.isInteger(i) || !s.floors[i]) throw Error('Kat bulunamadı.'); s.floors[i] = required(p.name, 40); break }
     case 'floor': s.floors.push(required(p.name, 40)); break;
@@ -1595,10 +1657,20 @@ app.whenReady().then(() => {
   }
   const scratch = path.join(base, 'Stüdyo'); fs.mkdirSync(scratch, { recursive: true }); setProject(preferences.folder && fs.existsSync(preferences.folder) ? preferences.folder : scratch);
   app.setAppUserModelId('Katman.AgentStudio');
-  win = new BrowserWindow({ title: 'Katman — Ajan Ofisi', icon: path.join(__dirname, 'assets', 'katman.png'), width: 1530, height: 940, minWidth: 920, minHeight: 640, show: false, backgroundColor: '#0d100e', autoHideMenuBar: true, webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false } });
+  const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  const minWidth = Math.min(920, area.width), minHeight = Math.min(640, area.height);
+  const width = Math.max(minWidth, Math.min(1530, area.width - 32));
+  const height = Math.max(minHeight, Math.min(940, area.height - 32));
+  const x = area.x + Math.round((area.width - width) / 2);
+  const y = area.y + Math.round((area.height - height) / 2);
+  win = new BrowserWindow({ title: 'Katman — Ajan Ofisi', icon: path.join(__dirname, 'assets', 'katman.png'), x, y, width, height, minWidth, minHeight, show: false, backgroundColor: '#0d100e', autoHideMenuBar: true, webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false } });
   let shown = false;
   const revealWindow = () => { if (shown || !win || win.isDestroyed()) return; shown = true; win.show() };
   win.once('ready-to-show', revealWindow);
+  if (updateRepository) {
+    void checkRemoteAppUpdate();
+    setInterval(checkRemoteAppUpdate, 30 * 60 * 1000).unref();
+  }
   setTimeout(revealWindow, 1500);
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' })); win.webContents.on('will-navigate', e => e.preventDefault());
   win.webContents.session.setPermissionRequestHandler((_wc, permission, callback) => {

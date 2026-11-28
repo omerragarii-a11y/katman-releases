@@ -172,8 +172,11 @@ async function preview(s,back,result){
    :kind==='compact'
     ?title(op.id)+(op.title&&op.title!==byId.get(op.id)?.title?' <span>→</span> <b>'+esc(op.title)+'</b>':'')
     :title(op.id);
-  const extra=kind==='archive'?op.reason:kind==='tag'?op.tags.map(t=>'#'+t).join(' '):(kind==='merge'||kind==='compact')?op.body.slice(0,220):'';
-  rows.push('<label class="garden-op"><input type="checkbox" checked data-op="'+kind+':'+i+'"><span class="garden-kind '+kind+'">'+opLabels[kind]+'</span><span class="garden-op-text">'+notes+(extra?'<small>'+esc(extra)+'</small>':'')+'</span></label>');
+  const rewrite=kind==='merge'||kind==='compact';
+  const extra=kind==='archive'?op.reason:kind==='tag'?op.tags.map(t=>'#'+t).join(' '):rewrite&&op.body.length<=220?op.body:'';
+  // Long rewritten bodies stay fully reviewable before approval instead of being cut at 220 chars.
+  const fullBody=rewrite&&op.body.length>220?'<details class="garden-body"><summary>'+esc(op.body.slice(0,220))+'… <b>tamamını gör</b></summary><pre>'+esc(op.body)+'</pre></details>':'';
+  rows.push('<label class="garden-op"><input type="checkbox" checked data-op="'+kind+':'+i+'"><span class="garden-kind '+kind+'">'+opLabels[kind]+'</span><span class="garden-op-text">'+notes+(extra?'<small>'+esc(extra)+'</small>':'')+fullBody+'</span></label>');
  });
  const total=rows.length;
  const est=result.tokenEstimate;

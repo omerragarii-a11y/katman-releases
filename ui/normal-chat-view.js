@@ -19,6 +19,7 @@ import { buildInterleavedSegments, renderInterleavedTimelineHtml, renderRichStep
 import { heartbeatStatusLineHtml } from './heartbeat-display.js';
 import { richResultStripHtml, interactionCardsHtml } from './interaction-cards.js';
 import { reportCapRailHtml } from './report-cap-rail.js';
+import { replyFooterHtml, replyMemoryBadge } from './reply-footer.js';
 
 const stampClock = t => new Date(t).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const duration = ms => {
@@ -395,9 +396,6 @@ export function normalChatView(s, chat, draft, ctx, directory) {
     const turnQuotaHtml = !m.error && m.quotaReport
       ? renderTurnQuotaPill(m.quotaReport, { id: 'ntq-' + m.id })
       : '';
-    const turnMetaBarHtml = (turnStepsHtml || turnQuotaHtml)
-      ? `<div class="turn-meta-bar">${turnStepsHtml}${turnQuotaHtml}</div>`
-      : '';
     const turnChangeItems = collectSessionChanges([m], s.project);
     const turnDockId = 'ncd-' + m.id;
     const turnChangesHtml = turnChangeItems.length
@@ -441,18 +439,17 @@ export function normalChatView(s, chat, draft, ctx, directory) {
           ${richResultStripHtml(m.text, m.edited)}
           ${Array.isArray(m.screenshots) && m.screenshots.length ? `<div class="chat-shot-strip" aria-label="Tarayıcı ekran görüntüleri">${messageImages(m.screenshots)}</div>` : ''}
           ${turnChangesHtml}
-          ${turnMetaBarHtml}
-          ${m.text ? (() => {
-            const mr = m.memoryResult;
-            const memBadge = (m.memoryPending || mr?.status === 'pending')
-              ? `<button type="button" class="mini reply-memory-pill is-pending" data-action="memoryInbox" title="Onay bekleyen hafıza önerilerini incele">${icon('brain')}<span>Hafızaya eklensin mi?${mr?.pending > 1 ? ' (' + mr.pending + ')' : ''}</span></button>`
-              : mr?.status === 'saved'
-                ? `<button type="button" class="mini reply-memory-pill is-saved" data-action="memory" title="Otomatik hafıza güncellendi · proje notlarını aç">${icon('brain')}<span>Otomatik hafıza güncellendi${mr.added > 0 ? ' (+' + mr.added + ')' : ''}</span></button>`
-                : mr?.status === 'existing'
-                  ? `<button type="button" class="mini reply-memory-pill is-existing" data-action="memory" title="Bu yanıttaki notlar zaten proje hafızasında">${icon('brain')}<span>Hafızada güncel</span></button>`
-                  : '';
-            return `<div class="reply-tools">${btn('openNormalReplyReader', 'Detaylı aç', 'book-open', 'mini', 'data-id="' + esc(chat.id) + '" data-message="' + esc(m.id) + '"')}${btn('normalReplyCopy', 'Kopyala', 'copy', 'mini', 'data-id="' + esc(chat.id) + '" data-message="' + esc(m.id) + '"')}${btn('normalChatFork', 'Buradan çatalla', 'git-branch', 'mini', 'data-id="' + esc(chat.id) + '" data-message="' + esc(m.id) + '"')}${btn('normalReplyMemory', 'Hafızaya ekle', 'brain', 'mini', 'data-id="' + esc(chat.id) + '" data-message="' + esc(m.id) + '"')}${memBadge}</div>`;
-          })() : ''}
+          ${(() => {
+            const memory = m.text ? replyMemoryBadge(m.memoryResult, m.memoryPending) : { html: '', urgent: false };
+            const ids = 'data-id="' + esc(chat.id) + '" data-message="' + esc(m.id) + '"';
+            return replyFooterHtml({
+              key: 'n-' + m.id,
+              stepsHtml: turnStepsHtml,
+              pinnedHtml: m.text ? `<button type="button" class="mini reply-quick" data-action="normalReplyCopy" ${ids} title="Kopyala" aria-label="Kopyala">${icon('copy')}</button>${memory.urgent ? memory.html : ''}` : '',
+              quotaHtml: turnQuotaHtml,
+              toolsHtml: m.text ? btn('openNormalReplyReader', 'Detaylı aç', 'book-open', 'mini', ids) + btn('normalReplyCopy', 'Kopyala', 'copy', 'mini', ids) + btn('normalChatFork', 'Buradan çatalla', 'git-branch', 'mini', ids) + btn('normalReplyMemory', 'Hafızaya ekle', 'brain', 'mini', ids) + (memory.urgent ? '' : memory.html) : ''
+            });
+          })()}
         </div>
       </article>
     </div>`;

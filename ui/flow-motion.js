@@ -36,6 +36,12 @@ export const FLOW_MOTION_STYLES = Object.freeze([
     desc: 'Sol kenar vurgu çizgisi anlık parlayıp ardından metin ve kart yumuşak yaylanarak yerine oturur.'
   },
   {
+    id: 'soft-lift',
+    name: 'Yumuşak Yükseliş',
+    badge: 'Hafif',
+    desc: 'Yeni adım birkaç piksel yukarı süzülerek netleşir. Satır yüksekliği sabit kalır.'
+  },
+  {
     id: 'instant',
     name: 'Anlık (Animasyonsuz)',
     badge: 'Sade',
@@ -68,7 +74,7 @@ export function normalizeFlowPrefs(raw = {}) {
   const r = raw && typeof raw === 'object' ? raw : {};
   const stepMotion = VALID_MOTIONS.has(r.stepMotion) ? r.stepMotion : DEFAULT_FLOW_PREFS.stepMotion;
   const teamMotion = r.teamMotion === 'same' || VALID_MOTIONS.has(r.teamMotion) ? r.teamMotion : DEFAULT_FLOW_PREFS.teamMotion;
-  const motionSpeed = r.motionSpeed in VALID_SPEEDS ? r.motionSpeed : DEFAULT_FLOW_PREFS.motionSpeed;
+  const motionSpeed = Object.hasOwn(VALID_SPEEDS, r.motionSpeed) ? r.motionSpeed : DEFAULT_FLOW_PREFS.motionSpeed;
   const cNum = Number(r.coalesceMs);
   const coalesceMs = VALID_COALESCE.has(cNum) ? cNum : DEFAULT_FLOW_PREFS.coalesceMs;
   const dhNum = Number(r.diffHoverDelayMs);
@@ -164,13 +170,16 @@ export function transitionStatusText(textEl, nextText, { title = '', isFocus = f
   if (!textEl) return;
   const cleanNext = String(nextText ?? '');
   const curText = textEl.dataset.flowCurText ?? textEl.textContent ?? '';
+  const st = getSwapState(textEl);
   if (curText === cleanNext) {
+    clearTimeout(st.timer);
+    st.timer = 0;
+    st.pendingText = null;
     textEl.classList.toggle('is-focus', Boolean(isFocus));
     if (title) textEl.title = title;
     return;
   }
 
-  const st = getSwapState(textEl);
   const commit = (val, tVal, focusVal) => {
     st.timer = 0;
     st.pendingText = null;
@@ -180,6 +189,9 @@ export function transitionStatusText(textEl, nextText, { title = '', isFocus = f
     textEl.dataset.flowCurText = val;
     textEl.classList.toggle('is-focus', Boolean(focusVal));
     textEl.title = tVal || val;
+    clearTimeout(st.ghostTimer);
+    clearTimeout(textEl._flowAnimTimer);
+    textEl.classList.remove('is-ticker-host', 'is-flow-swap');
 
     if (motion === 'instant' || !prevVal) {
       textEl.textContent = val;
@@ -187,7 +199,6 @@ export function transitionStatusText(textEl, nextText, { title = '', isFocus = f
     }
 
     if (motion === 'ticker') {
-      clearTimeout(st.ghostTimer);
       textEl.classList.add('is-ticker-host');
       textEl.innerHTML = `<span class="flow-ticker-out" aria-hidden="true">${esc(prevVal)}</span><span class="flow-ticker-in">${esc(val)}</span>`;
       st.ghostTimer = setTimeout(() => {
@@ -259,11 +270,15 @@ function patchIlStream(curStream, nextStream, durMs, motion) {
     // Mevcut düğüm: .il-step-group ise open durumunu koruyarak yalnız değişen parçaları güncelle
     if (existing.matches('details.il-step-group') && nextChild.matches('details.il-step-group')) {
       const wasOpen = existing.open;
+      const isEntering = existing.classList.contains('is-flow-enter');
       existing.className = nextChild.className;
+      if (isEntering) existing.classList.add('is-flow-enter');
       const curSum = existing.querySelector(':scope > summary');
       const nextSum = nextChild.querySelector(':scope > summary');
       if (curSum && nextSum && curSum.innerHTML !== nextSum.innerHTML) {
+        const summaryChanged = curSum.querySelector('.il-step-sum')?.textContent !== nextSum.querySelector('.il-step-sum')?.textContent;
         curSum.innerHTML = nextSum.innerHTML;
+        if (summaryChanged && motion !== 'instant') triggerReflowAnim(curSum, 'is-flow-enter', durMs);
       }
       const curBody = existing.querySelector(':scope > .il-step-body');
       const nextBody = nextChild.querySelector(':scope > .il-step-body');
@@ -271,6 +286,8 @@ function patchIlStream(curStream, nextStream, durMs, motion) {
         curBody.innerHTML = nextBody.innerHTML;
       } else if (!curBody && nextBody) {
         existing.appendChild(nextBody.cloneNode(true));
+      } else if (curBody && !nextBody) {
+        curBody.remove();
       }
       existing.open = wasOpen;
     } else if (existing.innerHTML !== nextChild.innerHTML) {
@@ -392,7 +409,7 @@ function patchLiveRow(curRow, nextRow, { motion, durMs, coalesceMs }) {
 /**
  * #normalSummaryLive ve #chatSummaryLive konteynerlerini flash yapmadan yerinde yamalar.
  */
-export function patchSummaryLiveContainer(hostEl, nextHtml, { isTeam = false } = {}) {
+export function patchSummaryLiveContainer(hostEl, nextHtml, { isTeam = false, coalesce = true } = {}) {
   if (!hostEl) return;
   const html = String(nextHtml || '').trim();
   if (!html) {
@@ -403,7 +420,7 @@ export function patchSummaryLiveContainer(hostEl, nextHtml, { isTeam = false } =
   const scope = isTeam ? 'team' : 'solo';
   const motion = effectiveMotionFor(prefs, scope);
   const durMs = VALID_SPEEDS[prefs.motionSpeed] || 230;
-  const coalesceMs = prefs.coalesceMs;
+  const coalesceMs = coalesce ? prefs.coalesceMs : 0;
 
   const tpl = document.createElement('template');
   tpl.innerHTML = html;
@@ -486,7 +503,8 @@ export function patchStepsContainer(hostEl, nextHtml, { isTeam = false } = {}) {
   const tpl = document.createElement('template');
   tpl.innerHTML = html;
   const curIl = hostEl.querySelector(':scope > .il-stream');
-  const nextIl = tpl.content.querySelector(':scope > .il-stream');
+  const nextChildren = [...tpl.content.children];
+  const nextIl = nextChildren.find(child => child.matches('.il-stream'));
 
   // Aynı .il-stream yapısındaysa yerinde yama (önceki kartlar sıfırlanmaz!)
   if (curIl && nextIl) {
@@ -496,7 +514,7 @@ export function patchStepsContainer(hostEl, nextHtml, { isTeam = false } = {}) {
     // Varsa sondaki .step-cards veya .live-stream-preview öğelerini yerinde güncelle
     const syncTail = (selector) => {
       const curTail = hostEl.querySelector(':scope > ' + selector);
-      const nextTail = tpl.content.querySelector(':scope > ' + selector);
+      const nextTail = nextChildren.find(child => child.matches(selector));
       if (nextTail) {
         if (curTail) {
           if (curTail.innerHTML !== nextTail.innerHTML) {
@@ -516,15 +534,45 @@ export function patchStepsContainer(hostEl, nextHtml, { isTeam = false } = {}) {
       }
     };
     syncTail('.step-cards');
-    syncTail('.live-stream-preview');
+    const currentStreams = [...hostEl.querySelectorAll(':scope > .live-stream-preview')];
+    const existingStreams = new Map(currentStreams.map(el => [el.dataset.agent || '', el]));
+    let previous = hostEl.querySelector(':scope > .step-cards') || curIl;
+    for (const nextStream of nextChildren.filter(child => child.matches('.live-stream-preview'))) {
+      const key = nextStream.dataset.agent || '';
+      const stream = existingStreams.get(key) || nextStream.cloneNode(true);
+      const isNew = !stream.isConnected;
+      if (stream.innerHTML !== nextStream.innerHTML) stream.innerHTML = nextStream.innerHTML;
+      if (previous.nextElementSibling !== stream) previous.after(stream);
+      if (isNew && motion !== 'instant') triggerReflowAnim(stream, 'is-flow-enter', durMs);
+      existingStreams.delete(key);
+      previous = stream;
+    }
+    for (const removed of existingStreams.values()) removed.remove();
     return;
   }
 
   hostEl.dataset.flowScope = scope;
   hostEl.innerHTML = html;
+  if (motion !== 'instant') {
+    hostEl.querySelectorAll(':scope > .il-stream > *, :scope > .step-cards').forEach(el => {
+      triggerReflowAnim(el, 'is-flow-enter', durMs + 60);
+    });
+  }
 }
 
 // --- Ayarlar > Görünüm & Animasyonlar Paneli + Canlı Önizleme ---
+
+export function restoreLiveFlow(previous, current, isTeam = false) {
+  current.forEach((host, index) => {
+    if (!host) return;
+    const html = host.innerHTML;
+    const stable = previous[index];
+    if (stable) host.replaceWith(stable);
+    else host.replaceChildren();
+    const patch = index === 0 ? patchSummaryLiveContainer : patchStepsContainer;
+    patch(stable || host, html, { isTeam });
+  });
+}
 
 const PREVIEW_SOLO_STEPS = [
   { status: 'okuma', text: 'Proje dosyaları okunuyor', file: 'ui/app.js', chip: '2 dosya okundu · 1 sn' },
@@ -575,7 +623,7 @@ export function renderAppearanceSettingsHtml({ prefs = loadFlowPrefs(), currentA
       <button type="button" class="mini" data-flow-reset title="Görünüm ayarlarını varsayılana döndür">${icon('rotate-ccw')}<span>Varsayılana dön</span></button>
     </header>
 
-    <div class="flow-preview-box" id="flowPreviewBox" data-preview-mode="solo">
+    <div class="flow-preview-box" id="flowPreviewBox" data-preview-mode="solo" data-preview-activity-view="${currentActivityView === 'detayli' ? 'detayli' : 'ozet'}">
       <div class="flow-preview-head">
         <span class="flow-preview-lbl">${icon('eye')}<strong>Canlı Önizleme</strong></span>
         <div class="flow-preview-controls">
@@ -687,14 +735,14 @@ export function renderAppearanceSettingsHtml({ prefs = loadFlowPrefs(), currentA
 /**
  * Ayarlar sayfasındaki Canlı Önizleme kutusunu canlandırır.
  * @param {HTMLElement|null} boxEl
- * @returns {{ stepNow: ()=>void, setMode: (m:'solo'|'team')=>void, dispose: ()=>void }}
+ * @returns {{ stepNow: ()=>void, setMode: (m:'solo'|'team')=>void, setActivityView: (view:'ozet'|'detayli')=>void, dispose: ()=>void }|null}
  */
 export function mountAppearancePreview(boxEl) {
-  if (!boxEl) return { stepNow: () => {}, setMode: () => {}, dispose: () => {} };
-  const stage = boxEl.querySelector('#flowPreviewStage');
-  if (!stage) return { stepNow: () => {}, setMode: () => {}, dispose: () => {} };
+  const stage = boxEl?.querySelector('#flowPreviewStage');
+  if (!stage) return null;
 
   let mode = boxEl.dataset.previewMode === 'team' ? 'team' : 'solo';
+  let activityView = boxEl.dataset.previewActivityView;
   let idx = 0;
   let timer = 0;
 
@@ -767,8 +815,15 @@ export function mountAppearancePreview(boxEl) {
   const paint = (reset = false) => {
     if (!stage.isConnected) { dispose(); return }
     if (reset) stage.innerHTML = '';
+    if (activityView === 'detayli') {
+      const cur = PREVIEW_SOLO_STEPS[idx % PREVIEW_SOLO_STEPS.length];
+      const team = PREVIEW_TEAM_STEPS[idx % PREVIEW_TEAM_STEPS.length];
+      const steps = mode === 'team' ? [['Lider', team.lead, ''], ['Geliştirici', team.dev, team.devFile], ['Kontrol', team.qa, '']] : [['', cur.text, cur.file]];
+      patchStepsContainer(stage, `<div class="il-stream">${steps.map(([role, content, file], index) => `<details class="il-step-group is-live" data-trace-id="preview-detailed-${index}" open><summary><span class="il-step-sum">${role ? `${esc(role)} · ` : ''}${esc(content)}</span>${mode === 'solo' ? `<span class="il-step-cnt">${esc(cur.chip)}</span>` : ''}</summary>${file ? `<div class="il-step-body"><code>${esc(file)}</code></div>` : ''}</details>`).join('')}</div>`, { isTeam: mode === 'team' });
+      return;
+    }
     const html = mode === 'team' ? buildTeamHtml(idx) : buildSoloHtml(idx);
-    patchSummaryLiveContainer(stage, html, { isTeam: mode === 'team' });
+    patchSummaryLiveContainer(stage, html, { isTeam: mode === 'team', coalesce: false });
   };
 
   const stepNow = () => {
@@ -788,6 +843,11 @@ export function mountAppearancePreview(boxEl) {
     paint(true);
   };
 
+  const setActivityView = view => {
+    activityView = view;
+    paint(true);
+  };
+
   const dispose = () => {
     if (timer) { clearInterval(timer); timer = 0; }
   };
@@ -798,5 +858,5 @@ export function mountAppearancePreview(boxEl) {
     stepNow();
   }, 2100);
 
-  return { stepNow, setMode, dispose };
+  return { stepNow, setMode, setActivityView, dispose };
 }

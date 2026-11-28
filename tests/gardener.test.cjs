@@ -45,8 +45,8 @@ test('Yerel istatistik: etiketsiz, bayat yol, sır ve olası tekrar',()=>{
  assert.deepEqual(garden.mentionedPaths('/abs/x.js ./rel/y.js a/b c/d.e'),['./rel/y.js','c/d.e']);
 });
 
-test('Plan doğrulama: olmayan id, tekrar kullanılan id, tek idli birleştirme ve 100 sınırı',()=>{
- const notes=[...'abcd'].map(id=>({id,status:'active'})).concat({id:'z',status:'archive'});
+test('Plan doğrulama: olmayan id, tekrar kullanılan id, tek idli birleştirme, sınırsız işlem',()=>{
+ const notes=[...'abcd'].map(id=>({id,status:'active',title:'Not '+id,body:'uzun bir not gövdesi, ayrıntılı açıklama '.repeat(4)})).concat({id:'z',status:'archive'});
  const {plan,dropped,total}=garden.validateGardenPlan({
   merge:[{ids:['a','b'],title:'AB',body:'birleşik',tags:['Mobil App']},{ids:['c'],body:'tek'},{ids:['a','c'],body:'tekrar'}],
   archive:[{id:'c',reason:'eski'},{id:'z'},{id:'yok'}],tag:[{id:'d',tags:['#x']},{id:'d',tags:['y']}],redact:'bozuk'},notes);
@@ -54,7 +54,18 @@ test('Plan doğrulama: olmayan id, tekrar kullanılan id, tek idli birleştirme 
  assert.deepEqual(plan.archive,[{id:'c',reason:'eski'}]);assert.deepEqual(plan.tag,[{id:'d',tags:['x']}]);
  assert.equal(total,3);assert.equal(dropped,5);
  const many=Array.from({length:150},(_,i)=>({id:'n'+i,status:'active'}));
- assert.equal(garden.validateGardenPlan({archive:many.map(n=>({id:n.id}))},many).total,garden.MAX_OPS);
+ assert.equal(garden.validateGardenPlan({archive:many.map(n=>({id:n.id}))},many).total,150,'işlem sayısına üst sınır yok');
+});
+
+test('Plan doğrulama: sabit not korunur, büyüten yeniden yazım elenir, gövde kesilmez',()=>{
+ const long='Ayrıntı '.repeat(3000);
+ const notes=[{id:'p',status:'active',pinned:true,title:'Sabit',body:long},{id:'q',status:'active',title:'Q',body:long},{id:'r',status:'active',title:'R',body:'kısa'}];
+ const {plan,dropped}=garden.validateGardenPlan({archive:[{id:'p'}],merge:[{ids:['p','q'],body:'özet'}],compact:[{id:'r',body:'kısa ama artık çok daha uzun bir gövde '.repeat(5)},{id:'q',body:long.slice(0,20000)}]},notes);
+ assert.deepEqual(plan.archive,[]);assert.deepEqual(plan.merge,[]);
+ assert.equal(plan.compact.length,1);assert.equal(plan.compact[0].id,'q');assert.equal(plan.compact[0].body.length,long.slice(0,20000).trim().length);
+ assert.equal(dropped,3);
+ const prompt=garden.analysisPrompt(notes);
+ assert.ok(prompt.includes(long.trim()),'istem tam gövdeyi içerir');assert.ok(prompt.includes('"pinned":true'));
 });
 
 test('JSON ayıklama: kod bloğu ve düz metin',()=>{

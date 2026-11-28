@@ -5,6 +5,7 @@ import { notebook } from './notebook.js';
 import { applyPanels, flipPanel, panelOpen } from './panels.js';
 const NARROW_CHAT = 950; // chat.css @container eşiğiyle aynı
 import { bindContext, contextFor, chatContext, roster, trace, hydrateMessageImages, setActivityView } from './composer.js';
+import { pasteIntoDraft, mergeContextItems } from './kanban-dest.js';
 import { memoryWindow, saveReply, saveReportToMemory } from './memory.js';
 import { scope, manage, usage } from './sessions.js';
 import { chatView, composerLiveStripHtml, liveDiff, changesDockHtml, collectSessionChanges, formatRichReport } from './chat-view.js';
@@ -25,9 +26,12 @@ import { renderLiveSessionsPanel, renderOfficeFlowHtml, resetLiveCarouselState }
 import { initGlobalImageCopy } from './image-copy.js';
 import { detectLanguage, fileBadgeHtml, smartTemplateFor, highlightCode, lineNumbersHtml, cursorLineCol, renderFileHeader, renderCodeView } from './code-editor.js';
 import { verifyBadge } from './verify.js';
+import { taskDurationHtml, startTaskDurationTicker } from './task-duration.js';
+import { notifyPopups } from './notify-popup.js';
 import { reportFiles, findRepoFile, initGlobalDiffHover } from './file-link.js';
 import { initGlobalReportCapHover } from './report-cap-rail.js';
 import { todoPanel, todoProgress, todoDockHtml, resolveNormalTodoDock, resolveAgentTodoDock } from './todos.js';
+import { toggleReplyFooter } from './reply-footer.js';
 import { busyRun, queueList, sendButton } from './queue.js';
 import { tickQuota } from './resume.js';
 import { contextInspectorHtml, computeContextSnapshot } from './context-inspector.js';
@@ -36,9 +40,9 @@ import { openDiffReviewModal } from './diff-review-modal.js';
 import { bindTurnRail } from './turn-rail.js';
 import { bindChatSideDock } from './chat-side-dock.js';
 import { isMarkdownFile, buildPlanMarkdown, renderDocSurfaceHtml, bindDocSurface, createDocReaderOverlay } from './doc-reader.js';
-import { applyFlowPrefsToDocument, patchSummaryLiveContainer, patchStepsContainer } from './flow-motion.js';
+import { applyFlowPrefsToDocument, patchSummaryLiveContainer, patchStepsContainer, restoreLiveFlow } from './flow-motion.js';
 import { bindAutoScroll, distanceFromBottom } from './auto-scroll.js';
-import { quotaDockHtml, quotaDockEngines, toggleQuotaDockEngine, toggleQuotaDockCollapsed } from './quota-dock.js';
+import { quotaDockHtml, quotaStripHtml, quotaDockEngines, toggleQuotaDockEngine, toggleQuotaDockCollapsed } from './quota-dock.js';
 import { initSplash, replaySplash } from './splash.js';
 import { aboutPage } from './about.js';
 import { gitUiState, renderSourceControlSidebarHtml } from './git-panel.js';
@@ -71,7 +75,10 @@ const soloMembers = new Map();
 const soloConsultMap = new Map();
 import { projectPage, projectAction, refreshOperationLogs, expandOperation } from './projects.js';
 import { findClickableControl, runSilentUiFill } from './assistant-hand.js';
-import { initTools, toolTabs, toolsBody, toolsHeadButton, toolsTab, afterToolsRender } from './tools.js';
+import { initTools, toolTabs, toolsBody, toolsHeadButton, toolsTab, afterToolsRender, settingsView } from './tools.js';
+import { renderThemeSettings, applyThemePreview } from './theme-settings.js';
+import { initTheme } from './themes.js';
+import { initWindowLayout } from './window-layout.js';
 import { createTerminalWorkspace } from './terminal-workspace.js';
 import { openBoardAutopilotModal, refreshBoardAutopilotModalIfOpen, autopilotLaneSummary, taskAutopilotPillHtml } from './board-autopilot.js';
 import { createBrowserController } from './browser-panel.js';
@@ -251,7 +258,9 @@ function go(p) {
 function apply(state) {
   if (!state?.agents) return;
   if (project && state.project !== project) { resetBoardSelection(); boardGroupFilter = ''; selectedRecords.reports.clear(); selectedRecords.decisions.clear(); selectedNotifs.clear(); selectedInbox.clear(); todoCtrl.reset?.(); endTermUI(); resetLiveCarouselState(); floor = 1; focusedAgent = ''; scene?.view(mode); chatId = ''; selectedNormalId = ''; lastNormalStruct = ''; soloMembers.clear(); soloConsultMap.clear(); treeRel = ''; gitTab = 'changes'; repoInfo = null; filePreview = ''; gitPreview = ''; draft.clear(); sceneKey = ''; if (page === 'files') setTimeout(() => loadTree('')); if (page === 'git') setTimeout(loadRepo) }
+  const prevProject = project;
   project = state.project; s = state; floor = Math.min(floor, s.floors.length) || 1;
+  popNewNotifs(prevProject);
   terminalWorkspace.setState(s);
   if (state.browser) browserCtrl.setState(state.browser);
   if (chatId === NORMAL_TARGET) {
@@ -296,8 +305,36 @@ function nav() {
   $('#bellCount').classList.toggle('on', hasUnseenAppUpdate || s.feed.some(f => f.time > Number(localStorage.getItem('notices:' + s.project) || 0) && ['done', 'question', 'error'].includes(f.type)) || engineUpdates().some(([k, e]) => localStorage.getItem('update:' + k) !== e.availableUpdate)); $('#motorDot').className = 'dot ' + (Object.values(s.engines).some(e => e.installed) ? '' : 'off');
 }
 let splashHold = Boolean(document.getElementById('katmanSplash'));
+let updateDownloadPending = false;
+function showAppUpdate(automatic = false) {
+  const update = s?.appUpdate;
+  if (!update?.available) return;
+  const dialog = $('#modal');
+  const key = `katman.updatePrompt.${update.key || update.version}`;
+  if (automatic && (!s.setup || splashHold || dialog.open || localStorage.getItem(key))) return;
+  if (dialog.open && dialog.dataset.kind === 'app-update') return;
+  localStorage.setItem(key, '1');
+  const posters = [0, 4, 8].map(frame => `<img src="../installer-art/office-${frame}.png" alt="">`).join('');
+  const body = `<div class="katman-update-panel"><div class="katman-update-posters" aria-hidden="true">${posters}</div><div class="katman-update-copy"><strong>v${esc(update.version)}</strong><p>Katman’ın yeni sürümü hazır. Güncellemeyi şimdi başlatabilir veya sağ üstteki düğmeden daha sonra açabilirsin.</p><small>Kurulu sürüm v${esc(update.currentVersion || s.appVersion || '')}</small><p data-update-progress role="status" hidden></p></div></div>`;
+  modal('Yeni bir sürüm var', body, `${btn('close', 'Daha sonra')}<button type="submit" class="primary" ${updateDownloadPending ? 'disabled' : ''}>${icon('download')} Güncelle</button>`, async () => {
+    if (updateDownloadPending) return;
+    updateDownloadPending = true;
+    const status = dialog.querySelector('[data-update-progress]');
+    status.hidden = false;
+    status.textContent = update.source === 'github' ? 'Kurulum paketi indiriliyor ve doğrulanıyor…' : 'Kurulum paketi açılıyor…';
+    try {
+      await api('installAppUpdate');
+      toast('Katman güncelleme penceresi açıldı.');
+    } finally {
+      updateDownloadPending = false;
+      status.hidden = true;
+    }
+  }, { kind: 'app-update', glyph: 'arrow-up-circle' });
+}
 function render(force) {
   if (!s) return; nav(); $('#main').hidden = page === 'terminal'; $('#terminalPage').hidden = page !== 'terminal';
+  document.body.classList.toggle('katman-onboarding', (!s.setup || onboardingReopened) && page === 'office');
+  showAppUpdate(true);
   $('#main').dataset.renderedPage = page;
   $('#main').classList.toggle('is-board', page === 'tasks');
   $('#main').classList.toggle('is-chat', page === 'chat');
@@ -308,7 +345,7 @@ function render(force) {
   // Açılış animasyonu sürerken ağır 3B WebGL sahnesini beklet ki animasyon 60fps aksın.
   if (splashHold && page === 'office') return;
   if (page === 'terminal') { if (force || pendingTermSession) { const sid = pendingTermSession; pendingTermSession = ''; void terminalWorkspace.activate(sid || null) } return }
-  if (page === 'office') return office();
+  if (page === 'office') return s.setup && !onboardingReopened ? office() : renderOnboarding(force);
   if (page === 'agents' || page === 'teams') return agents();
   if (page === 'assistant') {
     const activeInMain = document.activeElement && $('#main')?.contains(document.activeElement) && document.activeElement.matches('select, input, textarea');
@@ -328,7 +365,7 @@ function render(force) {
     return;
   }
   if (page === 'projects' || page === 'operations') return projectPage(s, page === 'operations');
-  if (page === 'motors') return motors();
+  if (page === 'motors') return motors(force);
   if (page === 'about') { $('#main').innerHTML = aboutPage(s); return }
   if (page === 'tasks') return board();
   if (page === 'reports' || page === 'decisions') return records();
@@ -350,16 +387,64 @@ function floorRoomSlots() {
 }
 const activeCount = () => Object.keys(s.busy).length;
 const feedIcons = { plan: 'list-checks', done: 'circle-check', question: 'message-circle-question', tool: 'square-terminal', handoff: 'route', error: 'circle-alert' };
+const feedSub = e => e.normalChat
+  ? [registry[e.engine]?.name || e.engine || 'CLI', e.sessionTitle].filter(Boolean).join(' · ')
+  : [getAgent(e.agent)?.name, s.tasks.find(t => t.id === e.task)?.title].filter(Boolean).join(' · ');
+const POPUP_TYPES = ['done', 'question', 'error'];
+let popupSince = 0;
+// Yeni proje bildirimlerini sağ altta kart + sesle göster; ilk yüklemede/proje değişiminde eskileri atla
+function popNewNotifs(prevProject) {
+  const notifs = (s.feed || []).filter(e => POPUP_TYPES.includes(e.type));
+  const latest = notifs.reduce((m, e) => Math.max(m, Number(e.time) || 0), 0);
+  if (prevProject !== s.project) { popupSince = Math.max(latest, Date.now() - 2000); return }
+  const fresh = notifs.filter(e => Number(e.time) > popupSince);
+  popupSince = Math.max(popupSince, latest);
+  notifyPopups(fresh.map(e => ({ type: e.type, title: e.title, sub: feedSub(e), detail: e.detail, iconHtml: icon(feedIcons[e.type] || 'bell') })), () => notifications());
+}
 function feedRows(items) {
   return items.length ? items.map(e => {
-    const sub = e.normalChat
-      ? [registry[e.engine]?.name || e.engine || 'CLI', e.sessionTitle].filter(Boolean).join(' · ')
-      : [getAgent(e.agent)?.name, s.tasks.find(t => t.id === e.task)?.title].filter(Boolean).join(' · ');
+    const sub = feedSub(e);
     return `<div class="feedrow"><div class="event-icon">${icon(feedIcons[e.type] || 'activity')}</div><div class="clip"><b>${esc(e.title)}</b><small class="timeline-title">${esc(sub)}</small>${e.detail ? '<details><summary><small>Ayrıntı</small></summary><div class="bodytext">' + esc(e.detail) + '</div></details>' : ''}</div><time>${stamp(e.time)}</time></div>`;
   }).join('') : empty('Henüz bir çalışma başlamadı', 'İlk görevi bir ajana, takıma veya normal CLI sohbetine gönder. Devirleri ve araç kullanımını burada izleyebilirsin.', 'activity');
 }
 function setupSide() {
   return `<div class="setup"><div class="eyebrow">İLK KURULUM</div><h2>Motorlarını bağla</h2><p>Yerel CLI oturumların bu ofiste kullanılabilir. Motor seçerek hesabını bağlayabilirsin.</p>${Object.entries(registry).map(([k, r]) => { const e = s.engines[k]; return `<div class="engine-row">${mark(k)}<div class="engine-name"><b>${r.name}</b><small>${e?.installed ? esc(e.auth || 'Kurulu') : e ? 'Kurulu değil' : 'Taranıyor…'}</small></div>${e ? btn('engineCmd', e.installed ? 'Bağlan' : 'Kur', '', 'mini', `data-engine="${k}" data-kind="${e.installed ? 'login' : 'install'}"`) : ''}</div>` }).join('')}${btn('setup', 'Ofise geç', 'arrow-right', 'primary')}</div>`;
+}
+
+const onboardingSteps = ['Hoş geldin', 'Motorlar', 'Kaynak kontrolü', 'Görünüm', 'Tema'];
+let onboardingStep = 0;
+let onboardingReopened = false;
+let setupGitHub = null;
+let linkedSetupProject = null;
+
+function githubSetupFields() {
+  const linked = linkedSetupProject?.folder === s.project ? linkedSetupProject.name : '';
+  return `<div class="katman-start-fields"><p>Commit’ler yerelde oluşturulur. GitHub’a göndermek için Kaynak Kontrolü ekranında Push kullan.</p><small>${esc(s.project)}</small>
+    <div class="row">${command('github', 'login', 'GitHub hesabına bağlan')}${btn('setupGitHubList', 'Hesabı ve depoları getir', 'refresh-cw', 'mini')}</div>
+    ${setupGitHub ? `<p>Bağlı hesap <b>@${esc(setupGitHub.login)}</b></p><label class="field">GitHub deposu<select data-setup-repo><option value="">Depo seç</option>${setupGitHub.repositories.map(repo => option(repo, repo, linked)).join('')}</select></label>${btn('setupGitHubLink', 'Seçili depoyu bağla', 'link', 'mini')}
+    <label class="field">Yeni özel depo adı<input data-setup-new-repo maxlength="100" placeholder="ornek-proje"></label>${btn('setupGitHubCreate', 'Özel depo oluştur ve bağla', 'plus', 'mini')}` : ''}
+    ${linked ? `<p role="status">Bağlı depo <b>${esc(linked)}</b></p>` : ''}</div>`;
+}
+
+function renderOnboarding(force = true) {
+  const host = $('#main');
+  const prior = host.querySelector('.katman-start');
+  if (prior && !force && (onboardingStep !== 1 || prior.dataset.scan === JSON.stringify([s.scanning, s.engines]))) return;
+  const sections = [
+    () => `<div class="katman-start-welcome"><img src="../installer-art/office-0.png" alt="Katman ajan ofisi"><div><h1>Katman’a hoş geldin</h1><p>İlk açılışta motorlarını, kaynak kontrolünü ve çalışma alanının görünümünü ayarla.</p><label class="field">Başlangıç sohbet modu<select id="setupChatMode">${[['normal','Normal sohbet'],['individual','Bireysel ajan'],['team','Ekip modu']].map(([value,title]) => option(value,title,localStorage.getItem('katman-chat-mode') || 'individual')).join('')}</select></label></div></div>`,
+    () => `<div class="katman-start-fields"><h1>Motorlarını hazırla</h1><p>Katman, kurulu motorları ve hesap durumlarını tarar.</p>${btn('scan', s.scanning ? 'Taranıyor…' : 'Yeniden tara', 'refresh-cw', 'mini', s.scanning ? 'disabled' : '')}${Object.entries(registry).map(([id, engine]) => { const status = s.engines[id]; return `<div class="engine-row">${mark(id)}<div class="engine-name"><b>${esc(engine.name)}</b><small>${esc(status?.installed ? status.auth || 'Kurulu · Hesap durumu bilinmiyor' : s.scanning ? 'Taranıyor…' : 'Kurulu değil')}</small></div>${status?.installed && status.auth === 'Bağlı' ? '' : command(id, status?.installed ? 'login' : 'install', status?.installed ? 'Bağlan' : 'Kur')}</div>`; }).join('')}</div>`,
+    () => `<h1>Kaynak kontrolü</h1><label class="field">Çalışma biçimi<select id="setupGitMode"><option value="local">Yerel Git ile çalış</option><option value="github" ${onboardingUseGithub ? 'selected' : ''}>GitHub hesabımı bağla</option></select></label>${onboardingUseGithub ? githubSetupFields() : '<p>Bu adımı yerel Git ile geçebilir, daha sonra Kaynak Kontrolü ekranından depo bağlayabilirsin.</p>'}`,
+    () => `<h1>Görünüm ve akış</h1>${settingsView(s, { inWizard: true })}`,
+    () => `<h1>Temanı seç</h1>${renderThemeSettings()}`
+  ];
+  host.innerHTML = `<section class="katman-start panel" data-scan="${onboardingStep === 1 ? esc(JSON.stringify([s.scanning, s.engines])) : ''}"><ol aria-label="Kurulum adımları">${onboardingSteps.map((name, index) => `<li ${index === onboardingStep ? 'aria-current="step"' : ''}>${index + 1}. ${name}</li>`).join('')}</ol><div class="katman-start-content">${sections[onboardingStep]()}</div><footer>${onboardingStep ? btn('setupBack', 'Geri', 'arrow-left') : ''}${btn('setupNext', onboardingStep === 4 ? 'Kurulumu tamamla' : 'Devam et', 'arrow-right', 'primary')}</footer></section>`;
+  if (onboardingStep === 3) afterToolsRender();
+  if (onboardingReopened) host.querySelector('.katman-start > footer').insertAdjacentHTML('afterbegin', btn('setupExit', 'Ayarlara dön', 'x'));
+}
+
+let onboardingUseGithub = false;
+function showGitHubSetup() {
+  modal('GitHub deposu bağla', githubSetupFields(), btn('close', 'Kapat'), null, { kind: 'github-link', glyph: 'github' });
 }
 function office() {
   const slots = floorRoomSlots();
@@ -373,7 +458,7 @@ function office() {
   const activeTeamObj = !isSoloRoom && activeSlot ? s.teams.find(t => t.id === activeSlot.id) : null;
   if (!$('#diorama') || !scene) {
     resetLiveCarouselState();
-    $('#main').innerHTML = heading('OFİS YÖNETİMİ', 'Ofis görünümü', btn('floor', 'Kat ekle', 'layers-2', 'subtle') + btn('task', 'Görev ver', 'plus', 'primary')) + `<div class="office-grid"><section class="panel scene-panel"><div class="panel-head"><div class="meta"><span class="floor-num">${icon('building-2')}</span><div><select id="floorSelect" hidden aria-label="Kat seç"></select><button id="floorButton" data-action="floorMenu" class="floor-pick" aria-label="Kat seç ve yönet"></button><small id="floorCaption" class="stat"></small></div></div><div class="segment"><details class="campus-settings"><summary aria-label="Çevre ayarları">${icon('trees')} Çevre</summary><div><label><input id="campusOutside" type="checkbox"> Dış alanları göster</label><label>Hava <select id="campusWeather"><option value="clear">Açık</option><option value="rain">Yağmurlu</option></select></label></div></details>${btn('iso', '3B İzometrik') + btn('top', 'Üstten') + btn('fps', 'FPS Kamera', 'footprints')}</div></div><div class="scene-wrap"><div id="diorama" class="scene-host"></div><div class="scene-room-label" id="sceneRoomLabel"></div><span class="scene-tag"><i class="dot"></i> OFİS CANLI</span><div class="scene-tools">${btn('resetOffice', '', 'maximize-2', '', 'aria-label="Haritaya dön" title="Haritaya dön"')}${btn('zoomOut', '', 'minus', '', 'aria-label="Uzaklaştır" title="Uzaklaştır"') + btn('zoomIn', '', 'plus', '', 'aria-label="Yakınlaştır" title="Yakınlaştır"') + btn('rotate', '', 'rotate-cw', '', 'aria-label="Döndür" title="Döndür"')}</div></div><div class="panel-foot"><span class="row">${icon('mouse-pointer-2')}Odayı seç · 2 Takım + 2 Bireysel oda · Ajana ulaşmak için masasına tıkla</span><span id="officeCounter" class="mono"></span></div></section><aside id="officeRail" class="panel right-rail"></aside></div><section class="office-live-section" aria-label="Canlı oturumlar"><div class="office-live-head"><div class="office-live-title"><h2>Canlı oturumlar</h2><span id="officeLiveCount" class="ls-count-pill"></span></div><div id="officeLiveSummary" class="office-live-summary"></div></div><div class="panel office-live-panel" id="officeLiveSessions"></div></section><div class="section-start"><div class="section-title"><h2>Çalışma akışı</h2>${btn('inbox', 'Tüm hareketler', 'arrow-up-right', 'linkbtn')}</div><div class="panel" id="officeFeed"></div></div>`;
+    $('#main').innerHTML = ('<div class="office-toolbar"><div id="officeQuota" class="office-quota" role="group" aria-label="Bağlı motorlar ve kullanım limitleri"></div>' + btn('floor', 'Kat ekle', 'layers-2', 'subtle') + btn('task', 'Görev ver', 'plus', 'primary') + '</div>') + `<div class="office-grid"><section class="panel scene-panel"><div class="panel-head"><div class="meta"><span class="floor-num">${icon('building-2')}</span><div><select id="floorSelect" hidden aria-label="Kat seç"></select><button id="floorButton" data-action="floorMenu" class="floor-pick" aria-label="Kat seç ve yönet"></button><small id="floorCaption" class="stat"></small></div></div><div class="segment"><details class="campus-settings"><summary aria-label="Çevre ayarları">${icon('trees')} Çevre</summary><div><label><input id="campusOutside" type="checkbox"> Dış alanları göster</label><label>Hava <select id="campusWeather"><option value="clear">Açık</option><option value="rain">Yağmurlu</option></select></label></div></details>${btn('iso', '3B İzometrik') + btn('top', 'Üstten') + btn('fps', 'FPS Kamera', 'footprints')}</div></div><div class="scene-wrap"><div id="diorama" class="scene-host"></div><div class="scene-room-label" id="sceneRoomLabel"></div><span class="scene-tag"><i class="dot"></i> OFİS CANLI</span><div class="scene-tools">${btn('resetOffice', '', 'maximize-2', '', 'aria-label="Haritaya dön" title="Haritaya dön"')}${btn('zoomOut', '', 'minus', '', 'aria-label="Uzaklaştır" title="Uzaklaştır"') + btn('zoomIn', '', 'plus', '', 'aria-label="Yakınlaştır" title="Yakınlaştır"') + btn('rotate', '', 'rotate-cw', '', 'aria-label="Döndür" title="Döndür"')}</div></div><div class="panel-foot"><span class="row">${icon('mouse-pointer-2')}Odayı seç · 2 Takım + 2 Bireysel oda · Ajana ulaşmak için masasına tıkla</span><span id="officeCounter" class="mono"></span></div></section><aside id="officeRail" class="panel right-rail"></aside></div><section class="office-live-section" aria-label="Canlı oturumlar"><div class="office-live-head"><div class="office-live-title"><h2>Canlı oturumlar</h2><span id="officeLiveCount" class="ls-count-pill"></span></div><div id="officeLiveSummary" class="office-live-summary"></div></div><div class="panel office-live-panel" id="officeLiveSessions"></div></section><div class="section-start"><div class="section-title"><h2>Çalışma akışı</h2>${btn('inbox', 'Tüm hareketler', 'arrow-up-right', 'linkbtn')}</div><div class="panel" id="officeFeed"></div></div>`;
     scene = createScene($('#diorama'), id => inspectAgent(id), (id, kind) => {
       if (!id) { if (kind === 'solo') return forms('agent', s, null, floor); return setupTeam(s, floor, apply) }
       focusedAgent = ''; selectedTeam = id; office(); scene.focusRoom(id);
@@ -387,6 +472,8 @@ function office() {
     outside.onchange = weather.onchange = applyEnvironment;
     $('#floorSelect').onchange = e => { floor = Number(e.target.value); render() };
   }
+  updateQuotaDockInPlace();
+  pollLiveQuotas(false);
   const floorOpts = s.floors.map((f, i) => option(i + 1, floor === i + 1 ? f : (i + 1) + '. kat · ' + f, floor)).join(''); if ($('#floorSelect').innerHTML !== floorOpts) $('#floorSelect').innerHTML = floorOpts;
   $('#sceneRoomLabel').textContent = s.floors[floor - 1];
   const totalFloorAgents = s.agents.filter(a => a.floor === floor).length + terminalAgentsOf(s).filter(a => a.floor === floor).length;
@@ -554,6 +641,11 @@ let lastQuotaRefresh = 0;
 function updateQuotaDockInPlace() {
   const host = $('#dirQuotaDock');
   if (host && s) host.innerHTML = quotaDockHtml(s, { settingsOpen: !!sessionUi.quotaSettingsOpen, refreshing: !!sessionUi.quotaRefreshing });
+  const strip = $('#officeQuota');
+  if (strip && s) {
+    const html = quotaStripHtml(s, { refreshing: !!sessionUi.quotaRefreshing });
+    if (strip._html !== html) { strip.innerHTML = html; strip._html = html } // office() her state push'ta çağrılır; gereksiz DOM yenilemesini önle
+  }
 }
 function pollLiveQuotas(force = false) {
   if (!s) return;
@@ -565,7 +657,7 @@ function pollLiveQuotas(force = false) {
     if (next) {
       s = next;
       if (page === 'motors' && toolsTab() === 'engines') motors();
-      else if (page === 'chat') updateQuotaDockInPlace();
+      else if (page === 'chat' || page === 'office') updateQuotaDockInPlace();
     } else if (page === 'motors' && toolsTab() === 'engines') motors();
     else updateQuotaDockInPlace();
   }).catch(() => { sessionUi.quotaRefreshing = false; if (page === 'motors' && toolsTab() === 'engines') motors(); else updateQuotaDockInPlace() });
@@ -602,18 +694,21 @@ function refreshOpenContextInspector() {
 }
 setInterval(() => {
   if (document.hidden) return;
-  if (page === 'chat' || (page === 'motors' && toolsTab() === 'engines')) pollLiveQuotas(false);
+  if (page === 'chat' || page === 'office' || (page === 'motors' && toolsTab() === 'engines')) pollLiveQuotas(false);
 }, 60000);
 setInterval(() => {
   if (document.hidden) return;
   refreshOpenContextInspector();
 }, 30000);
-function motors() {
+startTaskDurationTicker();
+function motors(force = true) {
   const tokens = {};
+  if (!force && toolsTab() === 'settings' && $('#settingsZoomValue')?.textContent === `%${s.uiZoom ?? 100}`) return;
   if (toolsTab() !== 'engines') { $('#main').innerHTML = `<div class="page-bar"><div class="page-bar-left">${toolTabs()}</div><div class="page-bar-right">${toolsHeadButton()}</div></div>` + toolsBody(s); afterToolsRender(); return }
   afterToolsRender();
   pollLiveQuotas(false);
   const pinnedDock = new Set(quotaDockEngines());
+  const officeDock = new Set(quotaDockEngines('office'));
   for (const task of s.tasks) for (const metric of task.metrics || []) if (metric.engine && metric.known) tokens[metric.engine] = (tokens[metric.engine] || 0) + metric.tokens;
   const installedCount = Object.values(s.engines).filter(e => e?.installed).length;
   const renderQuotaWin = v => {
@@ -624,7 +719,7 @@ function motors() {
     const remTxt = has && Number.isFinite(v.remainingPercent) ? ` (%${Math.round(v.remainingPercent)} kaldı)` : '';
     return `<small>${lbl} · ${has ? '%' + pct + ' kullanıldı' + remTxt : 'Veri bekleniyor'}</small>${has ? '<div class="progress' + tone + '"><i style="width:' + pct + '%"></i></div>' : ''}${v.resetsAt ? '<small>Sıfırlama ' + stamp(v.resetsAt * 1000) + '</small>' : ''}`;
   };
-  $('#main').innerHTML = `<div class="page-bar"><div class="page-bar-left">${toolTabs()}<span class="page-pill">${installedCount} / ${Object.keys(registry).length} motor kurulu</span></div><div class="page-bar-right">${btn('quotaDockRefresh', sessionUi.quotaRefreshing ? 'Limitler yenileniyor…' : 'Limitleri yenile', 'gauge', '', sessionUi.quotaRefreshing ? 'disabled' : '')}${btn('scan', s.scanning ? 'Taranıyor…' : 'Yeniden tara', 'refresh-cw', '', s.scanning ? 'disabled' : '')}</div></div><div class="grid-cards">${Object.entries(registry).map(([k, r]) => { const e = s.engines[k], q = e?.quota || {}; const shownInChat = pinnedDock.has(k); const groups = Array.isArray(q.groups) && q.groups.length ? q.groups : null; const windows = k === 'claude' || k === 'codex' || k === 'gemini' ? [q.primary || { windowDurationMins: 300 }, q.secondary || { windowDurationMins: 10080 }] : [q.primary, q.secondary].filter(Boolean); const quotaHtml = groups ? groups.map(g => `<div class="engine-quota-group"><div class="engine-qgroup-title" title="${esc(g.description || g.name)}">${esc(g.name)}</div>${[g.primary, g.secondary].filter(Boolean).map(renderQuotaWin).join('')}</div>`).join('') : windows.length ? windows.map(renderQuotaWin).join('') : (e?.installed && e?.auth === 'Bağlı' ? '<small>Sağlayıcı aktif · Kota penceresi bildirilmiyor</small>' : '<small>Bu motor için sağlayıcı kota yüzdesi gelmedi.</small>'); return `<article class="panel card engine-card"><div class="engineHeader">${mark(k)}<div><h2>${r.name}</h2><small>${r.vendor}</small></div><button type="button" class="mini engine-dock-toggle${shownInChat ? ' is-on' : ''}" data-action="quotaDockPick" data-engine="${esc(k)}" title="Sohbet sol alt limit panelinde göster/gizle" aria-pressed="${shownInChat}">${icon(shownInChat ? 'eye' : 'eye-off')}<span>${shownInChat ? 'Sohbette' : 'Gizli'}</span></button></div><div class="row"><span class="badge ${e?.installed ? 'tint' : ''}">${e?.installed ? 'Kurulu' : e ? 'Kurulu değil' : 'Taranıyor'}</span>${e?.auth ? '<span class="badge">' + esc(e.auth) + (e.accountKind ? ' · ' + esc(e.accountKind) : '') + '</span>' : ''}</div>${e?.notice ? '<small class="engine-notice" style="color:#f0a197">' + esc(e.notice) + '</small>' : ''}<div class="tagline">SÜRÜM</div><small class="mono">${esc(e?.version || '—')}</small><div class="tagline">MODELLER VE YETENEKLER</div><small>${e?.models?.length || 0} model · ${e?.skills?.length || 0} yetenek · ${e?.mcp?.length || 0} MCP</small><div class="tagline">KULLANIM LİMİTİ</div>${quotaHtml}<small>Bu projede kaydedilen kullanım · ${tokens[k] === undefined ? '—' : tokens[k].toLocaleString('tr-TR') + ' token'}</small><div class="cardfoot"><div class="row">${e?.installed ? command(k, 'login', e.auth === 'Bağlı' ? 'Hesap değiştir' : 'Bağlan') + command(k, 'update', 'Güncelle') : command(k, 'install', 'Kur', 'primary mini')}</div>${btn('docs', '', 'book-open', 'icon-btn', idAttr(k) + ' aria-label="Resmî belgeler"')}</div></article>` }).join('')}</div>`;
+  $('#main').innerHTML = `<div class="page-bar"><div class="page-bar-left">${toolTabs()}<span class="page-pill">${installedCount} / ${Object.keys(registry).length} motor kurulu</span></div><div class="page-bar-right">${btn('quotaDockRefresh', sessionUi.quotaRefreshing ? 'Limitler yenileniyor…' : 'Limitleri yenile', 'gauge', '', sessionUi.quotaRefreshing ? 'disabled' : '')}${btn('scan', s.scanning ? 'Taranıyor…' : 'Yeniden tara', 'refresh-cw', '', s.scanning ? 'disabled' : '')}</div></div><div class="grid-cards">${Object.entries(registry).map(([k, r]) => { const e = s.engines[k], q = e?.quota || {}; const shownInChat = pinnedDock.has(k), shownInOffice = officeDock.has(k); const groups = Array.isArray(q.groups) && q.groups.length ? q.groups : null; const windows = k === 'claude' || k === 'codex' || k === 'gemini' ? [q.primary || { windowDurationMins: 300 }, q.secondary || { windowDurationMins: 10080 }] : [q.primary, q.secondary].filter(Boolean); const quotaHtml = groups ? groups.map(g => `<div class="engine-quota-group"><div class="engine-qgroup-title" title="${esc(g.description || g.name)}">${esc(g.name)}</div>${[g.primary, g.secondary].filter(Boolean).map(renderQuotaWin).join('')}</div>`).join('') : windows.length ? windows.map(renderQuotaWin).join('') : (e?.installed && e?.auth === 'Bağlı' ? '<small>Sağlayıcı aktif · Kota penceresi bildirilmiyor</small>' : '<small>Bu motor için sağlayıcı kota yüzdesi gelmedi.</small>'); return `<article class="panel card engine-card"><div class="engineHeader">${mark(k)}<div><h2>${r.name}</h2><small>${r.vendor}</small></div><button type="button" class="mini engine-dock-toggle${shownInChat ? ' is-on' : ''}" data-action="quotaDockPick" data-engine="${esc(k)}" title="Sohbet sol alt limit panelinde göster/gizle" aria-pressed="${shownInChat}">${icon(shownInChat ? 'eye' : 'eye-off')}<span>Sohbet</span></button><button type="button" class="mini engine-dock-toggle${shownInOffice ? ' is-on' : ''}" data-action="quotaDockPick" data-scope="office" data-engine="${esc(k)}" aria-pressed="${shownInOffice}" title="Ofis limit kartını göster veya gizle">${icon(shownInOffice ? 'eye' : 'eye-off')}<span>Ofis</span></button></div><div class="row"><span class="badge ${e?.installed ? 'tint' : ''}">${e?.installed ? 'Kurulu' : e ? 'Kurulu değil' : 'Taranıyor'}</span>${e?.auth ? '<span class="badge">' + esc(e.auth) + (e.accountKind ? ' · ' + esc(e.accountKind) : '') + '</span>' : ''}</div>${e?.notice ? '<small class="engine-notice" style="color:#f0a197">' + esc(e.notice) + '</small>' : ''}<div class="tagline">SÜRÜM</div><small class="mono">${esc(e?.version || '—')}</small><div class="tagline">MODELLER VE YETENEKLER</div><small>${e?.models?.length || 0} model · ${e?.skills?.length || 0} yetenek · ${e?.mcp?.length || 0} MCP</small><div class="tagline">KULLANIM LİMİTİ</div>${quotaHtml}<small>Bu projede kaydedilen kullanım · ${tokens[k] === undefined ? '—' : tokens[k].toLocaleString('tr-TR') + ' token'}</small><div class="cardfoot"><div class="row">${e?.installed ? command(k, 'login', e.auth === 'Bağlı' ? 'Hesap değiştir' : 'Bağlan') + command(k, 'update', 'Güncelle') : command(k, 'install', 'Kur', 'primary mini')}</div>${btn('docs', '', 'book-open', 'icon-btn', idAttr(k) + ' aria-label="Resmî belgeler"')}</div></article>` }).join('')}</div>`;
 }
 const LANE_META = {
   'Yapılacak': { ico: 'circle-dashed', empty: 'Henüz görev yok', hint: 'Yeni kart ekle veya buraya sürükle' },
@@ -1117,7 +1212,7 @@ function board() {
       ${showDesc ? '<span class="taskcard-desc">' + esc(descStr.slice(0, 140)) + '</span>' : ''}
       ${todoHtml}
       ${t.error ? '<div class="taskcard-error" data-failure="' + esc(t.failure?.class || '') + '">' + icon('triangle-alert') + (t.failure?.label ? '<b class="taskcard-failure">' + esc(t.failure.label) + '</b>' : '') + '<span>' + esc(t.error.slice(0, 95)) + '</span></div>' : ''}
-      <div class="taskcard-foot">${assigneeHtml}<span class="taskcard-meta">${extDoneBtn}${taskAutopilotPillHtml(t, s)}${t.fromProject ? '<span class="taskcard-pill" title="Başka projeden gönderildi: ' + esc(t.fromProject) + '">' + icon('folder-input') + esc(t.fromProject) + '</span>' : ''}${verifyBadge(t, { compact: true })}${mdName ? '<span class="taskcard-pill is-md" title="' + esc(t.markdownPath) + '">' + icon('file-text') + esc(mdName) + '</span>' : ''}${t.plan ? '<span class="taskcard-pill is-plan" title="Plan modu açık">' + icon('list-checks') + 'Plan</span>' : ''}${fileCount ? '<span class="taskcard-pill" title="' + fileCount + ' ek">' + icon('paperclip') + fileCount + '</span>' : ''}${folderCount ? '<span class="taskcard-pill" title="' + folderCount + ' klasör">' + icon('folder') + folderCount + '</span>' : ''}${tTime ? '<span class="taskcard-time">' + esc(tTime) + '</span>' : ''}</span></div>
+      <div class="taskcard-foot">${assigneeHtml}<span class="taskcard-meta">${extDoneBtn}${taskAutopilotPillHtml(t, s)}${t.fromProject ? '<span class="taskcard-pill" title="Başka projeden gönderildi: ' + esc(t.fromProject) + '">' + icon('folder-input') + esc(t.fromProject) + '</span>' : ''}${verifyBadge(t, { compact: true })}${taskDurationHtml(t)}${mdName ? '<span class="taskcard-pill is-md" title="' + esc(t.markdownPath) + '">' + icon('file-text') + esc(mdName) + '</span>' : ''}${t.plan ? '<span class="taskcard-pill is-plan" title="Plan modu açık">' + icon('list-checks') + 'Plan</span>' : ''}${fileCount ? '<span class="taskcard-pill" title="' + fileCount + ' ek">' + icon('paperclip') + fileCount + '</span>' : ''}${folderCount ? '<span class="taskcard-pill" title="' + folderCount + ' klasör">' + icon('folder') + folderCount + '</span>' : ''}${tTime ? '<span class="taskcard-time">' + esc(tTime) + '</span>' : ''}</span></div>
     </button>`;
   };
   const orderIndex = new Map(allTasks.map((t, idx) => [t.id, idx]));
@@ -1879,6 +1974,7 @@ function renderNormalChat(force) {
   }
   const old = $('#chatInput'); if (old && old.dataset.key === key) draft.set(key, old.value);
   const oldLog = $('#chatLog'), sameNormalSession = $('#normalComposer')?.dataset.normalId === (nc?.id || '');
+  const normalFlow = sameNormalSession ? [$('#normalSummaryLive'), $('#normalSteps')] : [];
   const wasBottom = !oldLog || !sameNormalSession || (chatScrollCtrl ? chatScrollCtrl.isFollowing() : distanceFromBottom(oldLog) < 90), oldY = oldLog?.scrollTop || 0, focused = old && document.activeElement === old;
   chatScrollCtrl?.dispose(); chatScrollCtrl = null;
   lastNormalStruct = structKey; lastChat = liveKey; lastNormalInspHtml = ''; lastNormalChangesHtml = ''; lastNormalInspAt = 0;
@@ -1886,6 +1982,7 @@ function renderNormalChat(force) {
   const bgDockHtml = bgTasksDockHtml(collectBgDockItems({ nc, running }), { open: bgDockOpen });
   const todoDockMarkup = todoDockHtml(resolveNormalTodoDock(nc, collectSteps), { open: todoDockOpen });
   $('#main').innerHTML = normalChatView(s, nc, draft.get(key), { ...ctx, changesOpen: changesDockOpen, openChangeDocks, queueOpen: queueDockOpen, inspectorTab, bgDockHtml, todoOpen: todoDockOpen, todoDockHtml: todoDockMarkup }, directoryHtml());
+  restoreLiveFlow(normalFlow, [$('#normalSummaryLive'), $('#normalSteps')]);
   if ($('#chatInput')) $('#chatInput').dataset.key = key;
   restoreSteps(so);
   bindDirectory();
@@ -1993,10 +2090,12 @@ function chat(force) {
   const wasBottom = !oldLog || !sameAgentSession || (chatScrollCtrl ? chatScrollCtrl.isFollowing() : distanceFromBottom(oldLog) < 90), oldY = oldLog?.scrollTop || 0, focused = old && document.activeElement === old;
   chatScrollCtrl?.dispose(); chatScrollCtrl = null;
   lastChat = k; lastNormalStruct = ''; const so = stepsOpen();
+  const agentFlow = sameAgentSession ? [$('#chatSummaryLive'), $('#chatSteps')] : [];
   const bgDockHtml = bgTasksDockHtml(collectBgDockItems({ activeTask }), { open: bgDockOpen });
   const todoDockMarkup = todoDockHtml(resolveAgentTodoDock(view, chatId, session, collectSteps), { open: todoDockOpen });
   $('#main').innerHTML = chatView(view, chatId, draft.get(key), msgs, session, { ...ctx, changesOpen: changesDockOpen, openChangeDocks, queueOpen: queueDockOpen, bgDockHtml, todoOpen: todoDockOpen, todoDockHtml: todoDockMarkup, inspectorTab, inspectorMember: inspMember, responder: individual ? responders.get(key) : '', memberFilter: team ? memberFilters.get(key) || '' : '', soloMember: lockedSolo, soloConsult: consultOn }, directoryHtml()); $('#chatInput').dataset.key = key; restoreSteps(so); bindDirectory();
   $('#ctxRoster').innerHTML = roster(view, chatId, expanded); applyPanels();
+  restoreLiveFlow(agentFlow, [$('#chatSummaryLive'), $('#chatSteps')], Boolean(team));
   document.body.classList.remove('dir-closed'); document.body.classList.remove('dir-closed');
   if (($('.conversation-space')?.clientWidth || 0) > NARROW_CHAT) $('[data-action="chatPanel"]')?.setAttribute('aria-expanded', String(panelOpen('insp')));
   bindCommonChatSpace(() => chat(true));
@@ -2525,6 +2624,22 @@ function openVscContextMenu({ x, y, rel = '', isDir = true }) {
 document.addEventListener('pointerdown', e => {
   if (!e.target.closest('#vscCtxMenu')) closeVscContextMenu();
 });
+// Modal <dialog> arka planına tıklama Esc gibi kapatır; pencere içinde başlayıp dışarıda biten sürükleme kapatmaz.
+const outsideOpenDialog = e => {
+  const d = e.target;
+  if (!(d instanceof HTMLDialogElement) || !d.open || !d.matches(':modal')) return null;
+  const r = d.getBoundingClientRect();
+  return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom ? d : null;
+};
+let dialogPressedOutside = null;
+document.addEventListener('pointerdown', e => { dialogPressedOutside = e.button === 0 ? outsideOpenDialog(e) : null }, true);
+document.addEventListener('click', e => {
+  const d = outsideOpenDialog(e);
+  const pressed = dialogPressedOutside;
+  dialogPressedOutside = null;
+  if (!d || d !== pressed) return;
+  if (d.dispatchEvent(new Event('cancel', { cancelable: true }))) d.close();
+}, true);
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') closeVscContextMenu();
 });
@@ -2723,7 +2838,7 @@ function gitPage(reload = true) {
     : `<button type="button" data-action="gitIdentity" class="page-pill" title="${esc(idInfo.name + ' <' + idInfo.email + '>')}">${icon('user-check')}${esc(idInfo.githubLogin ? '@' + idInfo.githubLogin : idInfo.name)}</button>`) : '';
   const tabs = repoInfo && !repoInfo.noRepo && !repoInfo.error ? '<div class="page-seg">' + [['changes', 'Değişiklikler · ' + repoInfo.files.length, 'git-compare'], ['history', 'Geçmiş', 'history'], ['stash', 'Zula', 'archive']].map(([id, title, glyph]) => btn('gitTab', title, glyph, gitTab === id ? 'selected' : '', idAttr(id))).join('') + '</div>' : '';
   const rightActions = (repoInfo && !repoInfo.noRepo && !repoInfo.error ? command('github', 'push', 'Push') + command('github', 'publish', 'Özel depo yayımla') : '') + command('github', 'login', 'GitHub hesabı') + btn('gitRefresh', 'Yenile', 'refresh-cw', 'mini');
-  $('#main').innerHTML = `<div class="page-bar"><div class="page-bar-left">${branchBadge}${diffPill}${idPill}${tabs}</div><div class="page-bar-right">${rightActions}</div></div><div id="gitBox" style="flex:1;min-height:0;display:flex;flex-direction:column"></div>`;
+  $('#main').innerHTML = `<div class="page-bar"><div class="page-bar-left">${branchBadge}${diffPill}${idPill}${tabs}</div><div class="page-bar-right">${rightActions}${btn('setupGitHubOpen', 'Depo bağla', 'link', 'mini')}</div></div><div id="gitBox" style="flex:1;min-height:0;display:flex;flex-direction:column"></div>`;
   if (reload) { void loadRepo(); return }
   if (!repoInfo) return;
   if (repoInfo.noRepo) { $('#gitBox').innerHTML = '<div class="panel card"><div class="engineHeader"><span class="channel-team">' + icon('git-branch') + '</span><div><h2>Bu klasörde Git deposu yok</h2><small>' + esc(s.project) + '</small></div></div><div class="row">' + btn('initGit', 'Yerel depo başlat', 'git-branch', 'primary') + btn('project', 'Projeleri yönet', 'folder-open') + '</div></div>'; return }
@@ -3670,12 +3785,7 @@ async function dispatch(action, d) {
   if (action === 'inspect') return inspectAgent(id);
   if (action === 'notifications') return notifications();
   if (action === 'installAppUpdate') {
-    if ($('#modal').open) $('#modal').close();
-    try {
-      await api('installAppUpdate');
-      toast('Katman güncelleyici başlatıldı.');
-    } catch (err) { toast(errorMsg(err)) }
-    return;
+    return showAppUpdate();
   }
   if (action === 'inbox') return displayInbox();
   if (action === 'scan') { await api('scan'); toast('Yerel motorlar ve model listeleri taranıyor.'); return }
@@ -3733,6 +3843,50 @@ async function dispatch(action, d) {
     return;
   }
   if (action === 'setup') { apply(await api('setup')); return }
+  if (action === 'setupReopen' && s.setup) {
+    onboardingReopened = true;
+    onboardingStep = 0;
+    return go('office');
+  }
+  if (action === 'setupExit' && onboardingReopened) {
+    onboardingReopened = false;
+    return go('motors');
+  }
+  if (action === 'setupBack') { onboardingStep = Math.max(0, onboardingStep - 1); return renderOnboarding(); }
+  if (action === 'setupNext') {
+    if (onboardingStep === 4) {
+      const themeButton = $('[data-tools="applyTheme"]');
+      if (themeButton && !themeButton.disabled) await applyThemePreview(themeButton);
+      if (onboardingReopened) {
+        onboardingReopened = false;
+        return go('motors');
+      }
+      apply(await api('setup'));
+      return;
+    }
+    onboardingStep++;
+    renderOnboarding();
+    if (onboardingStep === 1 && !s.scanning) void api('scan').catch(error => toast(errorMsg(error)));
+    return;
+  }
+  if (action === 'setupGitHubOpen') return showGitHubSetup();
+  if (['setupGitHubList', 'setupGitHubLink', 'setupGitHubCreate'].includes(action)) {
+    const inDialog = $('#modal').open && $('#modal').dataset.kind === 'github-link';
+    const scope = inDialog ? $('#modal') : $('#main');
+    if (action === 'setupGitHubList') setupGitHub = await api('githubRepositories');
+    else {
+      const create = action === 'setupGitHubCreate';
+      const name = scope.querySelector(create ? '[data-setup-new-repo]' : '[data-setup-repo]')?.value.trim();
+      if (!name) return toast(create ? 'Yeni depo adını yaz.' : 'Bağlanacak depoyu seç.');
+      const folder = s.project;
+      linkedSetupProject = { folder, name: await api('githubLinkRepository', { name, create }) };
+      if (create && !setupGitHub.repositories.includes(linkedSetupProject.name)) setupGitHub.repositories.unshift(linkedSetupProject.name);
+      toast(`${linkedSetupProject.name} bağlandı.`);
+    }
+    if (inDialog && $('#modal').open && $('#modal').dataset.kind === 'github-link') showGitHubSetup();
+    else if ((!s.setup || onboardingReopened) && page === 'office' && onboardingStep === 2) renderOnboarding();
+    return;
+  }
   if (action === 'project') return go('projects');
   if (['projectOpen', 'projectRemove', 'projectEdit', 'opStart', 'opStop', 'opRestart', 'opTerm'].includes(action)) return projectAction(action, id, s, sid => { pendingTermSession = sid; go('terminal') }, apply);
   if (action === 'teamPause') { apply(await api('teamPause', { id, agent: d.agent })); return }
@@ -3750,7 +3904,7 @@ async function dispatch(action, d) {
     return;
   }
   if (action === 'quotaDockPick') {
-    if (d.engine) toggleQuotaDockEngine(d.engine);
+    if (d.engine) toggleQuotaDockEngine(d.engine,d.scope);
     if (page === 'motors' && toolsTab() === 'engines') motors();
     else updateQuotaDockInPlace();
     return;
@@ -4337,7 +4491,7 @@ document.addEventListener('change', async e => {
   catch (err) { toast(String(err?.message || err)) }
 });
 document.addEventListener('click', async e => {
-  for (const pop of document.querySelectorAll('details[open].composer-permissions,details[open].chat-agent-pick,details[open].chat-recipient,details[open].team-target-pick,details[open].normal-model-picker,details[open].normal-cli-mode,details[open].session-new,details[open].term-profile-pop,#chatContext details[open]')) {
+  for (const pop of document.querySelectorAll('details[open].composer-permissions,details[open].chat-agent-pick,details[open].chat-recipient,details[open].team-target-pick,details[open].normal-model-picker,details[open].normal-cli-mode,details[open].session-new,details[open].term-profile-pop,#chatContext details[open],.ctx-tools details[open]')) {
     if (!pop.contains(e.target)) pop.open = false;
   }
   if ((gitUiState.moreMenuOpen || gitUiState.commitMenuOpen) && !e.target.closest('.sc-menu-anchor')) {
@@ -4352,6 +4506,7 @@ document.addEventListener('click', async e => {
   }
   const b = e.target.closest('[data-action],[data-page]'); if (!b || b.disabled) return;
   b.closest('details.chat-agent-pick,details.team-target-pick,details.session-new,details.term-profile-pop')?.removeAttribute('open');
+  if (b.dataset.action === 'replyFooterToggle') { toggleReplyFooter(b); return; }
   if (b.dataset.action === 'task' && b.classList.contains('taskcard') && b.dataset.id) {
     if (boardUi.selectMode) {
       e.preventDefault();
@@ -4376,13 +4531,13 @@ document.addEventListener('keydown', e => {
     if (k === '+' || k === '=' || k === '-' || k === '_' || k === '0') {
       e.preventDefault();
       const cur = Number(s?.uiZoom) || 100;
-      const next = k === '0' ? 100 : (k === '-' || k === '_' ? Math.max(100, cur - 10) : Math.min(150, cur + 10));
+      const next = k === '0' ? 100 : (k === '-' || k === '_' ? Math.max(80, cur - 10) : Math.min(150, cur + 10));
       if (next !== cur) void api('uiZoom', { zoom: next }).then(apply).catch(() => { });
       return;
     }
   }
   if (e.key === 'Escape') {
-    for (const pop of document.querySelectorAll('details[open].composer-permissions,details[open].chat-agent-pick,details[open].chat-recipient,details[open].team-target-pick,details[open].normal-model-picker,details[open].normal-cli-mode,details[open].session-new,#chatContext details[open]')) pop.open = false;
+    for (const pop of document.querySelectorAll('details[open].composer-permissions,details[open].chat-agent-pick,details[open].chat-recipient,details[open].team-target-pick,details[open].normal-model-picker,details[open].normal-cli-mode,details[open].session-new,#chatContext details[open],.ctx-tools details[open]')) pop.open = false;
   }
   if (page !== 'tasks' || $('#modal')?.open) return;
   const target = e.target;
@@ -4602,7 +4757,18 @@ applyPanels();
 document.body.classList.remove('dir-closed');
 for (const node of document.querySelectorAll('[data-ico]')) node.style.setProperty('--icon', `url('../node_modules/lucide/icons/${node.dataset.ico}.svg')`);
 applyFlowPrefsToDocument();
-initTools({ api, apply, toast, errorMsg, rerender: () => { if (page === 'motors') render(true) } });
+await initTheme();
+initWindowLayout();
+document.documentElement.dataset.interfaceFont = localStorage.getItem('katman.interfaceFont') || 'system';
+$('#modal').addEventListener('close', () => showAppUpdate(true));
+initTools({ api, apply, toast, errorMsg, rerender: () => { if (page === 'motors' || ((!s?.setup || onboardingReopened) && page === 'office')) render(true) } });
+document.addEventListener('change', event => {
+  if (event.target.id === 'setupChatMode') { setChatMode(event.target.value); chatId = ''; }
+  if (event.target.id === 'setupGitMode') {
+    onboardingUseGithub = event.target.value === 'github';
+    renderOnboarding();
+  }
+});
 initGlobalImageCopy({ api, toast });
 initGlobalDiffHover({ api });
 initGlobalReportCapHover();
@@ -4649,16 +4815,34 @@ window.addEventListener('katman-open-terminal', e => {
   if (sid) pendingTermSession = sid;
   go('terminal');
 });
+// "Sohbete yapıştır": metni hedef oturumun taslağına ekler, ekleri bağlama koyar; göndermez.
+function pasteIntoChatDraft(target, session, paste) {
+  const key = JSON.stringify([s.project, target, session]);
+  const live = $('#chatInput');
+  const isLive = live && live.dataset.key === key;
+  const next = pasteIntoDraft(isLive ? live.value : (draft.get(key) || ''), paste.text);
+  draft.set(key, next);
+  if (isLive) live.value = next;
+  const ctx = chatContext(s.project, key);
+  const merged = mergeContextItems(ctx, paste.files, paste.folders);
+  ctx.files = merged.files; ctx.folders = merged.folders;
+}
+function focusChatInputEnd() {
+  requestAnimationFrame(() => {
+    const ta = $('#chatInput'); if (!ta) return;
+    ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+    ta.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
 window.addEventListener('katman-open-chat', async e => {
   const detail = e?.detail || {};
   try { s = await api('state') } catch { }
-  if (detail.target === NORMAL_TARGET) {
-    await openSession(NORMAL_TARGET, detail.sessionId || s.normalChats?.[0]?.id || '');
-    return;
-  }
-  if (detail.target) {
-    await openSession(detail.target, detail.sessionId || '');
-  }
+  const target = detail.target === NORMAL_TARGET ? NORMAL_TARGET : detail.target;
+  if (!target) return;
+  const session = target === NORMAL_TARGET ? (detail.sessionId || s.normalChats?.[0]?.id || '') : (detail.sessionId || '');
+  if (detail.paste) pasteIntoChatDraft(target, session, detail.paste);
+  await openSession(target, session);
+  if (detail.paste) focusChatInputEnd();
 });
 window.katman.onFocusChat?.(id => { if (id) dispatch('openChat', { id }).catch(e => toast(e.message)) });
 

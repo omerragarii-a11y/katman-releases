@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "1.7.0"
+  #define MyAppVersion "1.8.2"
 #endif
 #ifndef MyElectronVersion
   #define MyElectronVersion "0"
@@ -23,7 +23,8 @@ SetupIconFile=assets\katman.ico
 UninstallDisplayIcon={app}\resources\app\assets\katman.ico
 Compression=lzma2/fast
 SolidCompression=no
-WizardStyle=modern
+WizardStyle=modern dark
+WizardSizePercent=116,106
 
 [Languages]
 Name: "turkish"; MessagesFile: "compiler:Languages\Turkish.isl"
@@ -32,6 +33,7 @@ Name: "turkish"; MessagesFile: "compiler:Languages\Turkish.isl"
 Name: "desktopicon"; Description: "Masaüstü kısayolu oluştur"; Flags: checkedonce
 
 [Files]
+Source: "installer-art\office-*.png"; Flags: dontcopy noencryption
 ; Uygulama kodu ve arayüz katmanı: her kurulum ve güncellemede hızla yenilenir.
 Source: "dist\Katman\resources\app\*"; DestDir: "{app}\resources\app"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; Electron çalışma zamanı katmanı: yalnızca ilk kurulumda veya Electron sürümü değiştiğinde kopyalanır.
@@ -43,9 +45,15 @@ Type: dirifempty; Name: "{userprograms}\Katman"
 Type: files; Name: "{autodesktop}\Katman.lnk"
 
 [Run]
-Filename: "{app}\Katman.exe"; Description: "Katman'ı aç"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\Katman.exe"; Flags: nowait skipifsilent; Check: RelaunchAfterUpdate
+Filename: "{app}\Katman.exe"; Description: "Katman'ı aç"; Flags: nowait postinstall skipifsilent; Check: not RelaunchAfterUpdate
 
 [Code]
+function RelaunchAfterUpdate(): Boolean;
+begin
+  Result := ExpandConstant('{param:KATMANRELAUNCH|0}') = '1';
+end;
+
 function IsKatmanRunning(): Boolean;
 var
   ResultCode: Integer;
@@ -64,7 +72,8 @@ procedure CloseKatmanProcesses();
 var
   ResultCode: Integer;
 begin
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM Katman.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  { The installer is launched by Katman and must survive closing its parent. }
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM Katman.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Sleep(500);
 end;
 
@@ -149,34 +158,14 @@ begin
   end;
 end;
 
-procedure InitializeWizard();
-begin
-  if IsUpdateMode() then
-  begin
-    WizardForm.Caption := 'Katman Güncelleme · v{#MyAppVersion}';
-    WizardForm.WelcomeLabel1.Caption := 'Katman v{#MyAppVersion} Güncellemesi';
-    WizardForm.WelcomeLabel2.Caption :=
-      'Bilgisayarınızda kurulu Katman algılandı.' + #13#10 + #13#10 +
-      'Yalnızca değişen uygulama dosyaları hızla güncellenecek; sohbetleriniz, ajanlarınız ve proje hafızanız korunacaktır.';
-    WizardForm.ReadyLabel.Caption := 'Güncelleme hazır. Devam etmek için Güncelle düğmesine tıklayın.';
-  end;
-end;
-
-procedure CurPageChanged(CurPageID: Integer);
-begin
-  if IsUpdateMode() and (CurPageID = wpReady) then
-    WizardForm.NextButton.Caption := 'Güncelle';
-end;
-
-function InitializeSetup(): Boolean;
-begin
-  Result := AskAndCloseKatman();
-end;
+#include "installer-appearance.iss"
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   if not AskAndCloseKatman() then
     Result := 'Katman açık olduğu için kurulum iptal edildi.'
+  else if IsKatmanRunning() then
+    Result := 'Katman kapatılamadı. Uygulamayı kapatıp yeniden dene.'
   else
     Result := '';
 end;

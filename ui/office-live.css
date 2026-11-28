@@ -119,6 +119,12 @@
   background: rgba(236, 170, 114, .09);
 }
 
+.ls-sum-chip.is-external {
+  color: #d3bdfb;
+  border-color: rgba(192, 160, 250, .3);
+  background: rgba(192, 160, 250, .1);
+}
+
 /* Ana panel */
 .office-live-panel {
   padding: 12px;
@@ -304,6 +310,13 @@
   --ls-border-hi: rgba(236, 170, 114, .5);
 }
 
+/* Harici uygulamada (Antigravity, Claude, Codex) süren görevler */
+.ls-card.is-external {
+  --ls-accent: #c0a0fa;
+  --ls-accent-soft: rgba(192, 160, 250, .14);
+  --ls-border-hi: rgba(192, 160, 250, .5);
+}
+
 .ls-card:hover {
   background: linear-gradient(155deg, #273128 0%, #1b221c 100%);
   border-color: var(--ls-border-hi);
@@ -407,6 +420,17 @@
   height: 26px;
   border: 0;
   background: transparent;
+}
+
+.ls-avatar.is-external .ls-ext-mark {
+  display: grid;
+  place-items: center;
+  color: var(--ls-accent);
+}
+
+.ls-avatar.is-external .ls-ext-mark .ico {
+  width: 20px;
+  height: 20px;
 }
 
 .ls-cli-orbit {

@@ -20,11 +20,12 @@ async function loadModules() {
   return { fm, sc, nv };
 }
 
-test('FLOW_MOTION_STYLES provides 6 distinct styles with ticker as default', async () => {
+test('FLOW_MOTION_STYLES provides 7 distinct styles with ticker as default', async () => {
   const { fm } = await loadModules();
-  assert.equal(fm.FLOW_MOTION_STYLES.length, 6);
+  assert.equal(fm.FLOW_MOTION_STYLES.length, 7);
   const ids = fm.FLOW_MOTION_STYLES.map(s => s.id);
-  assert.equal(new Set(ids).size, 6);
+  assert.equal(new Set(ids).size, 7);
+  assert.equal(fm.normalizeFlowPrefs({ stepMotion: 'soft-lift' }).stepMotion, 'soft-lift');
   assert.equal(fm.DEFAULT_FLOW_PREFS.stepMotion, 'ticker');
   assert.equal(fm.DEFAULT_FLOW_PREFS.teamMotion, 'same');
   assert.equal(fm.DEFAULT_FLOW_PREFS.coalesceMs, 180);

@@ -198,7 +198,7 @@
       "author": null,
       "links": [],
       "archivedAt": null,
-      "uses": 15,
+      "uses": 30,
       "id": "d991cbb1-352e-4b3f-b5a3-fc67ae6b90da",
       "title": "Takım çalışması dayanıklılığı: devam noktası, hata izolasyonu, QA doğrulama",
       "body": "- `Office.team()` şu metotlara bölündü: teamSetup / planTeam / prepareJobs / executeJobs / performJob / qaGate / qaCheck / reviewTeam / record.\n- Devam noktası `task.teamRun={plan,jobs,outputs}` (iş başına 6000 karakter). \"Kaldığı yerden devam\" plansız ve biten işler atlanarak sürer; normal başlatma bu kaydı siler.\n- İş dalgaları `Promise.allSettled` ile koşar. Hata veren işin dışındaki işler ve bağımsız dallar tamamlanır, en sonda toplu hata atılır.\n- QA \"geçti\" der ama aynı ajanın bu iş sırasında çalıştırdığı test komutu kalmışsa (`task.verification.source==='command'`) sonuç reddedilir.\n- Takım limitlerine `maxParallel` (1-8, varsayılan 3) ve `jobMinutes` (1-240) eklendi. Motor kotası %90'ı aşınca dalga 1 işe iner.\n- Eş zamanlı yazma çakışmaları `runs.get(task).conflicts` alanına düşer ve lider incelemesine \"Office warnings\" olarak eklenir.\n- Testler: `tests/team-run.test.cjs`.",
@@ -224,7 +224,7 @@
       },
       "links": [],
       "archivedAt": null,
-      "uses": 4,
+      "uses": 10,
       "id": "8b192e40-4e5b-47cd-a175-fe44eaff85f6",
       "title": "Katman Claude ajanlarında global hook'lar kapalı",
       "body": "Katman Claude ajanlarında global hook'lar kapalı — engine.cjs claude invocation `--settings` içinde `disableAllHooks:true`; kullanıcının ~/.claude hook'ları (context-mode, token-optimizer, RTK) çıktıyı görsele çevirip ajanı bozuyordu",
@@ -251,7 +251,7 @@
       },
       "links": [],
       "archivedAt": null,
-      "uses": 0,
+      "uses": 2,
       "id": "c0612a8d-4fb8-4579-8de3-71fd02662355",
       "title": "Eski sürümden kalan biten tur listeleri",
       "body": "Eski sürümden kalan biten tur listeleri — normalizeNormalChats ve office task yüklemesi, uzlaşmamış (unverifiedCount alanı olmayan) bitmiş tur listelerini yükleme sırasında settleStaleTodos ile uzlaştırır",
@@ -277,7 +277,7 @@
       },
       "links": [],
       "archivedAt": null,
-      "uses": 7,
+      "uses": 13,
       "id": "822fcbc1-e6ad-4ecd-b4f6-3837ddbc6502",
       "title": "Önbellek soğuma davranışı",
       "body": "Önbellek soğuma davranışı - Çalışan tur kesilmez; sıkıştırma boştayken ve süre dolmadan yapılmalı, öncesinde devam.md Katman verisinden yazılmalı",
@@ -303,7 +303,7 @@
       },
       "links": [],
       "archivedAt": null,
-      "uses": 4,
+      "uses": 11,
       "id": "fcae0a2c-2854-48cf-a990-bd2f5bc33931",
       "title": "QA ortam kısıtı hata değildir",
       "body": "QA ortam kısıtı hata değildir — QA ajanı sandbox'ta paketleme/Electron/tam test çalıştıramadığında `passed:false` dönüp kapıyı sonsuza dek kapatıyordu; talimat artık bunları \"unverified\" olarak raporlatıyor.",
@@ -329,7 +329,7 @@
       },
       "links": [],
       "archivedAt": null,
-      "uses": 1,
+      "uses": 5,
       "id": "733257e8-ccf8-48ed-ba14-7ac411d06eec",
       "title": "Electron altında pip ve junction PATH",
       "body": "Electron altında pip ve junction PATH — Katman içinden çalışan pip, PATH'teki junction klasörlerinde (ör. `OpenAI\\Codex\\bin`) WinError 448 verir; pip çağrıları `pipInstall` üzerinden `--no-warn-script-location` ve junction'sız PATH ile yapılmalı.",
@@ -356,7 +356,7 @@
       },
       "links": [],
       "archivedAt": null,
-      "uses": 3,
+      "uses": 5,
       "id": "8347b47c-4142-40b3-a718-2b4623ec996c",
       "title": "Ara not yazmayan ajanlarda uzun adım akışı tek kutuya dolar",
       "body": "Ara not yazmayan ajanlarda uzun adım akışı tek kutuya dolar — `buildInterleavedSegments` iş türü değişiminde ve en fazla 14 adımda böler, ama ilk görünen grup akış uzadıkça değişmemeli",
@@ -378,7 +378,7 @@
       "author": null,
       "links": [],
       "archivedAt": null,
-      "uses": 1,
+      "uses": 5,
       "id": "1b83472f-320c-4eb6-8c84-14eaae0aa902",
       "title": "Oturum bağlamı: Graphify güncelleme hatası",
       "body": "- Araçlar bölümünde Graphify güncellenemiyor. Hatayı düzelt ve tekrarını önle.\n- Önceki soru: Uyarı çıktığında uygulama ilgili işlemi otomatik yapıyor mu?",
@@ -402,7 +402,7 @@
       "author": null,
       "links": [],
       "archivedAt": null,
-      "uses": 1,
+      "uses": 9,
       "id": "c3619fca-eef2-469e-907a-5ee6a4027cf3",
       "title": "Oturum bağlamı: Uzun ajan akışında ara durum",
       "body": "- Ekip modu, bireysel ajan ve normal sohbette uzun adım akışına gerektiğinde ara durum bilgisi eklenmesi isteniyor.\n- Daha önce çalışan davranış en az bir oturumda görülmedi. Tekrarlanmaması için nedenini incele.",
@@ -430,7 +430,7 @@
       },
       "links": [],
       "archivedAt": null,
-      "uses": 2,
+      "uses": 9,
       "id": "05e20433-ec9c-4142-9679-c07c3ce3ce51",
       "title": "Konsey son onay istemi kullanıcı notlarını içerir",
       "body": "Konsey son onay istemi kullanıcı notlarını içerir — Yeniden tartışmada eklenen yönlendirmeler onay turuna da aktarılır; motorlar planı tartışma ve kullanıcı notlarıyla birlikte denetler",
@@ -455,7 +455,7 @@
       },
       "links": [],
       "archivedAt": null,
-      "uses": 2,
+      "uses": 7,
       "id": "3909c115-1929-4361-8736-bad3a64ba320",
       "title": "Sürüm tutarlılığı",
       "body": "Sürüm tutarlılığı — package.json sürümü değişince installer.iss ve ui/index.html etiketi de aynı anda güncellenmeli; assistant-v153 testi bunu denetler",
@@ -500,7 +500,7 @@
       "author": null,
       "links": [],
       "archivedAt": null,
-      "uses": 3,
+      "uses": 9,
       "id": "7ac9b1f2-f9d9-49f6-8825-2c9b9de7b24a",
       "title": "Dört kolun test ve entegrasyon durumu",
       "body": "- Dört kol tamamlandı. Son tam `npm test` çalıştırması 557/557 geçti. Son değişikliklerden sonra paketleme ve smoke testleri çalıştırılmadı.\n- İlk tam çalıştırmada eşzamanlı düzenlemeler sürerken supervisor ve BM25 gizli bilgi maskeleme testleri kırıldı. Kollar düzeltince iki test de geçti.\n- Yeni kodun önemli kısmı henüz uygulamaya bağlanmadığı için çoğu özellik kullanıcıya görünmüyor.",
@@ -523,7 +523,7 @@
       "author": null,
       "links": [],
       "archivedAt": null,
-      "uses": 1,
+      "uses": 12,
       "id": "879655f4-5b95-4ab5-ba75-a5746ef43a14",
       "title": "Oturum bağlamı: Katman raporunda tamamlanma kontrolü",
       "body": "- `C:\\Users\\Avsta\\.gemini\\antigravity\\brain\\90e24215-5c18-46d1-a014-8abb4af3dce2\\vi3ecode_agentspace_katman_rapor.md` içindeki maddelerin tamamlanıp tamamlanmadığını token tasarrufuyla kontrol et.\n- Önceki istekte geçen proje yolu: `C:\\Users\\Avsta\\Documents\\ChatGPT\\ai ofis 3d  pixxel\\yapilacaklar ömer\\katman-rapor-degerlendirme`.",
@@ -576,7 +576,7 @@
       },
       "links": [],
       "archivedAt": null,
-      "uses": 1,
+      "uses": 6,
       "id": "e6de7801-bccf-4616-8d07-5e549c4a74cb",
       "title": "Ortam değişkenine bağlı testler",
       "body": "Ortam değişkenine bağlı testler — Claude Code oturumu içinden `npm test` çalıştırınca `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` miras geçer ve token testi kırmızı görünür.",
@@ -601,7 +601,7 @@
       },
       "links": [],
       "archivedAt": null,
-      "uses": 0,
+      "uses": 1,
       "id": "f6477652-022b-477d-8056-54ae3875dd7d",
       "title": "Bilet kayan TTL",
       "body": "Bilet kayan TTL — setActiveJob bilet süresini tazeler, süresi dolmuş bileti siler",
@@ -681,7 +681,7 @@
       },
       "links": [],
       "archivedAt": null,
-      "uses": 1,
+      "uses": 8,
       "id": "25afa48d-b986-46b8-8357-42413d7a51ca",
       "title": "Görev panosunda toplu sütun taşıma",
       "body": "Seçim modunda birden fazla kart seçilince alt çubukta `Sütuna taşı (N)` görünür. Açılan pencereden yerleşik veya özel hedef sütun seçilir. Dosyalar `actions/task-ops.cjs` ve `ui/app.js`.",
@@ -707,7 +707,7 @@
       },
       "links": [],
       "archivedAt": null,
-      "uses": 0,
+      "uses": 5,
       "id": "28d38a55-8d5b-4186-9c8f-84a5ec89e497",
       "title": "Gömülü tarayıcı panel ölçüleri arayüz yakınlaştırmasına göre hesaplanmalı",
       "body": "Gömülü tarayıcı panel ölçüleri arayüz yakınlaştırmasına göre hesaplanmalı — yakınlaştırma %100 değilken görünüm kayıyor ve ayrı pencere gibi duruyor",
@@ -732,7 +732,7 @@
       },
       "links": [],
       "archivedAt": null,
-      "uses": 0,
+      "uses": 3,
       "id": "60a0ec15-0791-44ae-9639-bfa8bf4e5feb",
       "title": "Tarayıcı araçları yalnızca Claude, Codex ve OpenCode motorlarına bildirilmeli",
       "body": "Tarayıcı araçları yalnızca Claude, Codex ve OpenCode motorlarına bildirilmeli — Gemini ve AGY bu araçları alamıyor",
@@ -762,7 +762,7 @@
         "f3ace963-c686-4db0-9c8e-67647ece7529"
       ],
       "archivedAt": null,
-      "uses": 0,
+      "uses": 13,
       "id": "c7acd2d0-dd19-45f5-a112-00f9e36b3e16",
       "title": "Görev panosunda toplu seçim ve silme",
       "body": "- `ui/app.js` içindeki `board()` ve `ui/board.css` için tasarlanan akış: seçim modu, Ctrl+tık, Ctrl+A, Esc, Tümünü seç, Seçimi kaldır ve onaylı Seçilenleri sil. Arayüz ile arka uç sözleşmesi aynı işte tutuldu.\n- `main.cjs` içinde `deleteTask` yanına tek işlemde silen `deleteTasks` eklendi. Saf `planBulkTaskDelete(tasks, ids, runningIds)` yardımcısı Electron dışı testler için dışa aktarılır.\n- Kimlikler boş olmayan, en çok 500 öğeli bir dizi olmalı. Her kimlik en çok 200 karakterli bir dize olmalı. Geçersiz girdiye Türkçe `Error` döner.\n- `office.runs` ve aktif `normalChat.runs` içindeki `m.running && m.kanbanTaskId` eşleşmeleri çalışan kartları korur. Çalışan ve bulunamayan kartlar atlanır. Silinenler için `clearQuota(t)` çağrılır. Arayüz atlanan çalışan kartları hesaplayıp toast gösterir.\n- QA planı birim testi, kod incelemesi ve paketlenmiş uygulamada smoke testi içerir.\n\nBirleşen notlar: [[Görev panosu toplu silme op'u ve saf yardımcı]], [[Kanban çalışan kart koruması]], [[Görev panosunda  kartın içine girmeden hızlı bir şekilde silebilme kısa yolu koyalım. Mesela seçtiklerimiz olsun. CTRL'y]], [[Görev panosunda  kartın içine girmeden hızlı bir şekilde silebilme kısa yolu koyalım. Mesela seçtiklerimiz olsun. CTRL'y]]",
@@ -798,7 +798,7 @@
         "f3ace963-c686-4db0-9c8e-67647ece7529"
       ],
       "archivedAt": null,
-      "uses": 1,
+      "uses": 12,
       "id": "d19df792-5437-432e-9d6e-80de6a40d542",
       "title": "Windows’ta çocuk süreç iptali",
       "body": "- `memory-tools.cjs` satır 421 civarında `invoke()` içindeki `stop`, Windows’ta `taskkill /pid … /T /F` çağırıyordu. Callback hatası yutulduğunda veya komut kısıtlı Windows/AppContainer ortamında geciktiğinde çocuk süreç 30 saniye açık kalabiliyordu.\n- `taskkill` callback’i hata dönerse veya kısa zaman aşımı dolarsa `child.kill()` yedeği devreye girer. Düzeltmeden sonra paketleme çalıştırılmadı.\n\nBirleşen notlar: [[Windows süreç iptali yedeği]], [[Görev panosunda  kartın içine girmeden hızlı bir şekilde silebilme kısa yolu koyalım. Mesela seçtiklerimiz olsun. CTRL'y]]",
@@ -832,7 +832,7 @@
         "c1a5128a-18e7-4fa2-8794-4e381792d4f6"
       ],
       "archivedAt": null,
-      "uses": 1,
+      "uses": 12,
       "id": "8bd5a806-d554-439a-9be7-7e6b3137cb45",
       "title": "Toplu silme ve süreç iptali QA durumu",
       "body": "- Toplu silme testleri 5/5, Windows süreç iptali testi 1/1 (~634 ms). `node --check main.cjs` ve `node --check memory-tools.cjs` geçti. Önceki QA görünür kart seçimini, çalışan kart korumasını, `clearQuota` ve tekli silmeyi doğruladı.\n- `node --test tests/package-files.test.cjs` için `package.cjs dosya listesi bulunamadı` hatası düzeltildi olarak kaydedildi. Tam test paketi ve masaüstü doğrulaması tamamlanmadığı için rapor `passed:false` döndü.\n- Masaüstü doğrulaması için `npm run package`, ardından `node tests/desktop-smoke.cjs` çalıştırılmalı.\n\nBirleşen notlar: [[Görev panosunda  kartın içine girmeden hızlı bir şekilde silebilme kısa yolu koyalım. Mesela seçtiklerimiz olsun. CTRL'y]], [[`npm run package` ve ardından `node tests/desktop-smoke.cjs` çalıştırılmalı. Masaüstünde doğrulama hâlâ yapılmadı.]]",
@@ -867,7 +867,7 @@
         "152ae37f-d108-45bf-b2be-444f1f09f5ed"
       ],
       "archivedAt": null,
-      "uses": 1,
+      "uses": 5,
       "id": "98707433-53b7-406d-9d7a-0ce7d09a07a1",
       "title": "Worktree junction doğrulaması ve Step 12",
       "body": "- Junction oluşturulduktan sonra `readdir` ile okunabilirliğini doğrula. Okunamıyorsa bağlantıyı kaldır ve uyarı ver. Bozuk junction’ı `existsSync` göremediği için `lstat` kullan.\n- Bu makinede junction oluşuyor ancak okunamıyor. Step 12 hatası ortam kısıtından kaynaklanıyor.\n\nBirleşen notlar: [[Junction ortam kısıtı]], [[Junction doğrulaması]]",
@@ -899,7 +899,7 @@
       },
       "links": [],
       "archivedAt": null,
-      "uses": 0,
+      "uses": 5,
       "id": "a1294285-d736-4d44-9bc2-2ad11a45db29",
       "title": "Tarayıcı smoke testi ayrı",
       "body": "Tarayıcı smoke testi ayrı — `tests/browser-smoke.cjs`, yerleşik görünümün panel kutusuyla %100 ve %125 zoom'da hizasını paketlenmiş exe üzerinde ölçer; tam desktop-smoke yerine tarayıcı değişikliklerinde bu çalıştırılır",
@@ -914,6 +914,390 @@
       "secrets": [],
       "time": 1795817525781,
       "updated": 1795817525781
+    },
+    {
+      "scope": "oturum",
+      "confidence": null,
+      "author": null,
+      "links": [],
+      "archivedAt": null,
+      "uses": 0,
+      "id": "53165070-1e62-46dc-ae7e-821835d6ed87",
+      "title": "Kaldığımız yer: kanka projemizde suan bireysel ajan , normal sohbet…",
+      "body": "Konu: kanka projemizde suan bireysel ajan , normal sohbet…\nSon kullanıcı isteği: devam et\nÖnceki istekler:\n- kanka projemizde suan bireysel ajan , normal sohbet ve ekip modunda tarayıcımızı kullanıp birşeyleri yapamıyorlar codex ve claude desktop daki gibi . bunu düzelt gerkeenleri öcne incele ve bana rapor cıkar. sonra ben ba…\n- katman team ne alaka onu anlamadım kısaca acıkla\nSon adımlar:\n- CLI başlatıldı: Codex sıcak app-server oturumu · model: gpt-6.2-sol · PID 19540\n- Hata: thread not found: 01a221a4-7712-7c01-8072-31b4d5e5d1b8\nSon hata: thread not found: 01a221a4-7712-7c01-8072-31b4d5e5d1b8\nSon yanıt (kısaltılmış): ## Katman tarayıcı inceleme raporu\n**Ana hata doğrulandı.** Katman tarayıcı erişim bileti üretiyor, fakat bilette MCP sunucusunun adresi eksik. Sohbet ajana “tarayıcı araçları kullanılabilir” diyor. CLI ise adres eksik olduğu için `katman_team` sunucusunu yapılandırmıyor. Bu hata, ekrandaki “`katman_team` bu oturumda erişilebilir değildi” mesajını açıklayabiliyor. Pencere bağlantısındaki zaman aşımının nedeni ayrıca doğrulanmalı. [Bilet üretimi](<C:/Users/Avsta/Documents/ChatGPT/ai ofis 3d  pixxel/katman-mcp-bridge.cjs:1004>) · [CLI yapılandırması](<C:/Users/Avsta/Documents/ChatGPT/ai ofis 3d  pixxel/engine.cjs:755>)\n| Mod | Bulgular |\n|---|---|\n| **Normal sohbet** | Eksik bilet doğrudan CLI’a geçiyor. Tarayıcı erişim mesajı sadece biletin varlığına bakıyor. [normal-chat.cjs](<C:/Users/Avsta/Documents/ChatGPT/ai ofis 3d  pixxel/normal-chat.cjs:1055>) |\n| **Bireysel ajan** | Aynı eksik bileti kullanıyor. Tarayıcı paneli açık olsa da ajan araçları kaydedilmiyor. [office.cjs](<C:/Users/Avsta/Documents/ChatGPT/ai ofis 3d  pixxel/office.cjs:540>) |\n| **Ekip modu** | Hibrit işbirliği açıkken desteklenen ekip üyelerine adresli bilet veriliyor. Liderin normal turları ve hibrit bileti olmayan üyeler hatalı bilet yoluna düşüyor. Planlama ve QA gibi şemalı turlar ayrıca araç kapsamı dışında. [Ajan turu](<C:/Users/Avsta/Documents/ChatGPT/ai ofis 3d  pixxel/office.cjs:540>) · [Hibrit bilet](<C:/Users/Avsta/Documents/ChatGPT/ai ofis 3d  pixxel/office.cjs:678>) · [QA turu](<C:/Users/Avsta/Documents/ChatGPT/ai ofis 3d  pixxel/team-exec.cjs:216>) |\n### Bağlantı düzeldikten sonra ele alınac…\nGeçen dosyalar: pixxel/katman-mcp-bridge.cjs, pixxel/engine.cjs, normal-chat.cjs, pixxel/normal-chat.cjs, office.cjs, pixxel/office.cjs, pixxel/team-exec.cjs, main.cjs, pixxel/main.cjs, pixxel/session-pool.cjs, pixxel/browser-manager.cjs, pixxel/tests/browser-manager.test.cjs",
+      "type": "Bağlam",
+      "tags": [
+        "oturum",
+        "sikistirma"
+      ],
+      "task": "",
+      "source": "Bağlam sıkıştırma",
+      "status": "pending",
+      "secrets": [],
+      "time": 1795860927873,
+      "updated": 1795861227945,
+      "sessionKey": "sikistirma:normal:4711a895-67cd-44cb-8b97-2b8f6d05ab3c"
+    },
+    {
+      "scope": "proje",
+      "confidence": 50,
+      "author": {
+        "engine": "claude",
+        "agent": "Normal sohbet",
+        "role": ""
+      },
+      "links": [],
+      "archivedAt": null,
+      "uses": 4,
+      "id": "36e39c14-4dbc-4b53-87d4-9c5afcb2ce6e",
+      "title": "Codex sıcak oturum resume hatası",
+      "body": "Codex sıcak oturum resume hatası — `spawnWarmCodex` threadId'yi resumeId ile başlatıyor, `thread/resume` atlanıyor; yeniden açılan app-server'da \"thread not found\".",
+      "type": "Uyarı",
+      "tags": [
+        "codex",
+        "oturum",
+        "sikistirma"
+      ],
+      "task": "5b21ba4c-6d29-45c4-8791-6b7540a33d50",
+      "source": "Şöyle oldu, şimdi ben katman projemizde gördüğün gi…",
+      "status": "active",
+      "secrets": [],
+      "time": 1795862568385,
+      "updated": 1795862568385
+    },
+    {
+      "scope": "proje",
+      "confidence": 50,
+      "author": {
+        "engine": "claude",
+        "agent": "Normal sohbet",
+        "role": ""
+      },
+      "links": [],
+      "archivedAt": null,
+      "uses": 5,
+      "id": "038df34b-e010-4e7e-a250-827b9b64d3b1",
+      "title": "Tarayıcı bileti adressizdi",
+      "body": "Tarayıcı bileti adressizdi — `issueBrowserTicket` `url` döndürmüyor, `engine.cjs:755` sunucuyu atlıyor; normal sohbet, bireysel ajan ve hibritsiz ekipte tarayıcı yok",
+      "type": "Karar",
+      "tags": [
+        "tarayici",
+        "mcp"
+      ],
+      "task": "db63293f-87aa-4eb0-9ba4-644f8c70759e",
+      "source": "Kanka şimdi şöyle, burada da görmüş olduğun gibi be…",
+      "status": "active",
+      "secrets": [],
+      "time": 1795862700708,
+      "updated": 1795862700708
+    },
+    {
+      "scope": "proje",
+      "confidence": 50,
+      "author": {
+        "engine": "claude",
+        "agent": "Normal sohbet",
+        "role": ""
+      },
+      "links": [],
+      "archivedAt": null,
+      "uses": 0,
+      "id": "f20ab0ce-a2e7-481d-b042-7f81e390e118",
+      "title": "Codex sıcak oturum kurtarma",
+      "body": "Codex sıcak oturum kurtarma — yeni app-server süreci thread'i belleğe almaz; ilk turda thread/resume zorunlu, \"thread not found\" canRecoverContext ile taze oturuma düşer",
+      "type": "Ders",
+      "tags": [
+        "codex",
+        "oturum"
+      ],
+      "task": "26ce90b8-158e-4ccb-a6ec-45d5b371ae74",
+      "source": "Şöyle oldu, şimdi ben katman projemizde gördüğün gi…",
+      "status": "active",
+      "secrets": [],
+      "time": 1795863992467,
+      "updated": 1795863992467
+    },
+    {
+      "scope": "proje",
+      "confidence": 50,
+      "author": {
+        "engine": "claude",
+        "agent": "Normal sohbet",
+        "role": ""
+      },
+      "links": [],
+      "archivedAt": null,
+      "uses": 4,
+      "id": "c3be3014-72ea-42a7-8ced-94b549df5159",
+      "title": "Tarayıcı bileti adres taşıyor",
+      "body": "Tarayıcı bileti adres taşıyor — `issueBrowserTicket` artık `{url, token}` döndürüyor ve aynı oturum için bileti yeniden kullanıyor; normal sohbet, bireysel ajan ve hibritsiz ekipte tarayıcı açılır",
+      "type": "Karar",
+      "tags": [
+        "tarayici",
+        "mcp"
+      ],
+      "task": "35ef92c9-fa40-42b6-8713-f9251f83fc52",
+      "source": "Kanka şimdi şöyle, burada da görmüş olduğun gibi be…",
+      "status": "active",
+      "secrets": [],
+      "time": 1795864240448,
+      "updated": 1795864240448
+    },
+    {
+      "scope": "proje",
+      "confidence": 50,
+      "author": {
+        "engine": "claude",
+        "agent": "Normal sohbet",
+        "role": ""
+      },
+      "links": [],
+      "archivedAt": null,
+      "uses": 0,
+      "id": "d62c62f4-d8e7-48d9-9cd5-69ed18392c72",
+      "title": "Uzun öneri metni önizlemede kesilmemeli",
+      "body": "Uzun öneri metni önizlemede kesilmemeli — Kullanıcı onaylamadan önce önerilen metnin tamamını görebilmeli; kesik önizleme, kontrol edilmemiş metnin onaylanmasına yol açar.",
+      "type": "Ders",
+      "tags": [
+        "bahcivan",
+        "arayuz"
+      ],
+      "task": "986d7990-99f9-4ce3-8c6b-23b8a3b512df",
+      "source": "hata düzeltmeler",
+      "status": "active",
+      "secrets": [],
+      "time": 1795865866191,
+      "updated": 1795865866191
+    },
+    {
+      "scope": "proje",
+      "confidence": 50,
+      "author": {
+        "engine": "claude",
+        "agent": "Normal sohbet",
+        "role": ""
+      },
+      "links": [],
+      "archivedAt": null,
+      "uses": 7,
+      "id": "a5aedefb-d3a7-47c2-bd02-4ef704468206",
+      "title": "Hangi şöyle buradaki bildiğimler bence bizim programımızın orada sağ alt köşede",
+      "body": "Bildirimler artık programın sağ alt köşesinde, kısa bir bildirim sesiyle birlikte kart olarak çıkıyor. Kart birkaç saniye sonra kendiliğinden kapanıyor, istersen hemen kapatabiliyorsun. Söz dizimi kontrolü geçti ama programı açıp kartları ve sesi gözümle görmedim; bunun için npm run package ve ardından node… (Dosyalar: ui/notify-popup.js)",
+      "type": "Bağlam",
+      "tags": [
+        "otomatik"
+      ],
+      "task": "3cad3ef8-6675-4648-aa07-19c5f4c56237",
+      "source": "Hangi şöyle buradaki bildiğimler bence bizim programımızın orada sağ alt köşede",
+      "status": "active",
+      "secrets": [],
+      "time": 1795866156329,
+      "updated": 1795866156329
+    },
+    {
+      "scope": "proje",
+      "confidence": 50,
+      "author": {
+        "engine": "claude",
+        "agent": "Normal sohbet",
+        "role": ""
+      },
+      "links": [],
+      "archivedAt": null,
+      "uses": 3,
+      "id": "cf81d0dc-6817-43f2-853b-fbca83d485d6",
+      "title": "Modal pencerelerde dışa tıklayınca kapanma tek yerden yapılır",
+      "body": "Modal pencerelerde dışa tıklayınca kapanma tek yerden yapılır — `ui/app.js` içindeki ortak yakalayıcı Esc ile aynı kapanış yolunu kullanır, yeni pencerelere ayrıca kod gerekmez",
+      "type": "Ders",
+      "tags": [
+        "arayuz",
+        "dialog"
+      ],
+      "task": "f2eea7fd-ac94-4e04-ad1c-999522a8b2ab",
+      "source": "Herhangi bir şekilde pencere açılınca boş bir yere falan tıkladığımda kapanması",
+      "status": "active",
+      "secrets": [],
+      "time": 1795867361862,
+      "updated": 1795867361862
+    },
+    {
+      "scope": "proje",
+      "confidence": 50,
+      "author": {
+        "engine": "claude",
+        "agent": "Normal sohbet",
+        "role": ""
+      },
+      "links": [],
+      "archivedAt": null,
+      "uses": 1,
+      "id": "b6544fd6-5762-42e1-b7f5-613ba45fda27",
+      "title": "Harici canlı oturum",
+      "body": "Harici canlı oturum — Görev panosundan Antigravity/Claude/Codex'e gönderilen ve \"Yapılıyor\" durumundaki işler, `collectExternalRuns` ile Çalışan canlı oturumlar panelinde \"Harici\" kartı olarak görünür; tıklayınca görev açılır.",
+      "type": "Bilgi",
+      "tags": [
+        "canli-oturum",
+        "antigravity"
+      ],
+      "task": "4a6085ef-1b79-45b7-a767-c65aeda63ff0",
+      "source": "Kanka eğer işte hani biz en son antigravity'ye gönderdiğinizde örnek MCP'yi bağl",
+      "status": "active",
+      "secrets": [],
+      "time": 1795869630688,
+      "updated": 1795869630688
+    },
+    {
+      "scope": "proje",
+      "confidence": 50,
+      "author": {
+        "engine": "claude",
+        "agent": "Normal sohbet",
+        "role": ""
+      },
+      "links": [],
+      "archivedAt": null,
+      "uses": 3,
+      "id": "059cdabd-032c-4aad-b781-68bcf80229a0",
+      "title": "Görev çalışma süresi",
+      "body": "Görev çalışma süresi — Süre `task.timing` içinde dilim dilim tutulur (`task-timing.cjs`); sadece aktif çalışma sayılır, beklemedeki aralar sayılmaz; kartta canlı sayaç ve bitince gün/saat/dakika/saniye biçiminde toplam gösterilir.",
+      "type": "Karar",
+      "tags": [
+        "gorev-panosu",
+        "sure"
+      ],
+      "task": "4a6085ef-1b79-45b7-a767-c65aeda63ff0",
+      "source": "Kanka eğer işte hani biz en son antigravity'ye gönderdiğinizde örnek MCP'yi bağl",
+      "status": "active",
+      "secrets": [],
+      "time": 1795869630690,
+      "updated": 1795869630690
+    },
+    {
+      "scope": "proje",
+      "confidence": 50,
+      "author": {
+        "engine": "claude",
+        "agent": "Normal sohbet",
+        "role": ""
+      },
+      "links": [],
+      "archivedAt": null,
+      "uses": 4,
+      "id": "f6ac8e4d-324e-4f46-94ca-3eef647eb9c7",
+      "title": "Kanka bu resimde çizdiğimiz kısımdan bizim normalde sohbetler penceresinde limit",
+      "body": "Ofis görünümünün başlığına bir limit şeridi ekledim. Kurulu her motor için bir kart gösteriyor: Claude, Codex, Gemini ve Antigravity kartlarında 5 saatlik ve haftalık doluluk çubukları var. OpenCode gibi limit bilgisi olmayan motorlar yalnızca adla ve \"Bağlı\"/\"Hazır\" etiketiyle görünüyor. Birim testleri geçiyor ama… (Dosyalar: ui/quota-dock.js, ui/app.js)",
+      "type": "Bağlam",
+      "tags": [
+        "otomatik"
+      ],
+      "task": "27da3a7c-1b94-4dba-b7a2-ed47d5cdf96c",
+      "source": "Kanka bu resimde çizdiğimiz kısımdan bizim normalde sohbetler penceresinde limit",
+      "status": "active",
+      "secrets": [],
+      "time": 1795870483193,
+      "updated": 1795870483193
+    },
+    {
+      "scope": "proje",
+      "confidence": 50,
+      "author": {
+        "engine": "claude",
+        "agent": "Normal sohbet",
+        "role": ""
+      },
+      "links": [],
+      "archivedAt": null,
+      "uses": 2,
+      "id": "10c9ab99-d62e-4db7-9ab1-e1276ed2929c",
+      "title": "Pano sırası sürükle-bırak",
+      "body": "Pano sırası sürükle-bırak — `ui/board-autopilot.js` içinde `bindListDrag` sadece Yapılacak kartlarını sürükletir, bırakınca var olan `move` işlemini (`targetId`, `position`) çağırır; sürükleme sırasında `sync` listeyi yeniden çizmez",
+      "type": "Karar",
+      "tags": [
+        "görev-panosu",
+        "otonom"
+      ],
+      "task": "c689225c-dc45-4b16-88d5-a1b50777192d",
+      "source": "Kanka buradan güzel bir şekilde sırayı değiştirebilelim. Yani burada bak, yapıla",
+      "status": "active",
+      "secrets": [],
+      "time": 1795871012886,
+      "updated": 1795871012886
+    },
+    {
+      "scope": "proje",
+      "confidence": 50,
+      "author": {
+        "engine": "claude",
+        "agent": "Normal sohbet",
+        "role": ""
+      },
+      "links": [],
+      "archivedAt": null,
+      "uses": 0,
+      "id": "8b4fcbec-8c6e-45b4-9220-4b2a97ff4fcf",
+      "title": "Antigravity MCP yolu",
+      "body": "Antigravity MCP yolu — Güncel Antigravity (masaüstü/IDE/CLI) MCP sunucularını `~/.gemini/config/mcp_config.json` içinden yükler; `~/.gemini/antigravity/mcp_config.json` eski yoldur. Yüklenen sunucular `~/.gemini/antigravity*/mcp/<ad>/` önbelleğinden doğrulanabilir.",
+      "type": "Ders",
+      "tags": [
+        "mcp",
+        "antigravity"
+      ],
+      "task": "4f24da3e-c263-40c5-a56f-d44982fd788a",
+      "source": "Şey koymuştuk hatırlıyorsan antigravitekle görev bitince bitti kısmına taşımadı.",
+      "status": "active",
+      "secrets": [],
+      "time": 1795872276339,
+      "updated": 1795872276339
+    },
+    {
+      "scope": "proje",
+      "confidence": 50,
+      "author": {
+        "engine": "claude",
+        "agent": "Normal sohbet",
+        "role": ""
+      },
+      "links": [],
+      "archivedAt": null,
+      "uses": 0,
+      "id": "072c4fde-025e-4278-a92b-c8004b30db7d",
+      "title": "Yanıt altı çekmecesi",
+      "body": "Yanıt altı çekmecesi: süre/adım pili, kopyala ve onay bekleyen hafıza önerisi hep görünür; kota ve diğer araçlar `ui/reply-footer.js` çekmecesinde açılır",
+      "type": "Karar",
+      "tags": [
+        "arayuz"
+      ],
+      "task": "e44cf9ca-0bee-4adc-bf38-290ec24be5fe",
+      "source": "Sanki şu alttaki kırmızıyla çerçeveye aldığım alan var ya, o alan böyle ilk başt",
+      "status": "active",
+      "secrets": [],
+      "time": 1795873780041,
+      "updated": 1795873780041
+    },
+    {
+      "scope": "proje",
+      "confidence": 50,
+      "author": {
+        "engine": "claude",
+        "agent": "Normal sohbet",
+        "role": ""
+      },
+      "links": [],
+      "archivedAt": null,
+      "uses": 0,
+      "id": "98bf3f91-c5cb-4367-b8aa-dea5e25a0ccb",
+      "title": "Görev panosundan mesela sohbete gönderirken sohbete hemen tak diye gönderiyor. S",
+      "body": "Hayır, takılmadım. Arka uçtan sonra arayüz tarafını da bağladım. Bir kanban görevini sohbete yollarken artık \"Hemen gönder\" ile \"Sohbete yapıştır\" arasında seçim yapabiliyorsun. Yapıştır seçiliyken görev çalışmıyor, metin ve ekler sohbet kutusuna konuyor, göndermeyi sen yapıyorsun. Uygulamayı açıp elle denemedim;… (Dosyalar: ui/kanban-dest.js, actions/task-ops.cjs, ui/forms.js, ui/app.js, ui/dialogs.css)",
+      "type": "Bağlam",
+      "tags": [
+        "otomatik"
+      ],
+      "task": "de89188c-9005-4c17-9c4a-61705c152768",
+      "source": "Görev panosundan mesela sohbete gönderirken sohbete hemen tak diye gönderiyor. S",
+      "status": "active",
+      "secrets": [],
+      "time": 1795875996150,
+      "updated": 1795875996150
     }
   ],
   "plugins": {
@@ -927,10 +1311,10 @@
     }
   },
   "stats": {
-    "turns": 11891,
-    "notesInjected": 59187,
-    "tokensInjected": 1424261,
-    "lastTurn": 1795816674611
+    "turns": 11910,
+    "notesInjected": 59368,
+    "tokensInjected": 1442094,
+    "lastTurn": 1795873780968
   },
   "garden": {
     "lastRun": 1795816569790,

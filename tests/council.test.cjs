@@ -12,7 +12,7 @@ function setup({ reply, installed = null, memory = null } = {}) {
     const out = await reply(spec, prompt, calls.length, signal);
     return { sessionId: spec.engine + '-sid', text: out, context: { contextTokens: 1000 } };
   };
-  const mgr = new CouncilManager({ getState: () => state, changed: () => {}, runner, memory, getInstalled: () => installed });
+  const mgr = new CouncilManager({ getState: () => state, changed: () => { }, runner, memory, getInstalled: () => installed });
   return { state, calls, mgr };
 }
 const two = [{ engine: 'claude' }, { engine: 'codex' }];
@@ -251,7 +251,7 @@ test('Mod 1 (parallel): tartışma sırayla yürür, birleşik taslak ve nihai p
       else if (isDebate) text = `${spec.engine} değerlendirmesi: diğerlerini okudum.\nKARAR: KATILIYORUM`;
       return { sessionId: spec.engine + '-sid', text, context: { contextTokens: 1000 } };
     };
-    const mgr = new CouncilManager({ getState: () => state, changed: () => {}, runner });
+    const mgr = new CouncilManager({ getState: () => state, changed: () => { }, runner });
     const c = mgr.create({
       topic: 'Önbellek katmanı tasarımı',
       participants: [{ engine: 'claude' }, { engine: 'codex' }, { engine: 'gemini' }],
@@ -311,7 +311,7 @@ test('Mod 2 (leader): Ana Beyin v1 yazar, 2 motor sırayla madde bildirir, Ana B
       }
       return { sessionId: spec.engine + '-sid', text: '# Plan v1\n1. İlk mimari taslak', context: { contextTokens: 900 } };
     };
-    const mgr = new CouncilManager({ getState: () => state, changed: () => {}, runner });
+    const mgr = new CouncilManager({ getState: () => state, changed: () => { }, runner });
     const c = mgr.create({
       topic: 'Hibrit ekip modu planı',
       participants: [{ engine: 'claude' }, { engine: 'codex' }, { engine: 'gemini' }],
@@ -353,7 +353,7 @@ test('Mod 2 (leader) maxRounds sınırında taze revizyonu tekrar sentezlemeden 
     if (prompt.startsWith('# Konsey · son onay')) return { sessionId: spec.engine + '-s', text: 'Uygun.\nKARAR: KATILIYORUM' };
     return { sessionId: spec.engine + '-s', text: '# Plan v1' };
   };
-  const mgr = new CouncilManager({ getState: () => state, changed: () => {}, runner });
+  const mgr = new CouncilManager({ getState: () => state, changed: () => { }, runner });
   const c = mgr.create({
     topic: 'Tek tur lider testi',
     participants: [{ engine: 'claude' }, { engine: 'codex' }],
@@ -395,4 +395,199 @@ test('updateTools ortak ve motor bazlı CLI araç filtrelerini kaydeder ve spec/
   assert.equal(snap.mcp.find(m => m.name === 'codegraph')?.active, true);
   const html = ci.contextInspectorHtml(sMock, { mode: 'council', council: c, selectedMember: c.participants[0].id });
   assert.ok(html.includes('data-cn="openTools"'), 'Konsey bağlam panelinde MCP Yönet butonu bulunmalı');
+});
+
+
+test('evaluateVotes: sıfır oy, tam onay, eksik/hatalı oy (partial), itiraz ve tek motor durumlarını ayırır', () => {
+  const { evaluateVotes } = require('../council.cjs');
+  const solo = evaluateVotes([], []);
+  assert.equal(solo.outcome, 'solo');
+  assert.equal(solo.consensus, false);
+
+  const zero = evaluateVotes(['p1', 'p2'], []);
+  assert.equal(zero.outcome, 'partial');
+  assert.equal(zero.missingCount, 2);
+  assert.equal(zero.consensus, false);
+
+  const partialFail = evaluateVotes(['p1', 'p2'], [
+    { by: 'p1', verdict: 'agree' },
+    { by: 'p2', verdict: 'failed', status: 'failed' }
+  ]);
+  assert.equal(partialFail.outcome, 'partial');
+  assert.equal(partialFail.agreedCount, 1);
+  assert.equal(partialFail.failedCount, 1);
+  assert.equal(partialFail.consensus, false);
+
+  const both = evaluateVotes(['p1', 'p2'], [
+    { by: 'p1', verdict: 'object' },
+    { by: 'p2', verdict: 'failed', status: 'failed' }
+  ]);
+  assert.equal(both.outcome, 'objection');
+  assert.equal(both.objectCount, 1);
+  assert.equal(both.failedCount, 1);
+  assert.equal(both.hasMissing, true);
+  assert.equal(both.consensus, false);
+
+  const full = evaluateVotes(['p1', 'p2'], [
+    { by: 'p1', verdict: 'agree' },
+    { by: 'p2', verdict: 'agree' }
+  ]);
+  assert.equal(full.outcome, 'full');
+  assert.equal(full.consensus, true);
+});
+
+test('son onayda bir motor hata verirse partial olur ve consensus false kalır', async () => {
+  let failOnApproval = true;
+  const { mgr } = setup({
+    reply: async (spec, prompt) => {
+      if (prompt.startsWith('# Konsey · son onay') && spec.engine === 'gemini' && failOnApproval) {
+        throw Error('gemini zaman aşımı');
+      }
+      return 'Plan metni\nKARAR: KATILIYORUM';
+    }
+  });
+  const c = mgr.create({ topic: 'Kısmi onay testi', participants: [{ engine: 'claude' }, { engine: 'codex' }, { engine: 'gemini' }] });
+  await mgr.start(c.id).promise;
+  assert.equal(c.phase, 'done');
+  assert.equal(c.consensus, false);
+  assert.equal(c.voteSummary.outcome, 'partial');
+  assert.equal(c.voteSummary.agreedCount, 1);
+  assert.equal(c.voteSummary.failedCount, 1);
+  assert.equal(c.voteSummary.expectedCount, 2);
+});
+
+test('unknown karar için en çok bir kez kısa soru sorulur; yine unknown kalırsa revizyon açılmaz ve partial kaydedilir', async () => {
+  let clarifyCount = 0;
+  let synthCount = 0;
+  const { mgr } = setup({
+    reply: async (spec, prompt) => {
+      if (prompt.includes('Karar Netleştirme')) { clarifyCount++; return 'Hâlâ karar satırı yok'; }
+      if (prompt.startsWith('# Konsey · ortak nihai plan')) { synthCount++; return '# Ortak Plan v' + synthCount; }
+      if (prompt.startsWith('# Konsey · son onay')) return 'Genel olarak fena değil.'; // KARAR satırı yok
+      return 'Plan önerisi\nKARAR: KATILIYORUM';
+    }
+  });
+  const c = mgr.create({ topic: 'Unknown oy testi', participants: two });
+  await mgr.start(c.id).promise;
+  assert.equal(clarifyCount, 1, 'Unknown için yalnızca bir kez kısa soru sorulmalı');
+  assert.equal(synthCount, 1, 'Unknown oy gereksiz revizyon açmamalı');
+  assert.equal(c.phase, 'done');
+  assert.equal(c.consensus, false);
+  assert.equal(c.voteSummary.outcome, 'partial');
+  assert.equal(c.voteSummary.unknownCount, 1);
+});
+
+test('revizyondan sonra eski sürümün oyu sayılmaz ve hata veren motor sonraki sürümde de eksik görünür', async () => {
+  let codexApprovalCalls = 0;
+  const { mgr } = setup({
+    reply: async (spec, prompt) => {
+      if (prompt.startsWith('# Konsey · ortak nihai plan')) return '# Ortak Plan';
+      if (prompt.startsWith('# Konsey · son onay')) {
+        if (spec.engine === 'gemini') throw Error('gemini çöktü');
+        codexApprovalCalls++;
+        return codexApprovalCalls === 1 ? 'Düzeltme lazım.\nKARAR: İTİRAZ' : 'Tamamlandı.\nKARAR: KATILIYORUM';
+      }
+      return 'Görüş\nKARAR: KATILIYORUM';
+    }
+  });
+  const c = mgr.create({ topic: 'Sabit inceleyici testi', participants: [{ engine: 'claude' }, { engine: 'codex' }, { engine: 'gemini' }] });
+  await mgr.start(c.id).promise;
+  assert.equal(c.phase, 'done');
+  assert.equal(c.planVersion, 2);
+  assert.ok(c.votes.v1 && c.votes.v2, 'Her sürümün oyları ayrı saklanmalı');
+  assert.equal(c.votes.v1.outcome, 'objection');
+  assert.equal(c.votes.v2.outcome, 'partial', 'Hata veren gemini v2 sürümünde de eksik görünmeli, sessizce full olmamalı');
+  assert.equal(c.votes.v2.failedCount, 1);
+  assert.equal(c.consensus, false);
+});
+
+test('6. turdan sonra yeniden açma (reopen) iki protokolde de yeni tartışma döngüsü başlatır ve kullanıcı notunu taşır', async () => {
+  for (const protocol of ['parallel', 'leader']) {
+    let phaseToggle = 'object';
+    const { mgr, calls } = setup({
+      reply: async (spec, prompt) => {
+        if (prompt.includes('Ortak nihai plan') || prompt.startsWith('# Konsey · ortak nihai plan')) return '# Nihai Plan';
+        if (prompt.includes('Birleşik Revizyonu')) return '# Revize Plan';
+        if (prompt.startsWith('# Konsey · son onay')) return 'Onay.\nKARAR: KATILIYORUM';
+        if (phaseToggle === 'object') return 'İtiraz var.\nKARAR: İTİRAZ';
+        return 'Yeni döngüde anlaştık.\nKARAR: ONAYLIYORUM';
+      }
+    });
+    const c = mgr.create({ topic: 'Altı tur testi ' + protocol, participants: two, protocol, maxRounds: MAX_ROUNDS });
+    await mgr.start(c.id).promise;
+    assert.equal(c.round, MAX_ROUNDS);
+    assert.equal(c.phase, 'done');
+
+    phaseToggle = 'agree';
+    const before = calls.length;
+    await mgr.reopen(c.id, 'Performans kısıtını mutlaka ekleyin').promise;
+    assert.equal(c.phase, 'done');
+    assert.equal(c.cycle, 2);
+    assert.ok(c.round > MAX_ROUNDS, `${protocol}: 6. turdan sonra yeniden açma yeni tartışma turu açmalı`);
+    assert.ok(c.previousPlan.length > 0, 'Önceki plan saklanmalı');
+    const newCalls = calls.slice(before);
+    assert.ok(newCalls[0].prompt.includes('Performans kısıtını mutlaka ekleyin'), `${protocol}: ilk tartışma istemi kullanıcı notunu içermeli`);
+  }
+});
+
+test('roundMode auto (motorlar karar versin) sabit tur sınırı olmadan uzlaşana kadar sürer', async () => {
+  let debateCount = 0;
+  const { mgr } = setup({
+    reply: async (spec, prompt) => {
+      if (prompt.includes('sıralı tartışma turu')) {
+        debateCount++;
+        return debateCount <= 14 ? 'Henüz eksik var.\nKARAR: İTİRAZ' : 'Artık uyumlu.\nKARAR: KATILIYORUM';
+      }
+      return 'Plan\nKARAR: KATILIYORUM';
+    }
+  });
+  const c = mgr.create({ topic: 'Otonom uzun tartışma', participants: two, roundMode: 'auto' });
+  assert.equal(c.roundMode, 'auto');
+  assert.equal(c.maxRounds, 0);
+  await mgr.start(c.id).promise;
+  assert.equal(c.phase, 'done');
+  assert.equal(c.consensus, true);
+  assert.ok(c.round > MAX_ROUNDS, 'Otonom mod MAX_ROUNDS=6 sınırını aşarak uzlaşmaya gidebilmeli');
+});
+
+test('contextOptions.hooks kapalıysa spec.disableHooks true olur, engine.cjs disableAllHooks yazar ve context-inspector yansıtır', async () => {
+  const path = require('node:path');
+  const { pathToFileURL } = require('node:url');
+  const engine = require('../engine.cjs');
+  const { mgr, calls } = setup({ reply: agree });
+  const c = mgr.create({ topic: 'Hook testi', participants: two, contextOptions: { hooks: false } });
+  await mgr.start(c.id).promise;
+  const claudeCall = calls.find(x => x.spec.engine === 'claude');
+  assert.equal(claudeCall.spec.disableHooks, true);
+  assert.equal(claudeCall.spec.noMcp, false, 'Hook seçeneği MCP ayarından bağımsız olmalı');
+
+  const inv = engine.invocation(claudeCall.spec, 'test', 'C:/proje', []);
+  const settingsIdx = inv.flags.indexOf('--settings');
+  assert.ok(settingsIdx >= 0);
+  const parsed = JSON.parse(inv.flags[settingsIdx + 1]);
+  assert.equal(parsed.disableAllHooks, true);
+
+  const ci = await import(pathToFileURL(path.resolve(__dirname, '..', 'ui', 'context-inspector.js')).href);
+  const html = ci.contextInspectorHtml({ project: 'C:/proje', engines: { claude: { installed: true, mcp: [] } } }, { mode: 'council', council: c, selectedMember: c.participants[0].id });
+  assert.ok(html.includes('Hook kapalı'));
+});
+
+test('clipWords kelime ortasında kesmez; humanizeActivity ve delta canlı konuşma metni üretir', () => {
+  const { clipWords, humanizeActivity } = require('../council.cjs');
+  assert.equal(clipWords('kısa metin', 40), 'kısa metin');
+  const clipped = clipWords('Zihin Konseyi mimari planlama doğrulama', 24);
+  assert.ok(clipped.endsWith('…'));
+  assert.ok(!clipped.includes('planlam…'), 'Kelime ortasında kesmemeli');
+  assert.match(humanizeActivity('Bash · sed -n 303,375p council.cjs'), /council\.cjs.*303-375/);
+
+  const { mgr } = setup({ reply: agree });
+  const c = mgr.create({ topic: 'Canlı konuşma', participants: two });
+  const p = c.participants[0];
+  mgr.activity(c, p, 'Bash · sed -n 10,40p council.cjs');
+  assert.match(p.liveStatus.humanText, /council\.cjs/);
+  assert.match(p.liveStatus.cmdText, /sed -n 10,40p/);
+  mgr.activity(c, p, { delta: 'Mevcut oylama mantığını inceledim ve iki hata buldum.' });
+  assert.equal(p.liveStatus.kind, 'yazıyor');
+  assert.match(p.liveStatus.speechText, /iki hata buldum/);
+  assert.match(p.liveStatus.cmdText, /sed -n 10,40p/, 'Alt terminal bilgisi saklanmamalı');
 });

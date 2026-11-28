@@ -159,7 +159,7 @@ test('createQuotaTracker görev başı ve sonu kota farkını yakalar ve yavaş 
   assert.equal(turn.quotaReport.engines[0].windows[1].delta, 3);
 });
 
-test('renderTurnQuotaPill ve sohbet görünümleri (Normal CLI, Bireysel Ajan, Ekip) kota raporunu .turn-meta-bar içinde modern şekilde üretir', async () => {
+test('renderTurnQuotaPill ve sohbet görünümleri (Normal CLI, Bireysel Ajan, Ekip) kota raporunu .reply-footer çekmecesinde modern şekilde üretir', async () => {
   if (!globalThis.localStorage) {
     const store = new Map();
     globalThis.localStorage = {
@@ -234,7 +234,10 @@ test('renderTurnQuotaPill ve sohbet görünümleri (Normal CLI, Bireysel Ajan, E
     }]
   };
   const normalHtml = normalChatView(normalState, normalState.normalChats[0], '', {}, '');
-  assert.match(normalHtml, /class="turn-meta-bar"/);
+  assert.match(normalHtml, /class="reply-footer"/);
+  // Süre/adım pili kalıcı satırda, kota pili kapalı çekmecede durur
+  assert.ok(normalHtml.indexOf('data-task-steps="nts-a1"') < normalHtml.indexOf('reply-footer-drawer'));
+  assert.ok(normalHtml.indexOf('data-turn-quota="ntq-a1"') > normalHtml.indexOf('reply-footer-drawer'));
   assert.match(normalHtml, /data-task-steps="nts-a1"/);
   assert.match(normalHtml, /data-turn-quota="ntq-a1"/);
 
@@ -308,7 +311,7 @@ test('renderTurnQuotaPill ve sohbet görünümleri (Normal CLI, Bireysel Ajan, E
     normalChats: []
   };
   const teamHtml = chatView(teamState, 'tm1', '', teamState.messages.filter(m => m.target === 'tm1'), '', {}, '');
-  assert.match(teamHtml, /class="turn-meta-bar"/);
+  assert.match(teamHtml, /class="reply-footer"/);
   assert.match(teamHtml, /data-task-steps="ts-tk1"/);
   assert.match(teamHtml, /data-turn-quota="tq-tk1"/);
   assert.match(teamHtml, /turn-quota-pill is-multi/);
@@ -317,7 +320,7 @@ test('renderTurnQuotaPill ve sohbet görünümleri (Normal CLI, Bireysel Ajan, E
   assert.match(teamHtml, /data-quota-engine="codex"/);
 
   const soloHtml = chatView(teamState, 'ag3', '', teamState.messages.filter(m => m.target === 'ag3'), '', {}, '');
-  assert.match(soloHtml, /class="turn-meta-bar"/);
+  assert.match(soloHtml, /class="reply-footer"/);
   assert.match(soloHtml, /data-turn-quota="tq-tk2"/);
   assert.match(soloHtml, /Bireysel ajan · Claude Code/);
 });

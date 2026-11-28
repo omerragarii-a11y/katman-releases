@@ -12,6 +12,7 @@ const path = require('node:path');
 const { randomBytes, timingSafeEqual } = require('node:crypto');
 const { redact } = require('./secrets.cjs');
 const dc = require('./decision-cards.cjs');
+const { beginTaskTiming, syncTaskTimingToStatus } = require('./task-timing.cjs');
 
 const SUPPORTED_PROTOCOL_VERSIONS = new Set(['2024-11-05', '2025-03-26']);
 const DEFAULT_TICKET_TTL_MS = 2 * 60 * 60 * 1000; // 2 saat
@@ -443,6 +444,8 @@ class KatmanMcpBridge {
           this.tickets.delete(tok);
           return null;
         }
+        // Tarayıcı biletleri kullanıldıkça canlı kalır: tek bir uzun turda da jeton ortada düşmez.
+        if (ctx.mode === 'browser' && ctx.ttlMs) ctx.expiresAt = now + ctx.ttlMs;
         return ctx;
       }
     }
@@ -491,6 +494,7 @@ class KatmanMcpBridge {
       || (rawId.length >= 6 ? tasks.find(x => String(x.id || '').startsWith(rawId)) : null);
     if (!task) throw Error('Kanban kartı bulunamadı: ' + rawId);
     const prevStatus = task.status;
+    syncTaskTimingToStatus(task, nextStatus);
     task.status = nextStatus;
     if (task.externalRun && typeof task.externalRun === 'object') {
       task.externalRun.completedAt = Date.now();
@@ -796,7 +800,7 @@ class KatmanMcpBridge {
         throw Error('Bu kart zaten başka bir üye tarafından sahiplenilmiş.');
       }
       t.ownerAgent = ctx.agentId || 'agent';
-      if (t.status === 'Yapılacak') t.status = 'Yapılıyor';
+      if (t.status === 'Yapılacak') { beginTaskTiming(t); t.status = 'Yapılıyor'; }
       this.onSave();
       this.onChanged();
       return { ok: true, taskId: t.id, ownerAgent: t.ownerAgent, status: t.status };
@@ -806,6 +810,7 @@ class KatmanMcpBridge {
       const t = (s.tasks || []).find(x => x.id === String(args.taskId || ''));
       if (!t) throw Error('Kanban kartı bulunamadı.');
       if (args.status && ['Yapılacak', 'Yapılıyor', 'Kontrol', 'Bitti', 'Beklemede'].includes(args.status)) {
+        if (args.status !== t.status) syncTaskTimingToStatus(t, args.status);
         t.status = args.status;
       }
       if (args.dodText) {
@@ -1001,17 +1006,40 @@ class KatmanMcpBridge {
     throw Error('Bilinmeyen araç: ' + name);
   }
 
-  issueBrowserTicket({ sessionKey = '', access = 'write', project = '', taskId = '', extraTools = [] } = {}) {
-    if (!this.port) return null;
-    const allowedTools = [...new Set([...BROWSER_TOOLS, ...(Array.isArray(extraTools) ? extraTools : [])])];
-    return this.issueTicket({
-      sessionKey,
-      access,
-      project,
-      taskId,
-      browserEnabled: true,
-      allowedTools
-    });
+  // Normal sohbet, bireysel ajan ve hibritsiz ekip turları için tarayıcı bileti.
+  // Dönüş engine.invocation'ın beklediği katmanMcp biçimindedir ({url, token, ...}); url yoksa motor sunucuyu hiç bağlamaz.
+  // Aynı oturum (sessionKey + yetki + proje + araç seti) için bilet yeniden kullanılır ve süresi kaydırılır:
+  // sıcak (havuzlanmış) CLI süreci açılışta aldığı jetonu tutar, her turda yeni jeton üretmek onu bayat bırakırdı.
+  issueBrowserTicket({ sessionKey = '', access = 'write', project = '', taskId = '', extraTools = [], tmpDir = '' } = {}) {
+    if (!this.port || !this.url) return null;
+    const allowedTools = [...new Set([...BROWSER_TOOLS, ...(Array.isArray(extraTools) ? extraTools : [])])].sort();
+    const wantAccess = ACCESS_RANK[access] ? access : 'read';
+    const key = String(sessionKey || '').slice(0, 120);
+    const proj = String(project || '').slice(0, 500);
+    const now = Date.now();
+    this.sweepExpired(now);
+    let ctx = null;
+    if (key) {
+      for (const c of this.tickets.values()) {
+        if (c.mode === 'browser' && c.sessionKey === key && c.access === wantAccess && c.project === proj &&
+          JSON.stringify(c.allowedTools || []) === JSON.stringify(allowedTools)) { ctx = c; break; }
+      }
+    }
+    if (ctx) {
+      ctx.taskId = String(taskId || '').slice(0, 80);
+      ctx.expiresAt = now + ctx.ttlMs;
+    } else {
+      ctx = this.issueTicket({ sessionKey: key, mode: 'browser', access: wantAccess, project: proj, taskId, browserEnabled: true, allowedTools });
+    }
+    return { url: this.url, token: ctx.token, tmpDir: String(tmpDir || ''), sessionKey: ctx.sessionKey, access: ctx.access, browser: true };
+  }
+
+  revokeSession(sessionKey) {
+    const key = String(sessionKey || '');
+    if (!key) return;
+    for (const [tok, ctx] of this.tickets.entries()) {
+      if (ctx.mode === 'browser' && ctx.sessionKey === key) this.tickets.delete(tok);
+    }
   }
 
   recordSessionApproval(sessionKey, toolName) {

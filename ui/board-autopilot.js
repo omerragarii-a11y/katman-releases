@@ -151,6 +151,7 @@ export function openBoardAutopilotModal({ getState, api, apply, toast, errorMsg,
   let selectedTaskId = '';
   let draftCfg = null;
   let clockTimer = 0;
+  let dragId = '';
 
   const getS = () => getState();
 
@@ -201,7 +202,7 @@ export function openBoardAutopilotModal({ getState, api, apply, toast, errorMsg,
         const rank = todoRankMap.get(t.id);
         const isSel = t.id === selectedTaskId;
         const canGo = Boolean(t.normalChatId || t.target);
-        return `<button type="button" class="bap-item${isSel ? ' is-selected' : ''}${t.status === 'Bitti' ? ' is-done' : ''}${t.status === 'Yapılıyor' ? ' is-running' : ''}" data-bap-pick="${esc(t.id)}">
+        return `<button type="button" class="bap-item${isSel ? ' is-selected' : ''}${t.status === 'Bitti' ? ' is-done' : ''}${t.status === 'Yapılıyor' ? ' is-running' : ''}" data-bap-pick="${esc(t.id)}"${t.status === 'Yapılacak' ? ' draggable="true" title="Sırayı değiştirmek için sürükle"' : ''}>
           <span class="bap-rank">${t.status === 'Bitti' ? icon('check') : t.status === 'Yapılıyor' ? icon('play') : rank ? '#' + rank : '•'}</span>
           <div class="bap-item-copy">
             <strong>${esc(t.title || 'Başlıksız görev')}</strong>
@@ -359,8 +360,58 @@ export function openBoardAutopilotModal({ getState, api, apply, toast, errorMsg,
     bindRoot(nextRoot);
   };
 
+  // Pano sırası: Yapılacak kartları sürükle-bırak ile yeniden sıralanır (arka uçta mevcut 'move' işlemi)
+  const bindListDrag = (root) => {
+    const list = root.querySelector('.bap-list');
+    if (!list) return;
+    const clearMarks = () => list.querySelectorAll('.is-drop-before,.is-drop-after,.is-dragging')
+      .forEach(el => el.classList.remove('is-drop-before', 'is-drop-after', 'is-dragging'));
+    const dropTarget = e => {
+      const el = e.target.closest?.('[data-bap-pick][draggable="true"]');
+      if (!el || el.dataset.bapPick === dragId) return null;
+      const r = el.getBoundingClientRect();
+      return { el, pos: e.clientY > r.top + r.height / 2 ? 'after' : 'before' };
+    };
+    list.addEventListener('dragstart', e => {
+      const el = e.target.closest?.('[data-bap-pick][draggable="true"]');
+      if (!el) return;
+      dragId = el.dataset.bapPick;
+      el.classList.add('is-dragging');
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', dragId);
+    });
+    list.addEventListener('dragover', e => {
+      if (!dragId) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      const hit = dropTarget(e);
+      list.querySelectorAll('.is-drop-before,.is-drop-after').forEach(el => el.classList.remove('is-drop-before', 'is-drop-after'));
+      if (hit) hit.el.classList.add(hit.pos === 'after' ? 'is-drop-after' : 'is-drop-before');
+    });
+    list.addEventListener('drop', async e => {
+      if (!dragId) return;
+      e.preventDefault();
+      const hit = dropTarget(e);
+      const id = dragId;
+      dragId = '';
+      clearMarks();
+      if (!hit) return;
+      try {
+        apply(await api('move', { id, status: 'Yapılacak', targetId: hit.el.dataset.bapPick, position: hit.pos }));
+      } catch (err) { toast(errorMsg(err)); }
+      renderIntoRoot();
+    });
+    list.addEventListener('dragend', () => {
+      if (!dragId) return;
+      dragId = '';
+      clearMarks();
+      renderIntoRoot();
+    });
+  };
+
   const bindRoot = (root) => {
     if (!root) return;
+    bindListDrag(root);
     root.addEventListener('change', async e => {
       const errSel = e.target.closest?.('[data-bap-onerror]');
       if (errSel) {
@@ -502,7 +553,8 @@ export function openBoardAutopilotModal({ getState, api, apply, toast, errorMsg,
       const root = document.querySelector('#bapRoot');
       if (!root) { cleanup(); return; }
       const focused = root.contains(document.activeElement) && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName || '');
-      if (!focused) renderIntoRoot();
+      // Sürükleme sırasında yeniden çizim sürüklenen öğeyi DOM'dan koparır
+      if (!focused && !dragId) renderIntoRoot();
     }
   };
 }

@@ -94,3 +94,27 @@ body.nav-closed .nav{display:none}
 .mgmt-leader-box{display:flex;align-items:center;gap:10px;padding:8px 10px;margin-top:10px;border-radius:10px;background:#19211b;border:1px solid #354437}
 .mgmt-leader-box .avatar{width:32px;height:32px;border-radius:8px}
 .role-preview{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+
+/* Sağ alt anlık bildirim kartları (notify-popup.js) */
+#notifyPopups{position:fixed;right:18px;bottom:76px;z-index:30;display:flex;flex-direction:column;gap:8px;width:min(340px,calc(100vw - 36px));pointer-events:none}
+.notify-pop{position:relative;display:flex;gap:10px;align-items:flex-start;padding:11px 34px 13px 12px;background:var(--panel2);border:1px solid #485246;border-left:3px solid var(--accent);border-radius:11px;box-shadow:0 12px 34px #000a;color:var(--ink);cursor:pointer;overflow:hidden;pointer-events:auto;animation:notifyIn .24s ease-out}
+.notify-pop.error{border-left-color:#e07a6b}.notify-pop.question{border-left-color:#e2c46b}
+.notify-pop:hover{border-color:#5d6a5a}
+.notify-pop.out{animation:notifyOut .22s ease-in forwards}
+.notify-pop-icon{flex:none;display:grid;place-items:center;width:30px;height:30px;border-radius:8px;background:#1b211c;color:var(--accent)}
+.notify-pop.error .notify-pop-icon{color:#e07a6b}.notify-pop.question .notify-pop-icon{color:#e2c46b}
+.notify-pop-icon svg{width:16px;height:16px}
+.notify-pop-text{min-width:0;display:flex;flex-direction:column;gap:2px}
+.notify-pop-text b{font-size:13px;font-weight:600}
+.notify-pop-text small{font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.notify-pop-text p{margin:2px 0 0;font-size:12px;color:#c9cfc4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.notify-pop-text small:empty,.notify-pop-text p:empty{display:none}
+.notify-pop-close{position:absolute;top:6px;right:6px;width:24px;height:24px;display:grid;place-items:center;padding:0;border:0;border-radius:6px;background:transparent;color:var(--muted);font-size:17px;line-height:1;cursor:pointer}
+.notify-pop-close:hover,.notify-pop-close:focus-visible{background:#ffffff14;color:var(--ink)}
+.notify-pop-bar{position:absolute;left:0;bottom:0;height:2px;width:100%;background:var(--accent);opacity:.55;transform-origin:left;animation:notifyLife var(--life,6500ms) linear forwards}
+.notify-pop.error .notify-pop-bar{background:#e07a6b}.notify-pop.question .notify-pop-bar{background:#e2c46b}
+.notify-pop.hold .notify-pop-bar{animation-play-state:paused}
+@keyframes notifyIn{from{opacity:0;transform:translateX(24px)}to{opacity:1;transform:none}}
+@keyframes notifyOut{to{opacity:0;transform:translateX(24px)}}
+@keyframes notifyLife{from{transform:scaleX(1)}to{transform:scaleX(0)}}
+@media (prefers-reduced-motion:reduce){.notify-pop,.notify-pop.out{animation-duration:.01ms}}

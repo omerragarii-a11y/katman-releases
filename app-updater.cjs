@@ -1,6 +1,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { createHash } = require('node:crypto');
+const { Transform } = require('node:stream');
+const { pipeline } = require('node:stream/promises');
 
 const INSTALLER_RE = /^Katman-Kurulum-v(\d+)\.(\d+)\.(\d+)\.exe$/i;
 const REBUILD_GRACE_MS = 30 * 1000;
@@ -68,14 +71,56 @@ function detectAppUpdate({
   };
 }
 
-function launchAppUpdate(installerPath, { spawnFn = spawn, fsMod = fs } = {}) {
+function launchAppUpdate(installerPath, { spawnFn = spawn, fsMod = fs, installDir } = {}) {
   const full = path.resolve(String(installerPath || ''));
   const base = path.basename(full);
   if (!INSTALLER_RE.test(base)) throw Error('Geçersiz kurulum dosyası.');
   if (!fsMod.existsSync(full)) throw Error('Güncelleme kurulum dosyası bulunamadı.');
-  const child = spawnFn(full, [], { detached: true, stdio: 'ignore', windowsHide: false });
+  const args = installDir ? ['/KATMANRELAUNCH=1', `/DIR=${installDir}`] : [];
+  const child = spawnFn(full, args, { detached: true, stdio: 'ignore', windowsHide: false });
   child.unref?.();
   return { launched: true, installerPath: full };
 }
 
-module.exports = { parseVer, compareVer, detectAppUpdate, launchAppUpdate };
+async function checkGitHubUpdate(repo, currentVersion, fetchFn = fetch) {
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || repo.split('/').some(part => part === '.' || part === '..')) return null;
+  const response = await fetchFn(`https://api.github.com/repos/${repo}/releases/latest`, {
+    headers: { Accept: 'application/vnd.github+json' }, redirect: 'error', signal: AbortSignal.timeout(10000)
+  });
+  if (response.status === 404) return null;
+  if (!response.ok) throw Error(`GitHub güncelleme kontrolü başarısız (${response.status}).`);
+  const release = await response.json();
+  const tag = release.tag_name || '';
+  if (release.draft || release.prerelease || !/^v?\d+\.\d+\.\d+$/.test(tag) || compareVer(tag, currentVersion) <= 0) return null;
+  const version = tag.replace(/^v/, '');
+  const name = `Katman-Kurulum-v${version}.exe`;
+  const url = `https://github.com/${repo}/releases/download/${tag}/${name}`;
+  const asset = release.assets?.find(item => item.name === name && item.browser_download_url === url && /^sha256:[a-f0-9]{64}$/i.test(item.digest) && Number.isSafeInteger(item.size) && item.size >= 1024 && item.size <= 1024 ** 3);
+  return asset ? { available: true, source: 'github', version, currentVersion, key: version, label: `v${version}`, name, url, size: asset.size, digest: asset.digest.slice(7).toLowerCase() } : null;
+}
+
+async function downloadGitHubUpdate(update, directory, fetchFn = fetch) {
+  const dir = await fs.promises.mkdtemp(path.join(directory, 'katman-update-'));
+  const target = path.join(dir, update.name);
+  try {
+    const response = await fetchFn(update.url, { signal: AbortSignal.timeout(10 * 60 * 1000) });
+    if (!response.ok || !response.body) throw Error('GitHub güncelleme dosyası indirilemedi.');
+    const hash = createHash('sha256');
+    let size = 0;
+    const verify = new Transform({ transform(chunk, encoding, callback) {
+      size += chunk.length;
+      if (size > update.size) return callback(Error('Güncelleme dosyası beklenenden büyük.'));
+      hash.update(chunk);
+      callback(null, chunk);
+    } });
+    await pipeline(response.body, verify, fs.createWriteStream(target, { flags: 'wx' }));
+    if (size !== update.size || hash.digest('hex') !== update.digest) throw Error('Güncelleme dosyası doğrulanamadı.');
+    return target;
+  } catch (error) {
+    await fs.promises.unlink(target).catch(() => {});
+    await fs.promises.rmdir(dir).catch(() => {});
+    throw error;
+  }
+}
+
+module.exports = { parseVer, compareVer, detectAppUpdate, launchAppUpdate, checkGitHubUpdate, downloadGitHubUpdate };

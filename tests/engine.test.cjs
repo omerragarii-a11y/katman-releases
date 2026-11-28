@@ -187,6 +187,17 @@ test('Bağlam taşması tek yerde tanınır ve yalnız devam oturumunda bir kez 
   assert.equal(canRecoverContext(Error('prompt is too long'),{resumeId:'s1',signal:stopped}),false,'iptal edilen tur kurtarılmaz');
 });
 
+test('Kayıp yerel oturum (thread not found) taze oturumla bir kez kurtarılır',()=>{
+  const {canRecoverContext}=require('../engine.cjs');
+  const live=new AbortController().signal;
+  for(const m of ['thread not found: 019a','no rollout found for thread id x','No conversation found with session ID: s1'])assert.equal(canRecoverContext(Error(m),{resumeId:'s1',signal:live}),true,m);
+  const stale=Object.assign(Error('Codex oturumu bulunamadı (thread/resume): x'),{staleSession:true});
+  assert.equal(canRecoverContext(stale,{resumeId:'s1',signal:live}),true,'bayraklı hata tanınır');
+  assert.equal(canRecoverContext(stale,{resumeId:'s1',recovered:true,signal:live}),false,'ikinci kez denenmez');
+  assert.equal(canRecoverContext(stale,{resumeId:'',signal:live}),false,'taze oturumda döngü yok');
+  assert.equal(canRecoverContext(Error('file not found'),{resumeId:'s1',signal:live}),false,'alakasız not found kurtarma tetiklemez');
+});
+
 test('Claude kapalı MCP sunucularını --strict-mcp-config ile gerçekten dışlar ve şemasız turda --include-partial-messages açar',t=>{
   const {root,write}=fixture(t);
   write('.mcp.json',JSON.stringify({mcpServers:{keepme:{command:'node',args:['a.js']},dropme:{command:'node',args:['b.js']}}}));

@@ -4,6 +4,7 @@
 // gece ufuklu cam rotunda, veri monolitleri, zen bitkiler, karbon-cam konsey masası, açık laptoplar,
 // ışıklı akrilik isim plakaları, kupa aksesuarları, sarmal plazma düşünce yayları ve konsensüs finali.
 import * as THREE from '../node_modules/three/build/three.module.js';
+import {activeTheme, activeThemeId, DEFAULT_THEME, onThemeChange} from './themes.js';
 
 const ENGINE_VISUALS = {
   claude: {
@@ -2013,7 +2014,7 @@ function disposeObject3D(obj) {
   });
 }
 
-export function createCouncilScene(container, { onSelectParticipant } = {}) {
+export function createCouncilScene(container, { onSelectParticipant, onProjectAnchors } = {}) {
   if (!container) return null;
 
   const width = container.clientWidth || 840;
@@ -2022,6 +2023,13 @@ export function createCouncilScene(container, { onSelectParticipant } = {}) {
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x060c0a);
   scene.fog = new THREE.FogExp2(0x060c0a, 0.019);
+  const updateBackdrop = () => {
+    const background = activeThemeId() === DEFAULT_THEME ? 0x060c0a : activeTheme().nav;
+    scene.background.set(background);
+    scene.fog.color.set(background);
+  };
+  updateBackdrop();
+  const stopThemeListener = onThemeChange(updateBackdrop);
 
   const camera = new THREE.PerspectiveCamera(39, width / height, 0.1, 100);
   camera.position.set(0, 5.2, 9.8);
@@ -2517,9 +2525,14 @@ export function createCouncilScene(container, { onSelectParticipant } = {}) {
     lastAmbientThoughtEmit: 0,
     cameraMode: 'director',
     speakingId: null,
+    runningIds: [],
     focusedId: null,
     hoveredId: null,
     phase: 'draft',
+    voteLabel: '',
+    voteRatio: '',
+    voteOutcome: '',
+    lastAnchorEmit: 0,
     phaseLabel: 'Konsey hazır',
     title: 'Zihin Konseyi',
     consensusPct: 0,
@@ -2595,9 +2608,12 @@ export function createCouncilScene(container, { onSelectParticipant } = {}) {
     ctx.textAlign = 'left';
     ctx.font = '600 14px "Cascadia Code", "JetBrains Mono", monospace';
     ctx.fillStyle = 'rgba(232, 239, 233, 0.78)';
-    const activeText = spAgent
-      ? `AKTİF SÖZ HAKKI: ${spAgent.name.toUpperCase()} (${spVis.role})`
-      : `MASADAKİ BEYİN SAYISI: ${state.participantCount} MOTOR ÇEVRİMİÇİ`;
+    const runningNames = (state.runningIds || []).map(id => state.agents[id]?.name).filter(Boolean);
+    const activeText = runningNames.length >= 2
+      ? `EŞZAMANLI ÇALIŞMA: ${runningNames.join(' · ').toUpperCase()}`
+      : spAgent
+        ? `AKTİF SÖZ HAKKI: ${spAgent.name.toUpperCase()} (${spVis.role})`
+        : `MASADAKİ BEYİN SAYISI: ${state.participantCount} MOTOR ÇEVRİMİÇİ`;
     ctx.fillText(activeText.slice(0, 68), 56, 218);
 
     const gx = 865, gy = 144, gr = 54;
@@ -2607,20 +2623,25 @@ export function createCouncilScene(container, { onSelectParticipant } = {}) {
     ctx.arc(gx, gy, gr, 0, Math.PI * 2);
     ctx.stroke();
 
-    ctx.strokeStyle = consensus >= 100 ? '#22c55e' : '#c4f135';
+    const ringColor = state.voteOutcome === 'full' ? '#22c55e'
+      : state.voteOutcome === 'objection' ? '#fb7185'
+      : state.voteOutcome === 'partial' ? '#fbbf24'
+      : '#c4f135';
+    const arcPct = state.voteOutcome === 'full' ? 100 : Math.max(8, consensus);
+    ctx.strokeStyle = ringColor;
     ctx.lineWidth = 8;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.arc(gx, gy, gr, -Math.PI / 2, -Math.PI / 2 + (Math.max(4, consensus) / 100) * Math.PI * 2);
+    ctx.arc(gx, gy, gr, -Math.PI / 2, -Math.PI / 2 + (arcPct / 100) * Math.PI * 2);
     ctx.stroke();
 
     ctx.textAlign = 'center';
-    ctx.font = 'bold 26px Inter, "Segoe UI", sans-serif';
+    ctx.font = 'bold 22px Inter, "Segoe UI", sans-serif';
     ctx.fillStyle = '#ffffff';
-    ctx.fillText(`${consensus}%`, gx, gy + 6);
-    ctx.font = '600 11px "Cascadia Code", "JetBrains Mono", monospace';
+    ctx.fillText(String(state.voteRatio || (state.round ? `T${state.round}` : 'HAZIR')).slice(0, 8), gx, gy + 5);
+    ctx.font = '600 10px "Cascadia Code", "JetBrains Mono", monospace';
     ctx.fillStyle = '#899c92';
-    ctx.fillText('UZLAŞMA', gx, gy + 24);
+    ctx.fillText(String(state.voteLabel || state.phaseLabel || 'DURUM').toUpperCase().slice(0, 14), gx, gy + 24);
 
     texture.needsUpdate = true;
   }
@@ -3019,6 +3040,10 @@ export function createCouncilScene(container, { onSelectParticipant } = {}) {
     } else if (state.cameraMode === 'top') {
       state.camGoalPos.set(0, 12.2, 2.4);
       state.camGoalTarget.set(0, 1.25, -1.1);
+    } else if ((state.runningIds || []).length >= 2) {
+      // Paralel çalışmada tüm robotları ve yanlarındaki canlı balonları birlikte gösterecek geniş açı
+      state.camGoalPos.set(0, 3.85, 8.35);
+      state.camGoalTarget.set(0, 2.08, -1.65);
     } else if (state.speakingId && state.agents[state.speakingId]) {
       focusCameraOn(state.speakingId, false);
     } else {
@@ -3058,24 +3083,35 @@ export function createCouncilScene(container, { onSelectParticipant } = {}) {
       councilId = '',
       participants = [],
       speakingId = null,
+      runningIds = [],
       focusedId = null,
       phase = 'draft',
       phaseLabel = 'Konsey hazır',
       title = 'Zihin Konseyi',
+      round = 0,
       consensusPct = 0,
       consensus = false,
+      voteLabel = '',
+      voteRatio = '',
+      voteOutcome = '',
       latestMessage = null,
       prevSpeakerId = null
     } = payload;
 
     const switchedCouncil = Boolean(councilId && councilId !== state.lastCouncilId);
     const prevPhase = switchedCouncil ? '' : state.lastPhase;
+    const prevRunKey = (state.runningIds || []).join(',');
     state.lastCouncilId = councilId || '';
     state.lastPhase = phase;
     state.phase = phase;
     state.phaseLabel = phaseLabel;
     state.title = title;
+    state.round = round;
     state.consensusPct = consensusPct;
+    state.voteLabel = voteLabel;
+    state.voteRatio = voteRatio;
+    state.voteOutcome = voteOutcome;
+    state.runningIds = Array.isArray(runningIds) ? runningIds : [];
     state.participantCount = participants.length;
 
     const sig = participants.map(p => `${p.id}:${p.engine}:${p.name}`).join('|');
@@ -3125,7 +3161,7 @@ export function createCouncilScene(container, { onSelectParticipant } = {}) {
       triggerConsensusMergeFinale();
     }
 
-    if (prevFocus !== state.focusedId || (state.cameraMode === 'director' && prevSpeak !== state.speakingId && !state.manualOrbit)) {
+    if (prevFocus !== state.focusedId || (state.cameraMode === 'director' && (prevSpeak !== state.speakingId || prevRunKey !== state.runningIds.join(',')) && !state.manualOrbit)) {
       applyCameraGoal(false);
     }
   }
@@ -3232,6 +3268,28 @@ export function createCouncilScene(container, { onSelectParticipant } = {}) {
   const _tmpBi = new THREE.Vector3();
   const _tmpNorm = new THREE.Vector3();
   const _tmpTail = new THREE.Vector3();
+  const _tmpProj = new THREE.Vector3();
+
+  function emitScreenAnchors() {
+    if (typeof onProjectAnchors !== 'function') return;
+    const w = container.clientWidth;
+    const h = container.clientHeight;
+    if (w < 40 || h < 40) return;
+    const agents = Object.values(state.agents);
+    if (!agents.length) return;
+    const anchors = [];
+    for (let i = 0; i < agents.length; i++) {
+      const a = agents[i];
+      _tmpProj.set(a.seatPos.x, a.seatPos.y + 2.58, a.seatPos.z);
+      _tmpProj.project(camera);
+      const visible = _tmpProj.z >= -1 && _tmpProj.z <= 1;
+      const sx = (_tmpProj.x * 0.5 + 0.5) * w;
+      const sy = (-_tmpProj.y * 0.5 + 0.5) * h;
+      const side = sx < w * 0.5 ? 'left' : 'right';
+      anchors.push({ id: a.id, x: sx, y: sy, width: w, height: h, visible, side });
+    }
+    onProjectAnchors(anchors);
+  }
 
   renderer.setAnimationLoop(() => {
     if (state.disposed || document.hidden) return;
@@ -3551,11 +3609,17 @@ export function createCouncilScene(container, { onSelectParticipant } = {}) {
     }
 
     renderer.render(scene, camera);
+
+    if (typeof onProjectAnchors === 'function' && nowMs - state.lastAnchorEmit > 45) {
+      state.lastAnchorEmit = nowMs;
+      emitScreenAnchors();
+    }
   });
 
   function dispose() {
     if (state.disposed) return;
     state.disposed = true;
+    stopThemeListener();
     renderer.setAnimationLoop(null);
     timer.disconnect();
     ro.disconnect();

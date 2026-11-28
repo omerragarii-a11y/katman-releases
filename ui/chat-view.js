@@ -21,6 +21,7 @@ import { buildInterleavedSegments, renderInterleavedTimelineHtml, renderRichStep
 import { heartbeatBadgeHtml, summarizeHeartbeats } from './heartbeat-display.js';
 import { richResultStripHtml, interactionCardsHtml } from './interaction-cards.js';
 import { reportCapRailHtml } from './report-cap-rail.js';
+import { replyFooterHtml, replyMemoryBadge } from './reply-footer.js';
 
 const LIVE_DIFF_FILES = 8;
 export function liveDiff(s, active, scopedItems = null) {
@@ -552,9 +553,6 @@ export function chatView(s, target, draft, messages, session = '', settings = {}
     const taskQuotaHtml = isFinalTaskMsg && taskObj?.status === 'Bitti' && taskObj.quotaReport
       ? renderTurnQuotaPill(taskObj.quotaReport, { id: 'tq-' + taskObj.id })
       : '';
-    const taskMetaBarHtml = (taskStepsHtml || taskQuotaHtml)
-      ? `<div class="turn-meta-bar">${taskStepsHtml}${taskQuotaHtml}</div>`
-      : '';
     const taskChangeItems = isFinalTaskMsg ? collectSessionChanges([taskObj], s.project) : [];
     const taskDockId = taskObj ? 'cd-' + taskObj.id : '';
     const taskChangesHtml = taskChangeItems.length
@@ -607,23 +605,18 @@ export function chatView(s, target, draft, messages, session = '', settings = {}
           ${isFinalTaskMsg ? richResultStripHtml(raw, taskObj?.edited || []) : ''}
           ${isFinalTaskMsg && Array.isArray(taskObj?.screenshots) && taskObj.screenshots.length ? `<div class="chat-shot-strip" aria-label="Tarayıcı ekran görüntüleri">${messageImages(taskObj.screenshots)}</div>` : ''}
           ${taskChangesHtml}
-          ${taskMetaBarHtml}
           ${soloFollowBar}
-          <div class="reply-tools">${btn('openAgentReplyReader', 'Detaylı aç', 'book-open', 'mini', idAttr(m.id))}${btn('replyCopy', 'Kopyala', 'copy', 'mini', idAttr(m.id))}${btn('replyMemory', 'Hafızaya ekle', 'brain', 'mini', idAttr(m.id))}${(() => {
-            if (!isFinalTaskMsg) return '';
-            const rep = s.reports.findLast(r => r.task === m.task);
-            const mr = rep?.memoryResult;
-            if (rep?.memoryPending || mr?.status === 'pending') {
-              return `<button type="button" class="mini reply-memory-pill is-pending" data-action="memoryInbox" title="Onay bekleyen hafıza önerilerini incele">${icon('brain')}<span>Hafızaya eklensin mi?${mr?.pending > 1 ? ' (' + mr.pending + ')' : ''}</span></button>`;
-            }
-            if (mr?.status === 'saved') {
-              return `<button type="button" class="mini reply-memory-pill is-saved" data-action="memory" title="Otomatik hafıza güncellendi · proje notlarını aç">${icon('brain')}<span>Otomatik hafıza güncellendi${mr.added > 0 ? ' (+' + mr.added + ')' : ''}</span></button>`;
-            }
-            if (mr?.status === 'existing') {
-              return `<button type="button" class="mini reply-memory-pill is-existing" data-action="memory" title="Bu yanıttaki notlar zaten proje hafızasında">${icon('brain')}<span>Hafızada güncel</span></button>`;
-            }
-            return '';
-          })()}</div>
+          ${(() => {
+            const rep = isFinalTaskMsg ? s.reports.findLast(r => r.task === m.task) : null;
+            const memory = rep ? replyMemoryBadge(rep.memoryResult, rep.memoryPending) : { html: '', urgent: false };
+            return replyFooterHtml({
+              key: 'a-' + m.id,
+              stepsHtml: taskStepsHtml,
+              pinnedHtml: `<button type="button" class="mini reply-quick" data-action="replyCopy" ${idAttr(m.id)} title="Kopyala" aria-label="Kopyala">${icon('copy')}</button>${memory.urgent ? memory.html : ''}`,
+              quotaHtml: taskQuotaHtml,
+              toolsHtml: btn('openAgentReplyReader', 'Detaylı aç', 'book-open', 'mini', idAttr(m.id)) + btn('replyCopy', 'Kopyala', 'copy', 'mini', idAttr(m.id)) + btn('replyMemory', 'Hafızaya ekle', 'brain', 'mini', idAttr(m.id)) + (memory.urgent ? '' : memory.html)
+            });
+          })()}
         </div>
       </article>
     </div>`;

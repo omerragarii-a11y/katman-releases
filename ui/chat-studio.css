@@ -1337,6 +1337,149 @@ main.is-chat .reply-tools button:hover {
   color: var(--acid);
 }
 
+/* Yanıt altı: kalıcı satır + animasyonlu çekmece (ui/reply-footer.js) */
+.reply-footer {
+  --reply-footer-ease: cubic-bezier(.16, 1, .3, 1);
+  margin: 8px 0 2px;
+}
+
+.reply-footer-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.reply-footer-steps {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+}
+
+.reply-footer-steps:empty {
+  flex: 0 0 auto;
+}
+
+.reply-footer-steps>.task-steps-pill {
+  margin: 0;
+  flex: 0 1 auto;
+}
+
+.reply-footer-steps>.task-steps-pill[open] {
+  flex: 1 0 100%;
+}
+
+.reply-footer-pinned {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+}
+
+.reply-footer .reply-quick {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 8px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--olive-300);
+  opacity: .7;
+  transition: opacity .15s, background .15s, border-color .15s, color .15s;
+}
+
+.reply-footer .reply-quick:hover,
+.reply-footer .reply-quick:focus-visible {
+  opacity: 1;
+  background: rgba(18, 24, 19, .82);
+  border-color: var(--hairline);
+  color: var(--acid);
+}
+
+.reply-footer-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px 0 10px;
+  border-radius: 999px;
+  background: rgba(18, 24, 19, .6);
+  border: 1px solid var(--hairline);
+  color: var(--olive-300);
+  font-size: 11px;
+  transition: background .15s, border-color .15s, color .15s;
+}
+
+.reply-footer-toggle:hover,
+.reply-footer-toggle:focus-visible,
+.reply-footer.is-open .reply-footer-toggle {
+  background: var(--olive-700);
+  border-color: rgba(210, 244, 122, .28);
+  color: var(--acid);
+}
+
+.reply-footer-toggle .ico {
+  transition: transform .32s var(--reply-footer-ease);
+}
+
+.reply-footer.is-open .reply-footer-toggle .ico {
+  transform: rotate(180deg);
+}
+
+.reply-footer-drawer {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows .36s var(--reply-footer-ease);
+}
+
+.reply-footer.is-open .reply-footer-drawer {
+  grid-template-rows: 1fr;
+}
+
+.reply-footer-drawer-inner {
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  opacity: 0;
+  transform: translateY(-6px);
+  visibility: hidden;
+  transition: opacity .22s ease, transform .36s var(--reply-footer-ease), visibility 0s linear .36s;
+}
+
+.reply-footer-drawer-inner>:first-child {
+  margin-top: 8px;
+}
+
+.reply-footer.is-open .reply-footer-drawer-inner {
+  opacity: 1;
+  transform: none;
+  visibility: visible;
+  transition: opacity .28s ease .06s, transform .36s var(--reply-footer-ease), visibility 0s;
+}
+
+.reply-footer-quota {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.reply-footer-drawer .reply-tools {
+  margin-top: 0;
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reply-footer-drawer,
+  .reply-footer-drawer-inner,
+  .reply-footer-toggle .ico {
+    transition: none;
+  }
+}
+
 /* ==========================================================================
    5. ADIM KARTLARI (.step-cards), YAPILACAKLAR (.todo-panel), PLAN & KUYRUK
    ========================================================================== */
@@ -6487,12 +6630,14 @@ main.is-chat .is-normal-msg .report-card::after {
 }
 
 /* Mesaj üstü adım izi kartı (.msg-trace-card) & canlı adım kartı (.step-cards.is-running) */
-main.is-chat .msg-trace-card {
+main.is-chat .msg-trace-card,
+.flow-preview-stage .il-step-group {
   position: relative;
   isolation: isolate;
 }
 
-main.is-chat .msg-trace-card::after {
+main.is-chat .msg-trace-card::after,
+.flow-preview-stage .il-step-group::after {
   content: "";
   position: absolute;
   inset: -1px;
@@ -12604,6 +12749,18 @@ html[data-flow-team-motion="instant"] [data-flow-scope="team"] .is-flow-enter {
   animation: none !important;
 }
 
+@keyframes flow-soft-lift {
+  from { opacity: .42; transform: translate3d(0, 5px, 0) scale(.985); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+html[data-flow-motion="soft-lift"] [data-flow-scope="solo"] :is(.is-flow-swap, .is-flow-enter),
+html[data-flow-team-motion="soft-lift"] [data-flow-scope="team"] :is(.is-flow-swap, .is-flow-enter),
+.flow-style-card:is(:hover, .is-active) .is-demo-soft-lift span {
+  transform-origin: left center;
+  animation: flow-soft-lift var(--flow-dur) cubic-bezier(.2, .75, .25, 1) both;
+}
+
 .is-flow-chip-swap {
   animation: flow-chip-in var(--flow-dur) cubic-bezier(.22, 1, .36, 1) both;
 }
@@ -12639,14 +12796,16 @@ html[data-flow-density="cozy"] .summary-live-row {
 /* --- Neon Çerçeve Işığı Ayarı --- */
 html[data-flow-neon="subtle"] main.is-chat .report-card::after,
 html[data-flow-neon="subtle"] main.is-chat .msg-trace-card::after,
-html[data-flow-neon="subtle"] main.is-chat .step-cards.is-running::after {
+html[data-flow-neon="subtle"] main.is-chat .step-cards.is-running::after,
+html[data-flow-neon="subtle"] .flow-preview-stage .il-step-group::after {
   opacity: .35;
   animation-duration: 14s;
 }
 
 html[data-flow-neon="off"] main.is-chat .report-card::after,
 html[data-flow-neon="off"] main.is-chat .msg-trace-card::after,
-html[data-flow-neon="off"] main.is-chat .step-cards.is-running::after {
+html[data-flow-neon="off"] main.is-chat .step-cards.is-running::after,
+html[data-flow-neon="off"] .flow-preview-stage .il-step-group::after {
   display: none !important;
 }
 
@@ -12921,6 +13080,7 @@ html[data-flow-team-layout="leader-focus"] [data-flow-scope="team"] .summary-liv
 }
 
 .flow-mini-demo {
+  min-width: 72px;
   position: relative;
   height: 16px;
   border-radius: 6px;
@@ -12934,6 +13094,7 @@ html[data-flow-team-layout="leader-focus"] [data-flow-scope="team"] .summary-liv
 }
 
 .flow-mini-demo span {
+  min-width: 24px;
   height: 4px;
   width: 58%;
   border-radius: 999px;
@@ -14036,3 +14197,70 @@ main.is-chat .katman-browser-pane {
   width: 12px;
   height: 12px;
 }
+/* Ofis görünümü başlığı: bağlı motorlar + limit şeridi (quotaStripHtml) */
+.page-head .controls:has(.office-quota) {
+  flex: 1;
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+
+.office-quota {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-right: 8px;
+}
+
+.oq-cards {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.oq-card {
+  flex: 0 0 auto;
+  width: 178px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 9px 7px;
+  border-radius: 9px;
+  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+  background: rgba(255, 255, 255, .025);
+}
+
+.oq-card.is-compact {
+  width: auto;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+
+.oq-card .dq-meters {
+  gap: 8px;
+}
+
+.office-quota .oq-refresh {
+  flex: 0 0 auto;
+  padding: 0;
+}
+
+@media (max-width: 1180px) {
+  .oq-card {
+    width: 150px;
+  }
+}
+
+.office-toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: flex-end; margin-bottom: 14px; }
+.office-toolbar .office-quota { flex: 1 1 550px; min-width: 0; margin-right: 0; }
+.office-toolbar .office-quota:empty { display: none; }
+.office-toolbar .oq-cards { flex: 1; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(125px, 100%), 1fr)); overflow: visible; }
+.office-toolbar .oq-card, .office-toolbar .oq-card.is-compact { width: auto; min-width: 0; }
+.office-toolbar .oq-card .dq-meters { gap: 4px; }
+.office-toolbar .oq-card .dq-eng { min-width: 0; }
+.engineHeader .engine-dock-toggle + .engine-dock-toggle { margin-inline-start: 0; }

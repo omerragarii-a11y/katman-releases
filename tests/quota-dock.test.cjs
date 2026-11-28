@@ -129,3 +129,33 @@ test('parseAgyUsage Antigravity /usage JSON çıktısından 5 saatlik, haftalık
   assert.match(html, /%65/);
   assert.match(html, /%20/);
 });
+
+test('quotaStripHtml ofis başlığında yalnız kurulu motorları ve en dolu grup penceresini gösterir', async () => {
+  globalThis.localStorage = fakeStorage();
+  const { quotaStripHtml, quotaDockEngines, toggleQuotaDockEngine, setQuotaDockEngines } = await loadDock();
+  const html = quotaStripHtml({
+    engines: {
+      claude: { installed: true, auth: 'Bağlı', quota: { primary: { usedPercent: 42 }, secondary: { usedPercent: 91 } } },
+      codex: { installed: false, quota: {} },
+      gemini: { installed: true, quota: { groups: [
+        { id: 'a', name: 'Pro', primary: { usedPercent: 12 }, secondary: { usedPercent: 30 } },
+        { id: 'b', name: 'Flash', primary: { usedPercent: 64 }, secondary: { usedPercent: 5 } }
+      ] } },
+      opencode: { installed: true, auth: 'Bağlı', quota: {} }
+    }
+  });
+  assert.match(html, /data-dq-engine="claude"/);
+  assert.doesNotMatch(html, /data-dq-engine="codex"/);
+  assert.match(html, /%42/);
+  assert.match(html, /is-crit/);
+  assert.match(html, /%64/);
+  assert.match(html, /Flash · 5 saatlik limit/);
+  assert.match(html, /%30/);
+  assert.match(html, /oq-card is-compact" data-dq-engine="opencode"[\s\S]*Bağlı/);
+  assert.equal(quotaStripHtml({ engines: {} }), '');
+  toggleQuotaDockEngine('opencode', 'office');
+  assert.deepEqual(quotaDockEngines('office'), ['claude', 'codex', 'gemini']);
+  assert.deepEqual(quotaDockEngines(), ['claude', 'codex']);
+  setQuotaDockEngines([], 'office');
+  assert.equal(quotaStripHtml({ engines: { claude: { installed: true } } }), '');
+});

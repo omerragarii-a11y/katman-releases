@@ -6,6 +6,63 @@ const { randomUUID } = require('node:crypto');
 const memory = require('../memory.cjs');
 const kanbanTransfer = require('../kanban-transfer.cjs');
 
+// Saf aktarım yardımcıları (Electron dışı birim testleri için dışa aktarılır).
+// Yalnızca onay aşamasından geçmiş finalPlan / finalVersion aktarılabilir; lider taslağı (draftPlan) aktarılamaz.
+function resolveExportablePlan(c) {
+  if (!c || typeof c !== 'object') throw Error('Konsey bulunamadı.');
+  const finalPlan = String(c.finalPlan || '').trim();
+  if (!finalPlan) {
+    if (String(c.draftPlan || '').trim()) {
+      throw Error('Bu sürüm henüz onay aşamasından geçmemiş taslak (v' + (Number(c.draftVersion) || Number(c.planVersion) || 1) + '). Onay tamamlanmadan aktarılamaz.');
+    }
+    throw Error('Konseyin henüz onay aşamasından geçmiş ortak bir planı yok.');
+  }
+  const version = Number(c.finalVersion) || Number(c.planVersion) || 1;
+  const voteOutcome = c.voteSummary?.outcome || (c.consensus ? 'legacy_full' : 'legacy');
+  const voteSummaryText = c.voteSummary?.summaryText || (c.consensus ? 'Tam uzlaşma (eski konsey)' : 'Oy kaydı yok');
+  return { text: finalPlan, version, voteOutcome, voteSummaryText };
+}
+
+function planCouncilBoardExport(c, tasks = [], { updateExisting = false } = {}) {
+  const exp = resolveExportablePlan(c);
+  const existing = c.boardTaskId && Array.isArray(tasks) ? tasks.find(x => x && x.id === c.boardTaskId) : null;
+  if (!existing) {
+    return { action: 'create', version: exp.version, text: exp.text, voteOutcome: exp.voteOutcome };
+  }
+  const boardVer = Number(c.boardPlanVersion) || 0;
+  const isStale = boardVer > 0 ? exp.version > boardVer : existing.description !== exp.text;
+  if (!isStale) {
+    return { action: 'noop', taskId: existing.id, version: exp.version, boardPlanVersion: boardVer || exp.version };
+  }
+  if (!updateExisting) {
+    return {
+      action: 'stale',
+      stale: true,
+      taskId: existing.id,
+      boardPlanVersion: boardVer || 1,
+      finalVersion: exp.version,
+      message: `Görev panosundaki kart eski sürümde (v${boardVer || 1}). Yeni sürüm (v${exp.version}) ile güncellemek ister misin?`
+    };
+  }
+  return { action: 'update', taskId: existing.id, version: exp.version, text: exp.text };
+}
+
+function planCouncilMemoryExport(c, { confirmPartial = false } = {}) {
+  const exp = resolveExportablePlan(c);
+  const needsConfirm = Boolean(c.voteSummary && c.voteSummary.outcome !== 'full');
+  if (needsConfirm && !confirmPartial) {
+    return {
+      action: 'confirm',
+      needsConfirm: true,
+      version: exp.version,
+      outcome: c.voteSummary.outcome,
+      summaryText: exp.voteSummaryText,
+      message: `Bu plan tam uzlaşma ile bitmedi (${exp.voteSummaryText}). Yine de proje hafızasına "Karar" olarak kaydetmek istiyor musun?`
+    };
+  }
+  return { action: 'save', version: exp.version, text: exp.text, outcome: exp.voteOutcome };
+}
+
 function create(K) {
   const ops = {
     councilCreate: async (p, s, op) => {
@@ -73,38 +130,56 @@ function create(K) {
     councilToBoard: async (p, s, op) => {
       {
       const c = K.council.find(K.str(K.required(p?.id, 80), 80));
-      if (!c.finalPlan) throw Error('Konseyin henüz ortak bir planı yok.');
-      const existing = c.boardTaskId && s.tasks.find(x => x.id === c.boardTaskId);
-      if (existing) return existing.id;
-      const task = { id: randomUUID(), session: '', title: K.str('Konsey: ' + c.title, 240), description: K.str(c.finalPlan, 40000), files: [], folders: [], markdownPath: c.markdownPath || '', normalChatId: '', plan: false, goal: '', status: 'Yapılacak', target: '', created: Date.now(), error: '' };
-      s.tasks.push(task); c.boardTaskId = task.id; c.updated = Date.now();
-      K.save(); K.changed(); return task.id
+      const plan = planCouncilBoardExport(c, s.tasks || [], { updateExisting: Boolean(p?.updateExisting) });
+      if (plan.action === 'stale') return plan;
+      if (plan.action === 'noop') return { ok: true, taskId: plan.taskId, version: plan.version, updated: false };
+      if (plan.action === 'update') {
+        const existing = s.tasks.find(x => x.id === plan.taskId);
+        if (existing) {
+          existing.title = K.str('Konsey: ' + c.title, 240);
+          existing.description = K.str(plan.text, 40000);
+          existing.markdownPath = c.markdownPath || existing.markdownPath || '';
+          existing.councilVersion = plan.version;
+          c.boardPlanVersion = plan.version;
+          c.updated = Date.now();
+          K.save(); K.changed();
+          return { ok: true, taskId: existing.id, version: plan.version, updated: true, message: `Görev panosundaki kart Plan v${plan.version} ile güncellendi.` };
+        }
+      }
+      const task = { id: randomUUID(), session: '', title: K.str('Konsey: ' + c.title, 240), description: K.str(plan.text, 40000), files: [], folders: [], markdownPath: c.markdownPath || '', councilVersion: plan.version, normalChatId: '', plan: false, goal: '', status: 'Yapılacak', target: '', created: Date.now(), error: '' };
+      s.tasks.push(task); c.boardTaskId = task.id; c.boardPlanVersion = plan.version; c.updated = Date.now();
+      K.save(); K.changed(); return { ok: true, taskId: task.id, version: plan.version, updated: false, message: `Plan v${plan.version} Görev Panosuna eklendi.` };
     }
     },
     councilSaveMarkdown: async (p, s, op) => {
       {
       const c = K.council.find(K.str(K.required(p?.id, 80), 80));
-      if (!c.finalPlan) throw Error('Konseyin henüz ortak bir planı yok.');
-      const res = kanbanTransfer.saveTaskMarkdown(K.root(), {
-        title: K.str(c.title || 'Zihin Konseyi Planı', 240),
-        description: K.str(c.finalPlan, 40000),
-        files: [],
-        folders: [],
-        existingPath: K.str(c.markdownPath, 500)
-      });
+      const exp = resolveExportablePlan(c);
+      let res;
+      try {
+        res = kanbanTransfer.saveTaskMarkdown(K.root(), {
+          title: K.str(c.title || 'Zihin Konseyi Planı', 240),
+          description: K.str(exp.text, 40000),
+          files: [],
+          folders: [],
+          existingPath: K.str(c.markdownPath, 500)
+        });
+      } catch (err) {
+        throw Error('Markdown dosyası diske yazılamadı (plan ekranda korundu): ' + String(err?.message || err).slice(0, 220));
+      }
       c.markdownPath = res.relPath;
       c.updated = Date.now();
       K.save(); K.changed();
-      return res;
+      return { ...res, version: exp.version };
     }
     },
     councilToNotebook: async (p, s, op) => {
       {
       const c = K.council.find(K.str(K.required(p?.id, 80), 80));
-      if (!c.finalPlan) throw Error('Konseyin henüz ortak bir planı yok.');
+      const exp = resolveExportablePlan(c);
       const notes = s.notebook ||= [];
       const existing = c.notebookId && notes.find(n => n.id === c.notebookId);
-      const note = { id: existing?.id || randomUUID(), kind: 'text', title: K.str('Zihin Konseyi: ' + c.title, 120), body: K.str(c.finalPlan, 20000), scene: '' };
+      const note = { id: existing?.id || randomUUID(), kind: 'text', title: K.str(`Zihin Konseyi (v${exp.version}): ` + c.title, 120), body: K.str(exp.text, 20000), scene: '' };
       K.upsert(notes, note);
       c.notebookId = note.id;
       c.updated = Date.now();
@@ -115,26 +190,27 @@ function create(K) {
     councilToMemory: async (p, s, op) => {
       {
       const c = K.council.find(K.str(K.required(p?.id, 80), 80));
-      if (!c.finalPlan) throw Error('Konseyin henüz ortak bir planı yok.');
+      const plan = planCouncilMemoryExport(c, { confirmPartial: Boolean(p?.confirmPartial) });
+      if (plan.action === 'confirm') return plan;
       const dir = K.root();
       const mem = memory.read(dir);
       if (!mem.active) memory.action(dir, 'init', {});
       const added = memory.action(dir, 'add', {
-        title: K.str('Zihin Konseyi: ' + c.title, 120),
-        body: K.str(c.finalPlan, 6000),
+        title: K.str(`Zihin Konseyi (v${plan.version}): ` + c.title, 120),
+        body: K.str(plan.text, 6000),
         type: 'Karar',
-        tags: ['konsey', 'plan']
+        tags: ['konsey', 'plan', `v${plan.version}`]
       });
       c.memorySavedAt = Date.now();
       c.updated = Date.now();
       K.refreshFootprints(dir);
       K.save(); K.changed();
-      return added;
+      return { ok: true, note: added, version: plan.version };
     }
     },
     councilToProject: async (p, s, op) => {
       const c = K.council.find(K.str(K.required(p?.id, 80), 80));
-      if (!c.finalPlan) throw Error('Konseyin henüz ortak bir planı yok.');
+      const exp = resolveExportablePlan(c);
       const targetId = K.str(p?.projectId, 80);
       const targetFolderReq = K.str(p?.folder, 1000);
       const projects = Array.isArray(K.preferences?.projects) ? K.preferences.projects : [];
@@ -154,8 +230,9 @@ function create(K) {
         targetFolder: proj.folder,
         taskData: {
           title: K.str('Konsey: ' + c.title, 240),
-          description: K.str(c.finalPlan, 40000),
+          description: K.str(exp.text, 40000),
           files: [],
+          councilVersion: exp.version,
           plan: false,
           status,
           fromProject: curProjName
@@ -165,9 +242,10 @@ function create(K) {
       return {
         ok: true,
         taskId: created.id,
+        version: exp.version,
         targetProject: projLabel,
         status: created.status,
-        message: `Nihai plan "${projLabel}" projesinin "${created.status}" sütununa gönderildi.`
+        message: `Plan v${exp.version} "${projLabel}" projesinin "${created.status}" sütununa gönderildi.`
       };
     },
     prewarmSession: async (p, s, op) => {
@@ -820,4 +898,4 @@ function create(K) {
   return ops;
 }
 
-module.exports = { create };
+module.exports = { create, resolveExportablePlan, planCouncilBoardExport, planCouncilMemoryExport };

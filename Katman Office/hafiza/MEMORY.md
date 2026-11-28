@@ -1,5 +1,11 @@
 # Katman proje hafızası
 
+## Codex sıcak oturum resume hatası · Uyarı
+
+#codex #oturum #sikistirma
+
+Codex sıcak oturum resume hatası — `spawnWarmCodex` threadId'yi resumeId ile başlatıyor, `thread/resume` atlanıyor; yeniden açılan app-server'da "thread not found".
+
 ## Tarayıcı araçları yalnızca Claude, Codex ve OpenCode motorlarına bildirilmeli · Uyarı
 
 #tarayıcı #mcp
@@ -11,6 +17,36 @@ Tarayıcı araçları yalnızca Claude, Codex ve OpenCode motorlarına bildirilm
 #surum
 
 Sürüm tutarlılığı — package.json sürümü değişince installer.iss ve ui/index.html etiketi de aynı anda güncellenmeli; assistant-v153 testi bunu denetler
+
+## Yanıt altı çekmecesi · Karar
+
+#arayuz
+
+Yanıt altı çekmecesi: süre/adım pili, kopyala ve onay bekleyen hafıza önerisi hep görünür; kota ve diğer araçlar `ui/reply-footer.js` çekmecesinde açılır
+
+## Pano sırası sürükle-bırak · Karar
+
+#görev-panosu #otonom
+
+Pano sırası sürükle-bırak — `ui/board-autopilot.js` içinde `bindListDrag` sadece Yapılacak kartlarını sürükletir, bırakınca var olan `move` işlemini (`targetId`, `position`) çağırır; sürükleme sırasında `sync` listeyi yeniden çizmez
+
+## Görev çalışma süresi · Karar
+
+#gorev-panosu #sure
+
+Görev çalışma süresi — Süre `task.timing` içinde dilim dilim tutulur (`task-timing.cjs`); sadece aktif çalışma sayılır, beklemedeki aralar sayılmaz; kartta canlı sayaç ve bitince gün/saat/dakika/saniye biçiminde toplam gösterilir.
+
+## Tarayıcı bileti adres taşıyor · Karar
+
+#tarayici #mcp
+
+Tarayıcı bileti adres taşıyor — `issueBrowserTicket` artık `{url, token}` döndürüyor ve aynı oturum için bileti yeniden kullanıyor; normal sohbet, bireysel ajan ve hibritsiz ekipte tarayıcı açılır
+
+## Tarayıcı bileti adressizdi · Karar
+
+#tarayici #mcp
+
+Tarayıcı bileti adressizdi — `issueBrowserTicket` `url` döndürmüyor, `engine.cjs:755` sunucuyu atlıyor; normal sohbet, bireysel ajan ve hibritsiz ekipte tarayıcı yok
 
 ## Tarayıcı smoke testi ayrı · Karar
 
@@ -66,63 +102,28 @@ Katman Claude ajanlarında global hook'lar kapalı — engine.cjs claude invocat
 - Eş zamanlı yazma çakışmaları `runs.get(task).conflicts` alanına düşer ve lider incelemesine "Office warnings" olarak eklenir.
 - Testler: `tests/team-run.test.cjs`.
 
-## Oturum bağlamı: Graphify güncelleme hatası · Bağlam
+## Görev panosundan mesela sohbete gönderirken sohbete hemen tak diye gönderiyor. S · Bağlam
 
-#oturum #graphify #araclar
+#otomatik
 
-- Araçlar bölümünde Graphify güncellenemiyor. Hatayı düzelt ve tekrarını önle.
-- Önceki soru: Uyarı çıktığında uygulama ilgili işlemi otomatik yapıyor mu?
+Hayır, takılmadım. Arka uçtan sonra arayüz tarafını da bağladım. Bir kanban görevini sohbete yollarken artık "Hemen gönder" ile "Sohbete yapıştır" arasında seçim yapabiliyorsun. Yapıştır seçiliyken görev çalışmıyor, metin ve ekler sohbet kutusuna konuyor, göndermeyi sen yapıyorsun. Uygulamayı açıp elle denemedim;… (Dosyalar: ui/kanban-dest.js, actions/task-ops.cjs, ui/forms.js, ui/app.js, ui/dialogs.css)
 
-## Oturum bağlamı: Uzun ajan akışında ara durum · Bağlam
+## Antigravity MCP yolu · Ders
 
-#oturum #akis #arayuz
+#mcp #antigravity
 
-- Ekip modu, bireysel ajan ve normal sohbette uzun adım akışına gerektiğinde ara durum bilgisi eklenmesi isteniyor.
-- Daha önce çalışan davranış en az bir oturumda görülmedi. Tekrarlanmaması için nedenini incele.
+Antigravity MCP yolu — Güncel Antigravity (masaüstü/IDE/CLI) MCP sunucularını `~/.gemini/config/mcp_config.json` içinden yükler; `~/.gemini/antigravity/mcp_config.json` eski yoldur. Yüklenen sunucular `~/.gemini/antigravity*/mcp/<ad>/` önbelleğinden doğrulanabilir.
 
-## Dört kolun test ve entegrasyon durumu · Bilgi
+## Kanka bu resimde çizdiğimiz kısımdan bizim normalde sohbetler penceresinde limit · Bağlam
 
-#entegrasyon #test #paketleme
+#otomatik
 
-- Dört kol tamamlandı. Son tam `npm test` çalıştırması 557/557 geçti. Son değişikliklerden sonra paketleme ve smoke testleri çalıştırılmadı.
-- İlk tam çalıştırmada eşzamanlı düzenlemeler sürerken supervisor ve BM25 gizli bilgi maskeleme testleri kırıldı. Kollar düzeltince iki test de geçti.
-- Yeni kodun önemli kısmı henüz uygulamaya bağlanmadığı için çoğu özellik kullanıcıya görünmüyor.
+Ofis görünümünün başlığına bir limit şeridi ekledim. Kurulu her motor için bir kart gösteriyor: Claude, Codex, Gemini ve Antigravity kartlarında 5 saatlik ve haftalık doluluk çubukları var. OpenCode gibi limit bilgisi olmayan motorlar yalnızca adla ve "Bağlı"/"Hazır" etiketiyle görünüyor. Birim testleri geçiyor ama… (Dosyalar: ui/quota-dock.js, ui/app.js)
 
-## Oturum bağlamı: Katman raporunda tamamlanma kontrolü · Bağlam
+## Harici canlı oturum · Bilgi
 
-#oturum #rapor #dogrulama
+#canli-oturum #antigravity
 
-- `C:\Users\Avsta\.gemini\antigravity\brain\90e24215-5c18-46d1-a014-8abb4af3dce2\vi3ecode_agentspace_katman_rapor.md` içindeki maddelerin tamamlanıp tamamlanmadığını token tasarrufuyla kontrol et.
-- Önceki istekte geçen proje yolu: `C:\Users\Avsta\Documents\ChatGPT\ai ofis 3d  pixxel\yapilacaklar ömer\katman-rapor-degerlendirme`.
+Harici canlı oturum — Görev panosundan Antigravity/Claude/Codex'e gönderilen ve "Yapılıyor" durumundaki işler, `collectExternalRuns` ile Çalışan canlı oturumlar panelinde "Harici" kartı olarak görünür; tıklayınca görev açılır.
 
-## Görev panosunda toplu sütun taşıma · Bağlam
-
-#kanban #toplu-tasima
-
-Seçim modunda birden fazla kart seçilince alt çubukta `Sütuna taşı (N)` görünür. Açılan pencereden yerleşik veya özel hedef sütun seçilir. Dosyalar `actions/task-ops.cjs` ve `ui/app.js`.
-
-## Windows’ta çocuk süreç iptali · Ders
-
-#windows #memory-tools #iptal
-
-- `memory-tools.cjs` satır 421 civarında `invoke()` içindeki `stop`, Windows’ta `taskkill /pid … /T /F` çağırıyordu. Callback hatası yutulduğunda veya komut kısıtlı Windows/AppContainer ortamında geciktiğinde çocuk süreç 30 saniye açık kalabiliyordu.
-- `taskkill` callback’i hata dönerse veya kısa zaman aşımı dolarsa `child.kill()` yedeği devreye girer. Düzeltmeden sonra paketleme çalıştırılmadı.
-
-Birleşen notlar: [[Windows süreç iptali yedeği]], [[Görev panosunda  kartın içine girmeden hızlı bir şekilde silebilme kısa yolu koyalım. Mesela seçtiklerimiz olsun. CTRL'y]]
-
-## Worktree junction doğrulaması ve Step 12 · Ders
-
-#windows #junction #worktree #test
-
-- Junction oluşturulduktan sonra `readdir` ile okunabilirliğini doğrula. Okunamıyorsa bağlantıyı kaldır ve uyarı ver. Bozuk junction’ı `existsSync` göremediği için `lstat` kullan.
-- Bu makinede junction oluşuyor ancak okunamıyor. Step 12 hatası ortam kısıtından kaynaklanıyor.
-
-Birleşen notlar: [[Junction ortam kısıtı]], [[Junction doğrulaması]]
-
-## Gömülü tarayıcı panel ölçüleri arayüz yakınlaştırmasına göre hesaplanmalı · Ders
-
-#tarayıcı
-
-Gömülü tarayıcı panel ölçüleri arayüz yakınlaştırmasına göre hesaplanmalı — yakınlaştırma %100 değilken görünüm kayıyor ve ayrı pencere gibi duruyor
-
-_Not: +6 ek onaylı kayıt tam arşivde korunuyor (`Katman Office/hafiza/index.json`)._
+_Not: +18 ek onaylı kayıt tam arşivde korunuyor (`Katman Office/hafiza/index.json`)._

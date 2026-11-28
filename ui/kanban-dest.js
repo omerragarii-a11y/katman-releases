@@ -121,8 +121,13 @@ export function describeDestination(dest, registry = {}) {
   };
 }
 
-export function buildSendPayload(dest, { id = '', title = '', description = '', files = [], folders = [], markdownPath = '', plan = false } = {}) {
+// Gönderim biçimi: 'send' = hemen çalıştır, 'paste' = yalnız sohbet kutusuna yapıştır (kullanıcı kendisi gönderir)
+export const DELIVER_MODES = Object.freeze(['send', 'paste']);
+export const normalizeDeliver = v => (v === 'paste' ? 'paste' : 'send');
+
+export function buildSendPayload(dest, { id = '', title = '', description = '', files = [], folders = [], markdownPath = '', plan = false, deliver = 'send' } = {}) {
   if (!dest) return null;
+  const pasteOnly = normalizeDeliver(deliver) === 'paste' ? { deliver: 'paste' } : {};
   if (dest.kind === 'normal') {
     return {
       id,
@@ -135,7 +140,9 @@ export function buildSendPayload(dest, { id = '', title = '', description = '', 
       kind: 'normal',
       sessionId: dest.isNew ? '__new__' : (dest.sessionId || '__new__'),
       engine: dest.engine || '',
-      model: dest.model || ''
+      model: dest.model || '',
+      ...(dest.isNew && dest.effort ? { effort: dest.effort } : {}),
+      ...pasteOnly
     };
   }
   return {
@@ -148,8 +155,27 @@ export function buildSendPayload(dest, { id = '', title = '', description = '', 
     plan: !!plan,
     kind: dest.kind === 'team' ? 'team' : 'agent',
     targetId: dest.target || '',
-    sessionId: dest.isNew ? '__new__' : (dest.sessionId || '')
+    sessionId: dest.isNew ? '__new__' : (dest.sessionId || ''),
+    ...pasteOnly
   };
+}
+
+// Yapıştırılan görev metnini mevcut taslağın sonuna ekler; taslak boşsa metnin kendisini döner.
+export function pasteIntoDraft(prev, text) {
+  const head = String(prev || '').replace(/\s+$/, '');
+  const add = String(text || '').trim();
+  if (!add) return head;
+  return head ? head + '\n\n' + add : add;
+}
+
+// Sohbet bağlamına kart eklerini/klasörlerini tekrarsız ekler; yeni nesne döner.
+export function mergeContextItems(ctx = {}, files = [], folders = []) {
+  const curFiles = Array.isArray(ctx.files) ? ctx.files : [];
+  const curFolders = Array.isArray(ctx.folders) ? ctx.folders : [];
+  const seen = new Set(curFiles.map(f => f?.path));
+  const addFiles = (Array.isArray(files) ? files : []).filter(f => f?.path && !seen.has(f.path) && seen.add(f.path));
+  const addFolders = (Array.isArray(folders) ? folders : []).filter(v => typeof v === 'string' && v);
+  return { files: [...curFiles, ...addFiles], folders: [...new Set([...curFolders, ...addFolders])] };
 }
 
 export { NORMAL_TARGET };

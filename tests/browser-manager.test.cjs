@@ -196,6 +196,12 @@ test('KatmanMcpBridge: browser MCP tools, screenshot image block, and agentEnabl
   try {
     const info = await bridge.start();
     const ticket = bridge.issueBrowserTicket({ sessionKey: 'normal:c1', access: 'full', project: tmpDir });
+    // engine.invocation url+token ister; url yoksa katman_team sunucusu hiç bağlanmaz.
+    assert.equal(ticket.url, info.url);
+    const again = bridge.issueBrowserTicket({ sessionKey: 'normal:c1', access: 'full', project: tmpDir });
+    assert.equal(again.token, ticket.token, 'Aynı oturum aynı bileti yeniden kullanmalı');
+    const inv = require('../engine.cjs').invocation({ engine: 'codex', access: 'full', katmanMcp: ticket }, 'x', tmpDir);
+    assert.ok(inv.flags.some(f => String(f).includes('mcp_servers.katman_team.url')), 'Codex çağrısı katman_team sunucusunu bağlamalı');
 
     const rpc = async (method, params = {}) => {
       const res = await fetch(info.url, {

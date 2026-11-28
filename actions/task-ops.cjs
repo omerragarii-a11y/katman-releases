@@ -9,6 +9,7 @@ const { buildSoloHandoffPackage } = require('../office.cjs');
 const termDir = require('../term-dir.cjs');
 const kanbanTransfer = require('../kanban-transfer.cjs');
 const { openStore } = require('../office-store.cjs');
+const { beginTaskTiming, endTaskTiming } = require('../task-timing.cjs');
 
 function sortLaneTasks(tasks, status) {
   const indexed = [];
@@ -31,11 +32,30 @@ function sortLaneTasks(tasks, status) {
 const KANBAN_MCP_SCRIPT = path.resolve(__dirname, '..', 'katman-kanban-mcp.cjs');
 const KANBAN_MCP_SERVER_NAME = 'katman-kanban';
 
-function kanbanMcpTargets() {
-  const home = os.homedir();
-  const appData = process.env.APPDATA || path.join(home, 'AppData', 'Roaming');
+// Güncel Antigravity (masaüstü, IDE ve CLI) MCP sunucularını ~/.gemini/config/mcp_config.json içinden yükler;
+// ~/.gemini/antigravity/mcp_config.json yalnız eski sürümlerde okunur. Ortak klasör varsa birincil hedef odur,
+// mevcut eski dosyalar da aynı kayıtla güncellenir (yeni dosya yaratılmaz).
+function antigravityMcpTarget(home) {
+  const gemini = path.join(home, '.gemini');
+  const shared = path.join(gemini, 'config', 'mcp_config.json');
+  const legacy = [
+    path.join(gemini, 'antigravity', 'mcp_config.json'),
+    path.join(gemini, 'antigravity-ide', 'mcp_config.json')
+  ];
+  const useShared = fs.existsSync(path.dirname(shared));
+  const file = useShared ? shared : legacy[0];
+  return {
+    key: 'antigravity', label: 'Antigravity', format: 'json', file,
+    dirCheck: useShared ? path.dirname(shared) : path.dirname(legacy[0]),
+    mirrors: legacy.filter(f => f !== file)
+  };
+}
+
+function kanbanMcpTargets(opts = {}) {
+  const home = opts.home || os.homedir();
+  const appData = opts.appData || process.env.APPDATA || path.join(home, 'AppData', 'Roaming');
   return [
-    { key: 'antigravity', label: 'Antigravity', format: 'json', file: path.join(home, '.gemini', 'antigravity', 'mcp_config.json'), dirCheck: path.join(home, '.gemini', 'antigravity') },
+    antigravityMcpTarget(home),
     { key: 'claudeDesktop', label: 'Claude Desktop', format: 'json', file: path.join(appData, 'Claude', 'claude_desktop_config.json'), dirCheck: path.join(appData, 'Claude') },
     { key: 'claudeCode', label: 'Claude Code CLI', format: 'json', file: path.join(home, '.claude.json'), dirCheck: home },
     { key: 'codex', label: 'Codex', format: 'toml', file: path.join(home, '.codex', 'config.toml'), dirCheck: path.join(home, '.codex') }
@@ -74,19 +94,25 @@ function installKanbanMcpTarget(target) {
     fs.writeFileSync(target.file, next, 'utf8');
     return { key: target.key, label: target.label, installed: true };
   }
+  const entry = { command: nodeExe, args: [KANBAN_MCP_SCRIPT] };
+  writeJsonMcpEntry(target.file, entry);
+  for (const mirror of target.mirrors || []) {
+    if (!fs.existsSync(mirror)) continue;
+    try { writeJsonMcpEntry(mirror, entry); } catch { } // eski dosya bozuksa birincil kurulum yine geçerli
+  }
+  return { key: target.key, label: target.label, installed: true };
+}
+
+function writeJsonMcpEntry(file, entry) {
   let parsed = {};
-  if (fs.existsSync(target.file)) {
-    const raw = fs.readFileSync(target.file, 'utf8').trim();
+  if (fs.existsSync(file)) {
+    const raw = fs.readFileSync(file, 'utf8').trim();
     if (raw) parsed = JSON.parse(raw);
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) parsed = {};
-  if (!parsed.mcpServers || typeof parsed.mcpServers !== 'object') parsed.mcpServers = {};
-  parsed.mcpServers[KANBAN_MCP_SERVER_NAME] = {
-    command: nodeExe,
-    args: [KANBAN_MCP_SCRIPT]
-  };
-  fs.writeFileSync(target.file, JSON.stringify(parsed, null, 2) + '\n', 'utf8');
-  return { key: target.key, label: target.label, installed: true };
+  const mcpServers = parsed.mcpServers && typeof parsed.mcpServers === 'object' ? parsed.mcpServers : {};
+  const next = { ...parsed, mcpServers: { ...mcpServers, [KANBAN_MCP_SERVER_NAME]: entry } };
+  fs.writeFileSync(file, JSON.stringify(next, null, 2) + '\n', 'utf8');
 }
 
 function appendKanbanMcpTag(text, taskId, completeStatus = 'Bitti') {
@@ -290,6 +316,7 @@ function create(K) {
       if (folders.length) task.folders = folders;
       if (p?.markdownPath) task.markdownPath = K.str(p.markdownPath, 500);
     }
+    beginTaskTiming(task, Date.now(), { resume: task.status === 'Yapılıyor' || task.status === 'Beklemede' });
     task.status = 'Yapılıyor';
     task.externalRun = {
       app,
@@ -411,7 +438,7 @@ function create(K) {
       const moving = movable.filter(t => t.status !== p.status);
       if (!moving.length) return commit();
       const movingIds = new Set(moving.map(t => t.id));
-      for (const t of moving) t.status = p.status;
+      for (const t of moving) { if (p.status !== 'Yapılıyor') endTaskTiming(t); t.status = p.status; }
       const rest = sortLaneTasks(s.tasks, p.status).filter(t => !movingIds.has(t.id));
       // Like single `move`: moved cards land at the top of their pinned/unpinned section, in selection order.
       [
@@ -555,6 +582,7 @@ function create(K) {
       if (!task) throw Error('Kanban kartı bulunamadı.');
       const nextStatus = p?.status === 'Kontrol' ? 'Kontrol' : 'Bitti';
       task.status = nextStatus;
+      endTaskTiming(task);
       if (task.externalRun && typeof task.externalRun === 'object') {
         task.externalRun.completedAt = Date.now();
         task.externalRun.completedBy = 'user';
@@ -1015,6 +1043,28 @@ function create(K) {
       const folders = [...new Set((Array.isArray(p.folders) ? p.folders : []).map(v => { const dir = K.inside(v); if (!fs.statSync(dir).isDirectory()) throw Error('Klasör bulunamadı.'); return path.relative(K.root(), dir) || '.' }))];
       const kind = ['normal', 'agent', 'team'].includes(p.kind) ? p.kind : 'normal';
       const reqSession = K.str(p.sessionId, 80);
+      if (p.deliver === 'paste') {
+        // Yalnız hedef oturumu hazırla; görev çalıştırılmaz, metin arayüzde sohbet kutusuna yapıştırılır.
+        if (kind === 'normal') {
+          let chat = reqSession && reqSession !== '__new__' ? K.normalChat.list().find(c => c.id === reqSession) : null;
+          if (!chat) {
+            chat = K.normalChat.create({ engine: K.str(p.engine, 40) || undefined, model: K.str(p.model, 200) || undefined, effort: K.str(p.effort, 40) || undefined, title: title.slice(0, 80) }, K.preferences.normalChatDefaults || {});
+            K.prewarmNormalChat?.(chat);
+          }
+          K.save(); K.changed();
+          return { kind: 'normal', target: '__normal__', sessionId: chat.id, paste: true, title: chat.title };
+        }
+        const pasteTarget = K.required(p.targetId, 80);
+        if (kind === 'team' ? !s.teams.some(t => t.id === pasteTarget) : !s.agents.some(a => a.id === pasteTarget && a.enabled)) throw Error(kind === 'team' ? 'Seçilen ekip bulunamadı.' : 'Seçilen ajan bulunamadı veya kapalı.');
+        let pasteSid = '';
+        if (reqSession === '__new__') {
+          pasteSid = randomUUID();
+          s.sessions ||= [];
+          s.sessions.push({ id: pasteSid, target: pasteTarget, name: K.sessionTitle(title), pinned: false, auto: false });
+        } else if (reqSession && s.sessions.some(v => v.id === reqSession && v.target === pasteTarget)) pasteSid = reqSession;
+        K.save(); K.changed();
+        return { kind, target: pasteTarget, sessionId: pasteSid, paste: true };
+      }
       const task = {
         id: old?.id || randomUUID(),
         session: '',
@@ -1128,6 +1178,7 @@ function create(K) {
         const targetId = typeof p.targetId === 'string' && p.targetId !== t.id ? p.targetId : '';
         const position = p.position === 'after' ? 'after' : 'before';
         const statusChanged = t.status !== p.status;
+        if (statusChanged && p.status !== 'Yapılıyor') endTaskTiming(t);
         t.status = p.status;
         if (typeof p.groupId === 'string') {
           const nextGid = p.groupId.trim();

@@ -1,3 +1,4 @@
+import { activeTheme, activeThemeId, DEFAULT_THEME, onThemeChange } from './themes.js';
 import { esc, icon, registry, modelsForEngine } from './shared.js';
 import {
   collectPanes,
@@ -48,6 +49,48 @@ function effortLabel(effort) {
   }[effort || ''] || effort;
 }
 
+const DEFAULT_TERMINAL_THEME = {
+  background: '#0c0f0c',
+  foreground: '#e4e8e4',
+  cursor: '#bef264',
+  cursorAccent: '#090b09',
+  selectionBackground: 'rgba(190, 242, 100, 0.24)',
+  black: '#111511',
+  red: '#fb7185',
+  green: '#4ade80',
+  yellow: '#fcd34d',
+  blue: '#60a5fa',
+  magenta: '#c084fc',
+  cyan: '#38bdf8',
+  white: '#e4e8e4',
+  brightBlack: '#52525b',
+  brightRed: '#fda4af',
+  brightGreen: '#bef264',
+  brightYellow: '#fde68a',
+  brightBlue: '#93c5fd',
+  brightMagenta: '#d8b4fe',
+  brightCyan: '#7dd3fc',
+  brightWhite: '#ffffff'
+};
+
+function terminalTheme() {
+  if (activeThemeId() === DEFAULT_THEME) return DEFAULT_TERMINAL_THEME;
+  const theme = activeTheme();
+  const light = theme.mode === 'light';
+  const ansi = light ? {
+    black: '#24282d', red: '#a62040', green: '#24672d', yellow: '#80500b',
+    blue: '#244bab', magenta: '#71308c', cyan: '#096276', white: '#4c5662',
+    brightBlack: '#586271', brightRed: '#872039', brightGreen: '#185e28',
+    brightYellow: '#694205', brightBlue: '#1c468e', brightMagenta: '#5b2474',
+    brightCyan: '#075569', brightWhite: theme.ink
+  } : DEFAULT_TERMINAL_THEME;
+  return {
+    ...ansi, background: theme.bg, foreground: theme.ink,
+    cursor: theme.accent, cursorAccent: theme.bg,
+    selectionBackground: theme.accent + '45', brightGreen: light ? ansi.brightGreen : '#86efac'
+  };
+}
+
 const AI_LAUNCH_KEYS = new Set(['claude', 'codex', 'gemini', 'opencode']);
 const isAiLaunch = key => AI_LAUNCH_KEYS.has(key);
 
@@ -75,6 +118,9 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
   const genWsId = () => `ws-${wsSeq++}`;
 
   const views = new Map(); // sessionId -> { host, terminal }
+  onThemeChange(() => {
+    for (const {terminal} of views.values()) terminal.options.theme = terminalTheme();
+  });
   const buffers = new Map(); // sessionId -> buffered pty output
   const pendingGrids = new Map(); // sessionId -> { cols, rows }
   const dirCache = new Map(); // relPath -> entries[]
@@ -223,29 +269,7 @@ export function createTerminalWorkspace({ container, api, toast, errorMsg, isVis
       scrollOnUserInput: true,
       smoothScrollDuration: 0,
       cursorBlink: true,
-      theme: {
-        background: '#0c0f0c',
-        foreground: '#e4e8e4',
-        cursor: '#bef264',
-        cursorAccent: '#090b09',
-        selectionBackground: 'rgba(190, 242, 100, 0.24)',
-        black: '#111511',
-        red: '#fb7185',
-        green: '#4ade80',
-        yellow: '#fcd34d',
-        blue: '#60a5fa',
-        magenta: '#c084fc',
-        cyan: '#38bdf8',
-        white: '#e4e8e4',
-        brightBlack: '#52525b',
-        brightRed: '#fda4af',
-        brightGreen: '#bef264',
-        brightYellow: '#fde68a',
-        brightBlue: '#93c5fd',
-        brightMagenta: '#d8b4fe',
-        brightCyan: '#7dd3fc',
-        brightWhite: '#ffffff'
-      }
+      theme: terminalTheme()
     });
     // Fare ile tek tıkta aktif istem satırında imleci tıklanan konuma (kelime sağı dahil) taşı
     let clickStart = null;

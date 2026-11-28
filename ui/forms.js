@@ -4,7 +4,8 @@ import {appearanceColors,appearanceColorNames,genderAppearanceOptions,appearance
 import {fileLink,reportFiles} from './file-link.js';
 import {verifyBadge} from './verify.js';
 import {formatRichReport} from './chat-view.js';
-import {openChatDestinations,resolveTaskDestination,describeDestination,buildSendPayload} from './kanban-dest.js';
+import {openChatDestinations,resolveTaskDestination,describeDestination,buildSendPayload,normalizeDeliver} from './kanban-dest.js';
+const DELIVER_KEY='katman-task-deliver';
 const api=(op,p)=>window.katman.do(op,p);
 const input=(name,value='',extra='')=>`<input name="${name}" value="${esc(value)}" ${extra}>`;
 const area=(name,value='',extra='')=>`<textarea name="${name}" ${extra}>${esc(value)}</textarea>`;
@@ -47,7 +48,7 @@ export function modal(title,body,foot='',submit=null,{kind='',glyph='panel-top'}
   d.dataset.kind=kind;
   $('#modalBody').innerHTML=`<form id="form"><header class="dialog-head"><div class="dialog-heading"><span class="dialog-glyph">${icon(glyph)}</span><h2 id="dialogTitle">${esc(title)}</h2></div>${btn('close','', 'x','icon-btn','aria-label="Kapat"')}</header><div class="dialog-body">${body}</div><div class="form-error" role="alert"></div>${foot?'<footer class="dialog-foot">'+foot+'</footer>':''}</form>`;
   if(!d.open)d.showModal();d.scrollTop=0;
-  $('#form').onsubmit=async e=>{e.preventDefault();if(!submit)return;const b=e.submitter;b&&(b.disabled=true);try{await submit(new FormData(e.currentTarget),e.submitter?.value);d.close()}catch(error){formError(error)}finally{if(b)b.disabled=false}};
+  $('#form').onsubmit=async e=>{e.preventDefault();if(!submit)return;const form=e.currentTarget,b=e.submitter;b&&(b.disabled=true);try{await submit(new FormData(form),b?.value);if(form.isConnected)d.close()}catch(error){if(form.isConnected)formError(error)}finally{if(b)b.disabled=false}};
 }
 function planRejectForm(s,id){
   const d=s.decisions.find(x=>x.id===id&&x.kind==='plan'&&x.status==='Onay bekliyor');
@@ -1285,6 +1286,16 @@ export function forms(action,s,id,floor,extra={}){
     };
     let pickedNewEngine=defaultEngine();
     let pickedNewModel='';
+    let pickedNewEffort='';
+    let deliverMode=normalizeDeliver(localStorage.getItem(DELIVER_KEY));
+    const setDeliverMode=v=>{deliverMode=normalizeDeliver(v);try{localStorage.setItem(DELIVER_KEY,deliverMode)}catch{}};
+    const isPaste=()=>deliverMode==='paste';
+    const deliverToggleHtml=()=>`<div class="task-deliver" role="radiogroup" aria-label="Gönderim biçimi">
+        <button type="button" class="task-deliver-opt${isPaste()?'':' is-active'}" data-deliver="send" role="radio" aria-checked="${!isPaste()}" title="Görev hemen çalıştırılır, kart Yapılıyor aşamasına geçer">${icon('send')}<span>Hemen gönder</span></button>
+        <button type="button" class="task-deliver-opt${isPaste()?' is-active':''}" data-deliver="paste" role="radio" aria-checked="${isPaste()}" title="Metin ve ekler sohbet kutusuna yapıştırılır, göndermeyi sen yaparsın">${icon('clipboard-paste')}<span>Sohbete yapıştır</span></button>
+      </div>`;
+    const bindDeliverToggle=(root,rerender)=>{for(const b of root.querySelectorAll('[data-deliver]'))b.onclick=()=>{setDeliverMode(b.dataset.deliver);rerender()}};
+    const effortsOf=(eng,modelId)=>modelsForEngine(liveState,eng).find(m=>m.id===modelId)?.efforts||[];
     let pickedNewAgent=liveState.agents.find(a=>a.enabled)?.id||'';
     let pickedNewTeam=liveState.teams[0]?.id||'';
     const stagePills=allStageNames.map(st=>`<button type="button" class="stage-pill" data-stage-pick="${esc(st)}" style="--st-c:${stageColor[st]||'#a8d98b'}" aria-pressed="${(t.status||initStatus)===st}"><i class="dot"></i>${esc(st)}</button>`).join('');
@@ -1423,7 +1434,8 @@ export function forms(action,s,id,floor,extra={}){
         const eng=registry[pickedNewEngine]?pickedNewEngine:defaultEngine();
         const models=modelsForEngine(liveState,eng);
         const mod=pickedNewModel&&models.some(m=>m.id===pickedNewModel)?pickedNewModel:(models[0]?.id||'');
-        return {kind:'normal',mode:'normal',target:'__normal__',sessionId:'__new__',engine:eng,model:mod,title:registry[eng]?.name||eng,isNew:true,kindLabel:'Yeni Normal CLI'};
+        const eff=pickedNewEffort&&effortsOf(eng,mod).includes(pickedNewEffort)?pickedNewEffort:'';
+        return {kind:'normal',mode:'normal',target:'__normal__',sessionId:'__new__',engine:eng,model:mod,effort:eff,title:registry[eng]?.name||eng,isNew:true,kindLabel:'Yeni Normal CLI'};
       }
       if(kind==='team'){
         const team=liveState.teams.find(x=>x.id===pickedNewTeam)||liveState.teams[0];
@@ -1454,7 +1466,12 @@ export function forms(action,s,id,floor,extra={}){
         const modelField=models.length
           ? `<label class="task-dest-field"><span>Model</span><select data-${prefix}-model>${models.map(m=>`<option value="${esc(m.id)}" ${m.id===pickedNewModel?'selected':''}>${esc(m.label||m.id)}</option>`).join('')}</select></label>`
           : '';
-        return `${modeBtns}<div class="task-eng-grid">${engChips}</div>${modelField}`;
+        const efforts=effortsOf(eng,pickedNewModel);
+        if(pickedNewEffort&&!efforts.includes(pickedNewEffort))pickedNewEffort='';
+        const effortField=efforts.length
+          ? `<label class="task-dest-field"><span>Düşünme düzeyi</span><select data-${prefix}-effort><option value="" ${pickedNewEffort?'':'selected'}>Otomatik</option>${efforts.map(e=>`<option value="${esc(e)}" ${e===pickedNewEffort?'selected':''}>${esc(effortLabel(e))}</option>`).join('')}</select></label>`
+          : '';
+        return `${modeBtns}<div class="task-eng-grid">${engChips}</div>${modelField}${effortField}`;
       }
       if(kind==='team'){
         if(!teams.length)return `${modeBtns}<p class="task-xfer-note">Henüz oluşturulmuş bir ekip yok.</p>`;
@@ -1473,14 +1490,14 @@ export function forms(action,s,id,floor,extra={}){
           <small>${esc(d.sub||d.kindLabel)} · <span class="task-dest-st is-${d.status}">${esc(statusBadgeText(d.status))}</span></small>
         </span>
       </button>
-      <button type="button" class="task-dest-send-mini" data-send-open="${esc(d.key)}" title="Bu oturuma hemen gönder">${icon('send')}${compact?'':'<span>Gönder</span>'}</button>
+      <button type="button" class="task-dest-send-mini${isPaste()?' is-paste':''}" data-send-open="${esc(d.key)}" title="${isPaste()?'Bu oturumun sohbet kutusuna yapıştır':'Bu oturuma hemen gönder'}">${icon(isPaste()?'clipboard-paste':'send')}${compact?'':`<span>${isPaste()?'Yapıştır':'Gönder'}</span>`}</button>
     </div>`;
     const renderRoutingPopBody=()=>{
       if(!routingBody)return;
       const tabs=`<div class="task-dest-tabs" role="tablist">
         <button type="button" class="task-dest-tab${routingTab==='open'?' is-active':''}" data-rt-tab="open">${icon('messages-square')}<span>Açık oturumlar</span><em>${openDests.length}</em></button>
         <button type="button" class="task-dest-tab${routingTab==='new'?' is-active':''}" data-rt-tab="new">${icon('plus')}<span>Yeni</span></button>
-      </div>`;
+      </div>${deliverToggleHtml()}`;
       if(routingTab==='open'){
         const listHtml=openDests.length
           ? `<div class="task-dest-list">${openDests.map(d=>openRowHtml(d,Boolean(selectedDest&&!selectedDest.isNew&&selectedDest.key===d.key),true)).join('')}</div>`
@@ -1491,7 +1508,7 @@ export function forms(action,s,id,floor,extra={}){
           ${renderNewControlsHtml('rt',routingNewKind)}
           <div class="task-dest-new-acts">
             <button type="button" class="mini" id="rtSelectNewBtn">${icon('check')}Hedef seç</button>
-            <button type="button" class="mini primary" id="rtSendNewBtn">${icon('send')}Yeni aç ve gönder</button>
+            <button type="button" class="mini primary" id="rtSendNewBtn">${icon(isPaste()?'clipboard-paste':'send')}${isPaste()?'Yeni aç ve yapıştır':'Yeni aç ve gönder'}</button>
           </div>
         </div>`;
       }
@@ -1506,8 +1523,11 @@ export function forms(action,s,id,floor,extra={}){
       };
       for(const b of routingBody.querySelectorAll('[data-rt-new-kind]'))b.onclick=()=>{routingNewKind=b.dataset.rtNewKind;renderRoutingPopBody()};
       for(const b of routingBody.querySelectorAll('[data-rt-eng]'))b.onclick=()=>{pickedNewEngine=b.dataset.rtEng;pickedNewModel='';renderRoutingPopBody()};
+      bindDeliverToggle(routingBody,renderRoutingPopBody);
       const modSel=routingBody.querySelector('[data-rt-model]');
-      if(modSel)modSel.onchange=()=>{pickedNewModel=modSel.value};
+      if(modSel)modSel.onchange=()=>{pickedNewModel=modSel.value;renderRoutingPopBody()};
+      const effSel=routingBody.querySelector('[data-rt-effort]');
+      if(effSel)effSel.onchange=()=>{pickedNewEffort=effSel.value};
       for(const b of routingBody.querySelectorAll('[data-rt-agent]'))b.onclick=()=>{pickedNewAgent=b.dataset.rtAgent;renderRoutingPopBody()};
       for(const b of routingBody.querySelectorAll('[data-rt-team]'))b.onclick=()=>{pickedNewTeam=b.dataset.rtTeam;renderRoutingPopBody()};
       const selNewBtn=routingBody.querySelector('#rtSelectNewBtn');
@@ -1575,12 +1595,22 @@ export function forms(action,s,id,floor,extra={}){
         files:ctx.files,
         folders:ctx.folders,
         markdownPath:savedMdExists?savedMdRel:'',
-        plan:!!ctx.plan
+        plan:!!ctx.plan,
+        deliver:deliverMode
       });
       if(!payload)return false;
       if(triggerBtn)triggerBtn.disabled=true;
       try{
         const res=await api('kanbanSendToChat',payload);
+        if(res?.paste){
+          // Yalnız yapıştır: görev çalıştırılmaz, metin ve ekler hedef sohbetin kutusuna konur.
+          setRoutingOpen(false);
+          closeDrawer();
+          $('#modal')?.close();
+          window.dispatchEvent(new CustomEvent('katman-open-chat',{detail:{target:res.target,sessionId:res.sessionId,paste:{text:description,files:[...ctx.files],folders:[...ctx.folders]}}}));
+          notify(dest.isNew?'Yeni oturum açıldı · görev sohbet kutusuna yapıştırıldı.':'Görev sohbet kutusuna yapıştırıldı · göndermek sende.');
+          return true;
+        }
         notify(res?.queued
           ?'Görev sıraya alındı · otomatik ilerleyecek.'
           :dest.isNew
@@ -1915,7 +1945,7 @@ export function forms(action,s,id,floor,extra={}){
             ${renderNewControlsHtml('dr',chatDrawerNewKind)}
             <div class="task-xfer-controls">
               <span class="task-xfer-note">Kart otomatik <b>Yapılacak → Yapılıyor → Bitti</b> olarak ilerler.</span>
-              <button type="button" class="primary mini" id="chatDrCreateSendBtn">${icon('send')}Yeni oturum aç ve gönder</button>
+              <button type="button" class="primary mini" id="chatDrCreateSendBtn">${icon(isPaste()?'clipboard-paste':'send')}${isPaste()?'Yeni oturum aç ve yapıştır':'Yeni oturum aç ve gönder'}</button>
             </div>`
           : `<div class="task-dest-list is-drawer">${openDests.map(d=>openRowHtml(d,Boolean(selectedDest&&!selectedDest.isNew&&selectedDest.key===d.key),false)).join('')}</div>
             <div class="task-xfer-controls">
@@ -1935,6 +1965,7 @@ export function forms(action,s,id,floor,extra={}){
               <button type="button" class="icon-btn mini" data-close-drawer>${icon('x')}</button>
             </div>
           </div>
+          ${deliverToggleHtml()}
           ${bodyHtml}`;
         drawer.querySelector('[data-close-drawer]').onclick=closeDrawer;
         const backBtn=drawer.querySelector('#chatDrBackOpen');
@@ -1958,8 +1989,11 @@ export function forms(action,s,id,floor,extra={}){
         };
         for(const b of drawer.querySelectorAll('[data-dr-new-kind]'))b.onclick=()=>{chatDrawerNewKind=b.dataset.drNewKind;renderChatDrawer()};
         for(const b of drawer.querySelectorAll('[data-dr-eng]'))b.onclick=()=>{pickedNewEngine=b.dataset.drEng;pickedNewModel='';renderChatDrawer()};
+        bindDeliverToggle(drawer,renderChatDrawer);
         const modSel=drawer.querySelector('[data-dr-model]');
-        if(modSel)modSel.onchange=()=>{pickedNewModel=modSel.value};
+        if(modSel)modSel.onchange=()=>{pickedNewModel=modSel.value;renderChatDrawer()};
+        const effSel=drawer.querySelector('[data-dr-effort]');
+        if(effSel)effSel.onchange=()=>{pickedNewEffort=effSel.value};
         for(const b of drawer.querySelectorAll('[data-dr-agent]'))b.onclick=()=>{pickedNewAgent=b.dataset.drAgent;renderChatDrawer()};
         for(const b of drawer.querySelectorAll('[data-dr-team]'))b.onclick=()=>{pickedNewTeam=b.dataset.drTeam;renderChatDrawer()};
         const createBtn=drawer.querySelector('#chatDrCreateSendBtn');
